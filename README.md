@@ -117,6 +117,8 @@ Every setting is a flag or an environment variable.
 | `--mqdb-bin` / `MARQUIRE_MQDB_BIN` | `mq-db` on `PATH` | The mq-db the agent runs. Its version is the default for new databases |
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |
 | `--no-agent` / `MARQUIRE_NO_AGENT=1` | agent runs in-process | Leave the work to a `marquire agent` on another host |
+| `--agent-cert-any-name` / `MARQUIRE_AGENT_CERT_ANY_NAME=1` | off | With mutual TLS, accept an agent certificate whose name is not the agent's `-id`. Any agent can then speak for another |
+| `--data-ca` / `MARQUIRE_DATA_CA` | system CAs | CA that issued the certificates of databases on other hosts ([runbook](docs/runbooks/mtls.md)) |
 | `MARQUIRE_AGENT_TOKEN` | generated in `<data>/agent-token` | Agent authentication. Give the same value to a remote agent |
 | `--workers` / `MARQUIRE_WORKERS` | `2` | Concurrent operations. A negative value turns job execution off |
 | `--trusted-proxies` / `MARQUIRE_TRUSTED_PROXIES` | none | CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limits |

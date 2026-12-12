@@ -60,6 +60,8 @@ type rig struct {
 	down atomic.Bool
 	// max is the agent's MaxDatabases.
 	max int
+	// data is how the agent offers its databases; zero is loopback without TLS.
+	data agent.DataPath
 }
 
 const token = "agent-secret"
@@ -92,7 +94,7 @@ func newRig(t *testing.T, id string, bins map[string]string) *rig {
 func (r *rig) start(id string, bins map[string]string) {
 	r.ctx, r.stop = context.WithCancel(context.Background())
 	r.agent = agent.New(agent.Config{ID: id, Dir: r.dir, Control: &agentapi.Client{Base: r.srv.URL, Token: token},
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Binaries: bins, MaxDatabases: r.max,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Binaries: bins, MaxDatabases: r.max, Data: r.data,
 		Wait: 200 * time.Millisecond, StartTimeout: 5 * time.Second, StopTimeout: 3 * time.Second, ArchiveEvery: 50 * time.Millisecond, MeasureEvery: 50 * time.Millisecond, RestartBackoff: 50 * time.Millisecond, ControlBackoff: 20 * time.Millisecond, ControlBackoffMax: 100 * time.Millisecond})
 
 	r.done = make(chan struct{})

@@ -146,7 +146,7 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, addr, ke
 		}
 		body, _ := json.Marshal(map[string]string{"path": name, "content": string(content)})
 
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPut, "http://"+addr+"/documents", bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPut, upstreamURL(addr, "/documents").String(), bytes.NewReader(body))
 		if err != nil {
 			res.fail(name, err.Error())
 			return

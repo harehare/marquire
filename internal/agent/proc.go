@@ -25,7 +25,9 @@ import (
 // proc is one running mq-db.
 type proc struct {
 	cmd     *exec.Cmd
-	addr    string
+	url     string // where the agent reaches it, such as http://127.0.0.1:1234
+	addr    string // what the control plane is told
+	client  func(time.Duration) *http.Client
 	spec    string
 	fp      string   // keysFingerprint of the keys it accepts
 	keys    []string // the full keys it accepts, as of the last start or reload
@@ -110,7 +112,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 	// Port 0: mq-db picks a free port and reports it, so two instances cannot race for one.
 	// --writable: a managed database is one its owner can put data into.
 	grace := max(int(a.StopTimeout/time.Second)-1, 1)
-	args := []string{"serve", "--db", filepath.Join(dir, "store.mq-db"), "--host", "127.0.0.1", "--port", "0",
+	args := []string{"serve", "--db", filepath.Join(dir, "store.mq-db"), "--host", a.Data.host(), "--port", "0",
 		"--writable", "--shutdown-timeout", strconv.Itoa(grace)}
 	// Keys are only in a file of hashes, never in argv or the environment.
 	keys, err := writeKeysFile(dir, in)
@@ -119,6 +121,10 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 	}
 
 	args = append(args, "--keys-file", keys)
+	if a.Data.secure() {
+		args = append(args, "--tls-cert", a.Data.CertFile, "--tls-key", a.Data.KeyFile)
+	}
+
 	if in.Config.TimeoutS != nil {
 		args = append(args, "--timeout", strconv.Itoa(*in.Config.TimeoutS))
 	}
@@ -147,7 +153,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &proc{cmd: cmd, spec: specKey(in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
+	p := &proc{cmd: cmd, client: a.dataClient, spec: specKey(in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
 	addrs := make(chan string, 1)
 
 	go func() {
@@ -167,6 +173,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 	_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintf("%d %s\n", cmd.Process.Pid, bin)), 0o600)
 
 	deadline := time.Now().Add(a.StartTimeout)
+	var notReady error
 
 	for {
 		select {
@@ -175,31 +182,26 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		case <-ctx.Done():
 			p.terminate(a.StopTimeout)
 			return nil, ctx.Err()
-		case addr := <-addrs:
-			p.addr = addr
+		case listening := <-addrs:
+			if p.url, p.addr, err = a.Data.endpoints(listening); err != nil {
+				p.terminate(a.StopTimeout)
+				return nil, err
+			}
 		case <-time.After(100 * time.Millisecond):
 		}
 
-		if p.addr != "" && ready(p.addr) {
-			return p, nil
+		if p.url != "" {
+			if notReady = a.ready(ctx, p.url); notReady == nil {
+				return p, nil
+			}
 		}
 
 		if time.Now().After(deadline) {
 			p.terminate(a.StopTimeout)
-			return nil, fmt.Errorf("not ready within %s: %s", a.StartTimeout, out.String())
+			// The probe's error says why, for example a certificate that does not name the address.
+			return nil, fmt.Errorf("not ready within %s: %v: %s", a.StartTimeout, notReady, out.String())
 		}
 	}
-}
-
-// ready asks mq-db's readiness probe, which needs no key and turns 503 once it is shutting down.
-func ready(addr string) bool {
-	res, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://" + addr + "/health/ready")
-	if err != nil {
-		return false
-	}
-	res.Body.Close()
-
-	return res.StatusCode == http.StatusOK
 }
 
 // adopt stops mq-db processes a previous agent left behind (it crashed or was killed), so a

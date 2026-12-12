@@ -14,7 +14,7 @@ This page describes how to run Marquire for real users on one host, with Docker 
 
 One host runs one control plane and the agent. Database files and backups live on that host's disk ([ADR-0019](adr/0019-agent-operations.md)). Running several control planes is not supported, and neither is moving a database to another host.
 
-**More than one database host.** Start more agents on other hosts (`marquire agent -cp https://… -id host2 -max-databases 50`, with mutual TLS: see [ADR-0017](adr/0017-resilience.md)). A new database is offered to every agent and the first with room claims it; an agent that has reached `-max-databases` declines, so set it on every host to spread databases by capacity (the in-process agent has no limit). A database stays on the host that took it, with its backups; restores run there too. Lowering the limit never moves anything. Placement is first come, first served, not by free disk or load.
+**More than one database host.** Start more agents on other hosts (`marquire agent -cp https://… -id host2 -max-databases 50`, with mutual TLS and a certificate for the data path: see the [runbook](runbooks/mtls.md)). A new database is offered to every agent and the first with room claims it; an agent that has reached `-max-databases` declines, so set it on every host to spread databases by capacity (the in-process agent has no limit). A database stays on the host that took it, with its backups; restores run there too. Lowering the limit never moves anything. Placement is first come, first served, not by free disk or load.
 
 `marquire serve` and `marquire agent` refuse to start when `mq-db` is missing or older than 0.5.0, and say which one they found. The Docker image pins the version (`MQDB_VERSION` in the Dockerfile).
 

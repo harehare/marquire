@@ -30,7 +30,10 @@ func TestMutualTLSNeedsBothTheTokenAndACertificate(t *testing.T) {
 	}
 	p := func(n string) string { return filepath.Join(dir, n) }
 	st, _, _ := setup(t, "secret")
-	put(t, st)
+	in := put(t, st)
+	if err := st.ClaimInstance(ctx, in.DatabaseID, "agent-1"); err != nil {
+		t.Fatal(err)
+	}
 	s := &agentapi.Server{Store: st, Token: "secret", RequireClientCert: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Poll: 10 * time.Millisecond, Unseal: func(v string) (string, error) { return strings.TrimPrefix(v, "sealed:"), nil }}
 	srv := httptest.NewUnstartedServer(s.Handler())
@@ -78,6 +81,30 @@ func TestMutualTLSNeedsBothTheTokenAndACertificate(t *testing.T) {
 	if got := status(client(false), "secret"); got != 403 {
 		t.Fatalf("token without a certificate: %d", got)
 	}
+	// The certificate names one agent: it cannot speak for another.
+	req, _ := http.NewRequest("GET", srv.URL+"/agent/v1/instances?agent=agent-2", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+
+	res, err := client(true).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	if res.StatusCode != 403 {
+		t.Fatalf("another agent's name: %d", res.StatusCode)
+	}
+
+	other := &agentapi.Client{Base: srv.URL, Token: "secret", HTTP: client(true)}
+	if err := other.Claim(ctx, "agent-2", "any"); err == nil {
+		t.Fatal("claimed under another name")
+	}
+
+	s.AllowAnyCertName = true
+	if res, err = client(true).Do(req); err != nil || res.StatusCode != 200 {
+		t.Fatalf("with any name allowed: %v %v", res, err)
+	}
+	res.Body.Close()
 	// And the real client works over it.
 	ac := &agentapi.Client{Base: srv.URL, Token: "secret", HTTP: client(true)}
 	if list, _, _, err := ac.List(ctx, "agent-1", "", 0); err != nil || len(list) != 1 {

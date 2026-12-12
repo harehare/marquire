@@ -84,6 +84,11 @@ type Settings struct {
 	// TLSCert and TLSKey make the control plane serve HTTPS. AgentClientCA additionally makes the
 	// agent API demand a client certificate from that CA (mutual TLS).
 	TLSCert, TLSKey, AgentClientCA string // MARQUIRE_TLS_CERT, MARQUIRE_TLS_KEY, MARQUIRE_AGENT_CLIENT_CA
+	// AgentCertAnyName accepts an agent certificate issued under a name other than the agent's.
+	AgentCertAnyName bool // MARQUIRE_AGENT_CERT_ANY_NAME
+	// DataCA is the authority the gateway trusts for databases served over TLS by agents on
+	// other hosts; without it, the system's.
+	DataCA string // MARQUIRE_DATA_CA
 	// MetricsToken protects GET /metrics; default is generated into <DataDir>/metrics-token.
 	MetricsToken string // MARQUIRE_METRICS_TOKEN
 	// WebhookAllowPrivate lets webhooks use http and local or private addresses. It is for
@@ -158,6 +163,8 @@ func FromEnv() Settings {
 		TLSCert:             os.Getenv("MARQUIRE_TLS_CERT"),
 		TLSKey:              os.Getenv("MARQUIRE_TLS_KEY"),
 		AgentClientCA:       os.Getenv("MARQUIRE_AGENT_CLIENT_CA"),
+		AgentCertAnyName:    os.Getenv("MARQUIRE_AGENT_CERT_ANY_NAME") == "1",
+		DataCA:              os.Getenv("MARQUIRE_DATA_CA"),
 		WebhookAllowPrivate: os.Getenv("MARQUIRE_WEBHOOK_ALLOW_PRIVATE") == "1",
 	}
 	if d, err := time.ParseDuration(os.Getenv("MARQUIRE_IDLE_AFTER")); err == nil {
@@ -582,7 +589,13 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 	gw := &gateway.Gateway{Store: st, Auth: gatewayAuth{auth_}, Unseal: sealer.Open, Log: log.With("component", "gateway"), IdleAfter: s.IdleAfter, Tel: tel}
-	api := &agentapi.Server{Store: st, Unseal: sealer.Open, Token: agentToken, Log: log.With("component", "agentapi"), RequireClientCert: s.AgentClientCA != "", ExportDir: exportDir}
+	api := &agentapi.Server{Store: st, Unseal: sealer.Open, Token: agentToken, Log: log.With("component", "agentapi"), RequireClientCert: s.AgentClientCA != "", AllowAnyCertName: s.AgentCertAnyName, ExportDir: exportDir}
+	if s.DataCA != "" {
+		if gw.UpstreamTLS, err = pki.ClientConfig(s.DataCA, "", ""); err != nil {
+			st.Close()
+			return nil, err
+		}
+	}
 
 	docs, err := apidocs.Handler(apispec.Spec)
 	if err != nil {

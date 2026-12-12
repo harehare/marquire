@@ -19,13 +19,13 @@ func (p *proc) measure() (bytes, docs int64, err error) {
 		return 0, 0, fmt.Errorf("no key")
 	}
 
-	req, err := http.NewRequest("GET", "http://"+p.addr+"/version", nil)
+	req, err := http.NewRequest("GET", p.url+"/version", nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+datakey.Derive(p.keys[0], datakey.Monitor))
 
-	res, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	res, err := p.client(3 * time.Second).Do(req)
 	if err != nil {
 		return 0, 0, err
 	}

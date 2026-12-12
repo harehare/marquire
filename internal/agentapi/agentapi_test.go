@@ -121,6 +121,25 @@ func TestLongPollWaitsForAChangeAndTimesOutQuietly(t *testing.T) {
 	}
 }
 
+func TestKeysAreSentOnlyToTheOwner(t *testing.T) {
+	st, _, c := setup(t, "secret")
+	in := put(t, st)
+
+	items, etag, _, err := c.List(ctx, "a1", "", 0)
+	if err != nil || len(items) != 1 || items[0].DataKey != "" {
+		t.Fatalf("unclaimed: %+v %v", items, err)
+	}
+
+	if err := c.Claim(ctx, "a1", in.DatabaseID); err != nil {
+		t.Fatal(err)
+	}
+
+	items, _, changed, err := c.List(ctx, "a1", etag, 0)
+	if err != nil || !changed || len(items) != 1 || items[0].DataKey != "k1" {
+		t.Fatalf("claimed: %+v %v %v", items, changed, err)
+	}
+}
+
 func TestClaimAndReport(t *testing.T) {
 	st, _, c := setup(t, "secret")
 

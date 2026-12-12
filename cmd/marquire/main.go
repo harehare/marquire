@@ -159,6 +159,8 @@ func serve(args []string) error {
 	fs.StringVar(&s.TLSCert, "tls-cert", s.TLSCert, "serve HTTPS with this certificate (PEM)")
 	fs.StringVar(&s.TLSKey, "tls-key", s.TLSKey, "private key for -tls-cert")
 	fs.StringVar(&s.AgentClientCA, "agent-client-ca", s.AgentClientCA, "require agents to present a client certificate issued by this CA (mutual TLS); needs -tls-cert")
+	fs.BoolVar(&s.AgentCertAnyName, "agent-cert-any-name", s.AgentCertAnyName, "accept an agent certificate issued under a name other than the agent's -id; any agent can then speak for another")
+	fs.StringVar(&s.DataCA, "data-ca", s.DataCA, "trust this CA for databases that agents serve over TLS (PEM; default the system's)")
 	fs.StringVar(&s.TrustedProxies, "trusted-proxies", s.TrustedProxies, "comma-separated CIDRs of reverse proxies whose X-Forwarded-For is trusted for rate limiting")
 	fs.StringVar(&s.PublicURL, "public-url", s.PublicURL, "the address browsers use, e.g. https://marquire.example.com; needed for signing in with GitHub or Google")
 	fs.StringVar(&s.BackupURL, "backup-url", s.BackupURL, "also copy backups here: file:<dir>, s3://bucket/prefix or rclone:remote:path")
@@ -248,6 +250,12 @@ func agentCmd(args []string) error {
 	tlsCA := fs.String("tls-ca", "", "trust only this CA for the control plane (PEM); use with an https:// -cp")
 	clientCert := fs.String("client-cert", "", "this agent's client certificate (mutual TLS)")
 	clientKey := fs.String("client-key", "", "private key for -client-cert")
+	var data agent.DataPath
+	fs.StringVar(&data.Host, "data-host", "", "address databases listen on (default 127.0.0.1, which only a control plane on this host can reach)")
+	fs.StringVar(&data.Advertise, "data-advertise", "", "name or address the control plane uses to reach them (default -data-host)")
+	fs.StringVar(&data.CertFile, "data-cert", "", "serve databases over TLS with this certificate (PEM); required off the loopback address")
+	fs.StringVar(&data.KeyFile, "data-key", "", "private key for -data-cert")
+	dataCA := fs.String("data-ca", "", "CA that issued -data-cert (default -tls-ca)")
 	_ = fs.Parse(args)
 
 	if *cp == "" {
@@ -305,6 +313,22 @@ func agentCmd(args []string) error {
 		client.HTTP = &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second}}
 	} else if strings.HasPrefix(*cp, "http://") && !strings.Contains(*cp, "127.0.0.1") && !strings.Contains(*cp, "localhost") {
 		log.Warn("the control plane URL is plain http: the agent token and every database key will cross the network unencrypted; use https with -tls-ca and a client certificate")
+	}
+
+	if *dataCA == "" {
+		*dataCA = *tlsCA
+	}
+
+	if data.CertFile != "" && *dataCA != "" {
+		cfg, err := pki.ClientConfig(*dataCA, "", "")
+		if err != nil {
+			return err
+		}
+		data.TLS = cfg
+	}
+
+	if data.Host == "" && data.Advertise == "" && !strings.Contains(*cp, "127.0.0.1") && !strings.Contains(*cp, "localhost") {
+		log.Warn("databases listen on the loopback address only: a control plane on another host cannot query them; see -data-host and -data-cert")
 	}
 
 	remote, err := app.OpenBackupURL(*backupURL)

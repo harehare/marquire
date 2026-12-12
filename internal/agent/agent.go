@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,8 @@ type Config struct {
 	ControlBackoff, ControlBackoffMax time.Duration
 	// Rand returns a number in [0,1) for jitter; tests fix it.
 	Rand func() float64
+	// Data is where the gateway reaches the databases; the zero value serves this host only.
+	Data DataPath
 }
 
 type Agent struct {
@@ -88,6 +91,8 @@ type Agent struct {
 	opMu   sync.Mutex
 	opBusy map[string]bool // ops being run now, by id
 	opSem  chan struct{}   // limits how many run at once
+
+	dataTransport http.RoundTripper
 }
 
 func New(c Config) *Agent {
@@ -147,11 +152,17 @@ func New(c Config) *Agent {
 		c.Log = slog.Default()
 	}
 
-	return &Agent{Config: c, workers: map[string]*worker{}, versions: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	c.Data = absData(c.Data)
+
+	return &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
 }
 
 // Run blocks until ctx ends, then stops every process it started.
 func (a *Agent) Run(ctx context.Context) error {
+	if err := a.Data.check(); err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(a.Dir, 0o700); err != nil {
 		return err
 	}

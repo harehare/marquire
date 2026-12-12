@@ -92,7 +92,7 @@ type claim struct {
 
 var (
 	agentRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
-	addrRe  = regexp.MustCompile(`^[A-Za-z0-9.\-\[\]:]{1,100}:[0-9]{1,5}$`)
+	addrRe  = regexp.MustCompile(`^(https://)?[A-Za-z0-9.\-\[\]:]{1,100}:[0-9]{1,5}$`)
 	phases  = map[store.InstancePhase]bool{store.PhaseStarting: true, store.PhaseRunning: true, store.PhaseStopped: true, store.PhaseFailed: true, store.PhaseAbsent: true}
 )
 
@@ -113,6 +113,9 @@ type Server struct {
 	// RequireClientCert demands a client certificate verified by the TLS layer (mutual TLS) in
 	// addition to the token: either one alone is not enough.
 	RequireClientCert bool
+	// AllowAnyCertName stops requiring that the certificate's name is the agent's name. It is
+	// for certificates issued under other names; any agent can then speak for any other.
+	AllowAnyCertName bool
 	// ExportDir is where uploaded backup exports are kept (<op id>.tar.gz). Empty disables uploads.
 	ExportDir string
 	// MaxExportBytes caps one upload; default 16 GiB.
@@ -161,6 +164,23 @@ func (s *Server) auth(next http.Handler) http.Handler {
 	})
 }
 
+// speaksFor refuses a certificate issued to another agent: the CA says who is calling, so nobody
+// may be shown another agent's keys, or report for it, by giving its name.
+func (s *Server) speaksFor(w http.ResponseWriter, r *http.Request, agent string) bool {
+	if !s.RequireClientCert || s.AllowAnyCertName {
+		return true
+	}
+
+	name, _ := pki.VerifiedPeer(r.TLS)
+	if name == agent {
+		return true
+	}
+	s.Log.Warn("agent: certificate issued for another name", "certificate", name, "agent", agent)
+	fail(w, http.StatusForbidden, "the client certificate was issued for another agent name")
+
+	return false
+}
+
 func fail(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -175,12 +195,20 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 	out := List{Instances: []Instance{}}
 
 	for _, in := range rows {
+		item := Instance{ID: in.DatabaseID, MqdbVersion: in.MqdbVersion, Generation: in.Generation, Run: in.Run, Config: in.Config, KeyEpoch: in.KeyEpoch, Traceparent: in.Traceparent}
+		// Every agent is shown a database nobody has claimed, so it carries no keys: the one
+		// that claims it sees them in its next list.
+		if in.AgentID == "" {
+			out.Instances = append(out.Instances, item)
+			continue
+		}
+
 		key, err := s.Unseal(in.DataKey)
 		if err != nil {
 			return List{}, "", fmt.Errorf("instance %s: %w", in.DatabaseID, err)
 		}
 
-		item := Instance{ID: in.DatabaseID, MqdbVersion: in.MqdbVersion, Generation: in.Generation, Run: in.Run, Config: in.Config, DataKey: key, KeyEpoch: in.KeyEpoch, Traceparent: in.Traceparent}
+		item.DataKey = key
 		for sealed, dst := range map[string]*string{in.NextDataKey: &item.NextDataKey, in.PrevDataKey: &item.PrevDataKey} {
 			if sealed == "" {
 				continue
@@ -214,6 +242,10 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	agent := r.URL.Query().Get("agent")
 	if !agentRe.MatchString(agent) {
 		fail(w, http.StatusBadRequest, "agent must match "+agentRe.String())
+		return
+	}
+
+	if !s.speaksFor(w, r, agent) {
 		return
 	}
 	wait := time.Duration(0)
@@ -288,6 +320,10 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "invalid agent")
 		return
 	}
+
+	if !s.speaksFor(w, r, c.Agent) {
+		return
+	}
 	s.reply(w, s.Store.ClaimInstance(r.Context(), r.PathValue("id"), c.Agent))
 }
 
@@ -305,7 +341,11 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "unknown phase")
 		return
 	case rep.Addr != "" && !addrRe.MatchString(rep.Addr):
-		fail(w, http.StatusBadRequest, "addr must be host:port")
+		fail(w, http.StatusBadRequest, "addr must be host:port, or https://host:port")
+		return
+	}
+
+	if !s.speaksFor(w, r, rep.Agent) {
 		return
 	}
 
@@ -342,6 +382,10 @@ func (s *Server) reportOp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.speaksFor(w, r, rep.Agent) {
+		return
+	}
+
 	if len(rep.Message) > 2000 {
 		rep.Message = rep.Message[:2000]
 	}
@@ -358,6 +402,9 @@ func (s *Server) artifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if !s.speaksFor(w, r, agent) {
+		return
+	}
 
 	ops, err := s.Store.ListPendingOps(r.Context(), agent)
 	if err != nil {

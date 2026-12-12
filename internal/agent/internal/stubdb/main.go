@@ -190,7 +190,12 @@ func serve(args []string, flags map[string]string) {
 	}()
 	fmt.Printf("{\"event\":\"listening\",\"addr\":%q,\"tls\":false}\n", ln.Addr().String())
 
-	if err := srv.Serve(ln); err != nil {
+	serveOn := srv.Serve
+	if cert := flags["--tls-cert"]; cert != "" {
+		serveOn = func(l net.Listener) error { return srv.ServeTLS(l, cert, flags["--tls-key"]) }
+	}
+
+	if err := serveOn(ln); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

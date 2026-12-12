@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -58,7 +59,10 @@ type Gateway struct {
 	KeyGrace time.Duration
 	// UpstreamTimeout bounds one query.
 	UpstreamTimeout time.Duration
-	Poll            time.Duration
+	// UpstreamTLS verifies instances that serve TLS (an address starting with https://); nil
+	// trusts the system's authorities.
+	UpstreamTLS *tls.Config
+	Poll        time.Duration
 	// MaxInflightPerDB and MaxInflight cap concurrent requests (defaults 64 and 512).
 	MaxInflightPerDB, MaxInflight int
 	// StaleFor is how long remembered credentials and routes may stand in for an unreachable
@@ -153,8 +157,9 @@ func (g *Gateway) init() {
 		g.meter = newMeter()
 		g.keys, g.touched, g.inflight = map[string]cachedKey{}, map[string]time.Time{}, map[string]int{}
 		g.proxy = &httputil.ReverseProxy{
-			Rewrite:   func(*httputil.ProxyRequest) {}, // set per request; see serve
-			Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, ResponseHeaderTimeout: g.UpstreamTimeout, MaxIdleConnsPerHost: g.MaxInflightPerDB, IdleConnTimeout: 30 * time.Second},
+			Rewrite: func(*httputil.ProxyRequest) {}, // set per request; see serve
+			Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, ResponseHeaderTimeout: g.UpstreamTimeout, MaxIdleConnsPerHost: g.MaxInflightPerDB, IdleConnTimeout: 30 * time.Second,
+				TLSClientConfig: g.UpstreamTLS.Clone(), TLSHandshakeTimeout: 5 * time.Second},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				// The instance vanished between lookup and proxy (it was stopped, or it crashed).
 				g.Log.WarnContext(r.Context(), "gateway: upstream error", "error", err)
@@ -446,9 +451,19 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgI
 	return !failed
 }
 
+// upstreamURL is where an instance is reached. Its address is host:port, or https://host:port
+// when it serves TLS.
+func upstreamURL(addr, path string) *url.URL {
+	if host, ok := strings.CutPrefix(addr, "https://"); ok {
+		return &url.URL{Scheme: "https", Host: host, Path: path}
+	}
+
+	return &url.URL{Scheme: "http", Host: addr, Path: path}
+}
+
 // proxyTo relays a request to the instance, replacing the caller's identity with the platform's key.
 func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseProxy {
-	upstream := &url.URL{Scheme: "http", Host: t.addr, Path: rt.path}
+	upstream := upstreamURL(t.addr, rt.path)
 
 	return &httputil.ReverseProxy{
 		Transport: g.proxy.Transport,

@@ -175,6 +175,11 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		}
 	}
 
+	// Keys are sent only to the owner: the list that follows the claim has them.
+	if in.DataKey == "" {
+		return nil, false
+	}
+
 	bin, ok := w.a.Binaries[in.MqdbVersion]
 	if !ok {
 		w.report(ctx, in, store.PhaseFailed, "", fmt.Sprintf("mq-db %s is not installed on agent %s", in.MqdbVersion, w.a.ID))

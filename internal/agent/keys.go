@@ -130,10 +130,10 @@ func keyList(in agentapi.Instance) []string {
 }
 
 func (p *proc) keysApplied(want map[string]bool) bool {
-	c := &http.Client{Timeout: 2 * time.Second}
+	c := p.client(2 * time.Second)
 
 	for key, ok := range want {
-		req, err := http.NewRequest("GET", "http://"+p.addr+"/version", nil)
+		req, err := http.NewRequest("GET", p.url+"/version", nil)
 		if err != nil {
 			return false
 		}

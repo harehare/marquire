@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -553,5 +554,44 @@ func TestReusesConnectionsToTheDatabaseUnderConcurrency(t *testing.T) {
 	// 32 at a time can need 32 connections, once. Eight rounds must not need 8 times that.
 	if n := len(r.peers); n > workers+8 {
 		t.Fatalf("%d connections for %d requests: they are not being reused", n, workers*rounds)
+	}
+}
+
+// An instance on another host serves TLS and says so in its address.
+func TestInstancesServingTLSAreVerified(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"rows":["tls"]}`) }))
+	t.Cleanup(up.Close)
+
+	if err := r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: store.PhaseRunning, Addr: up.URL, ObservedGeneration: 1}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	query := func(trust *tls.Config) (int, string) {
+		gw := &gateway.Gateway{Store: r.st, Auth: auth{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), UpstreamTLS: trust,
+			Unseal: func(s string) (string, error) { return strings.TrimPrefix(s, "sealed:"), nil }}
+		srv := httptest.NewServer(gw.Handler())
+		defer srv.Close()
+
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/databases/"+r.db.ID+"/sql", strings.NewReader(`{"query":"select 1"}`))
+		req.Header.Set("Authorization", "Bearer "+r.tok(gen.DbRead))
+
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+
+		return res.StatusCode, string(b)
+	}
+
+	trusted := up.Client().Transport.(*http.Transport).TLSClientConfig
+	if code, body := query(trusted); code != 200 || !strings.Contains(body, "tls") {
+		t.Fatalf("trusted: %d %s", code, body)
+	}
+
+	if code, _ := query(nil); code != 503 {
+		t.Fatalf("a certificate from an unknown authority: %d", code)
 	}
 }

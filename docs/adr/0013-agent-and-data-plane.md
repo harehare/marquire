@@ -11,7 +11,7 @@
 - **Together or apart**: `marquire serve` runs an agent in the same process (connecting to its own HTTP). `--no-agent` plus `marquire agent --cp URL` moves it to another host. The token comes from an environment variable or a file (a flag would show in `ps`).
 
 ## Status of what this ADR originally listed as missing
-- **mTLS** now exists ([ADR-0017](0017-resilience.md)). Without it, the agent's shared bearer token and the keys travel over plain HTTP, so use it only on one host or inside a TLS-terminating path.
+- **mTLS** now exists ([ADR-0017](0017-resilience.md)). Without it, the agent's shared bearer token and the keys travel over plain HTTP, so use it only on one host or inside a TLS-terminating path. The gateway reaches `mq-db` over TLS when the agent is on another host ([ADR-0017](0017-resilience.md)).
 - **Agent liveness detection** exists ([ADR-0015](0015-observability.md)).
 - **Resource limits** (memory, disk, concurrent queries) are still missing, because mq-db has none (G12).
 - **Backups**: the agent runs `mq-db backup` and `restore` ([ADR-0019](0019-agent-operations.md)).
