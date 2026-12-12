@@ -33,6 +33,7 @@ import (
 	"github.com/harehare/marquire/internal/gateway"
 	"github.com/harehare/marquire/internal/jobs"
 	"github.com/harehare/marquire/internal/mail"
+	"github.com/harehare/marquire/internal/mcpserver"
 	"github.com/harehare/marquire/internal/oauth"
 	"github.com/harehare/marquire/internal/pki"
 	"github.com/harehare/marquire/internal/problem"
@@ -610,6 +611,8 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("/v1/databases/{id}/documents", gw.Handler())
 	root.Handle("/v1/databases/{id}/import", gw.Handler())
 	root.Handle("/agent/v1/", api.Handler())
+	// Remote MCP calls the API above in process, so a token can do no more here than there.
+	root.Handle("/mcp", mcpserver.Handler(root, mcpserver.HTTPOptions{PublicURL: s.PublicURL, Version: s.Version}))
 	root.Handle("/metrics", tel.MetricsHandler(metricsToken))
 	// Liveness for load balancers and container orchestrators. It needs no credentials and
 	// reveals nothing.

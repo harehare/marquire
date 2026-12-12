@@ -18,6 +18,5 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `usage`, `activity` | This month's usage and the audit log |
 | `member`, `invite`, `password` | Organization and password |
 | `webhook` | [Webhooks](../guides/webhooks.md) |
-| `mcp` | [MCP server](../guides/mcp.md) |
 
 `<db>` is a database name or ID. `marquire help-user` lists everything.

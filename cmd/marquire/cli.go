@@ -10,17 +10,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"golang.org/x/term"
 
 	"github.com/harehare/marquire/client"
-	"github.com/harehare/marquire/internal/mcpserver"
 )
 
 // The commands below talk to a running Marquire service as a user. They keep the service URL and a
@@ -45,7 +42,6 @@ user commands:
   backup     ls <db> | create <db> | restore <db> <backup-id> <new-name>
   usage      show this month's usage
   activity   the organization's audit log, newest first: marquire activity [-action token.] [-n 50]
-  mcp        serve your databases to Claude and other MCP clients over stdio [-db NAME] [-write]
   webhook    ls | create <url> [-events a,b] | test <id> | log <id> | pause <id> | resume <id> | rm <id>
   password   reset (forgot it) | change
   member     ls | rm <user-id>
@@ -1262,25 +1258,4 @@ func webhookCmd(args []string) error {
 	}
 
 	return fmt.Errorf("unknown webhook command %q", args[0])
-}
-
-// mcpCmd runs an MCP server on stdin/stdout. Nothing but protocol may be printed to stdout.
-func mcpCmd(args []string) error {
-	fs := newFlags("mcp")
-	db := fs.String("db", "", "serve only this database (name or id)")
-
-	write := fs.Bool("write", false, "also allow put_document, delete_document and raw SQL (default: read-only)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	c, err := api()
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	return mcpserver.New(c, mcpserver.Options{Database: *db, Write: *write, Version: version}).Serve(ctx, os.Stdin, os.Stdout)
 }

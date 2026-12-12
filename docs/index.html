@@ -234,7 +234,8 @@ db, err := c.CreateDatabase(ctx, <span class="s">"notes"</span>)
 err = c.PutDocument(ctx, db.ID, <span class="s">"hello.md"</span>, <span class="s">"# Hello"</span>)
 rows, err := c.SQL(ctx, db.ID, <span class="s">"SELECT path FROM documents"</span>)</pre>
             <pre id="mcp" role="tabpanel" hidden class="p-5 text-xs sm:text-[13px] font-mono leading-relaxed"><span class="c"># Claude Code: search and read the "notes" database</span>
-claude mcp add marquire -- marquire mcp -db notes</pre>
+claude mcp add --transport http marquire "https://marquire.example.com/mcp?db=notes" \
+  --header "Authorization: Bearer $MARQUIRE_TOKEN"</pre>
           </div>
         </div>
       </section>

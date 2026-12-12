@@ -1,11 +1,11 @@
 package app_test
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -14,14 +14,12 @@ import (
 
 	"github.com/harehare/marquire/client"
 	"github.com/harehare/marquire/internal/app"
-	"github.com/harehare/marquire/internal/mcpserver"
 )
 
 type mcpPeer struct {
-	t   *testing.T
-	in  io.WriteCloser
-	out *bufio.Reader
-	id  int
+	t          *testing.T
+	url, token string
+	id         int
 }
 
 func (p *mcpPeer) call(method string, params any) map[string]any {
@@ -29,18 +27,18 @@ func (p *mcpPeer) call(method string, params any) map[string]any {
 	p.id++
 
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": p.id, "method": method, "params": params})
-	if _, err := p.in.Write(append(b, '\n')); err != nil {
-		p.t.Fatal(err)
-	}
+	req, _ := http.NewRequest("POST", p.url, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+p.token)
 
-	line, err := p.out.ReadBytes('\n')
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		p.t.Fatal(err)
 	}
+	defer res.Body.Close()
 
 	var m map[string]any
-	if err := json.Unmarshal(line, &m); err != nil {
-		p.t.Fatalf("%s: %v", line, err)
+	if err := json.NewDecoder(res.Body).Decode(&m); err != nil || res.StatusCode != 200 {
+		p.t.Fatalf("%s: %d %v", method, res.StatusCode, err)
 	}
 
 	return m
@@ -59,19 +57,6 @@ func (p *mcpPeer) tool(name string, args map[string]any) (string, bool) {
 	isErr, _ := res["isError"].(bool)
 
 	return text, isErr
-}
-
-func startMCP(t *testing.T, c *client.Client, o mcpserver.Options) *mcpPeer {
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-
-	wg.Add(1)
-	go func() { defer wg.Done(); _ = mcpserver.New(c, o).Serve(ctx, inR, outW); outW.Close() }()
-	t.Cleanup(func() { inW.Close(); cancel(); wg.Wait() })
-
-	return &mcpPeer{t: t, in: inW, out: bufio.NewReader(outR)}
 }
 
 func TestMCPServer(t *testing.T) {
@@ -112,7 +97,7 @@ func TestMCPServer(t *testing.T) {
 	}
 
 	// Read-only by default.
-	p := startMCP(t, c, mcpserver.Options{Version: "test"})
+	p := &mcpPeer{t: t, url: srv.URL + "/mcp", token: tok}
 
 	init := p.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "t"}})
 	if init["result"].(map[string]any)["serverInfo"].(map[string]any)["name"] != "marquire" {
@@ -152,8 +137,8 @@ func TestMCPServer(t *testing.T) {
 	}
 
 	for _, w := range []string{"put_document", "delete_document", "query_sql"} {
-		if txt, isErr := p.tool(w, map[string]any{"database": "notes", "path": "x.md", "content": "x", "query": "DELETE FROM documents"}); !isErr || !strings.Contains(txt, "-write") {
-			t.Fatalf("%s must be refused without -write: %s", w, txt)
+		if txt, isErr := p.tool(w, map[string]any{"database": "notes", "path": "x.md", "content": "x", "query": "DELETE FROM documents"}); !isErr || !strings.Contains(txt, "?write=true") {
+			t.Fatalf("%s must be refused without write=true: %s", w, txt)
 		}
 	}
 
@@ -161,8 +146,8 @@ func TestMCPServer(t *testing.T) {
 		t.Fatalf("unknown method: %v", m)
 	}
 
-	// With -write and a pinned database, the database argument is not needed.
-	w := startMCP(t, c, mcpserver.Options{Database: "notes", Write: true})
+	// With write=true and a pinned database, the database argument is not needed.
+	w := &mcpPeer{t: t, url: srv.URL + "/mcp?db=notes&write=true", token: tok}
 	if _, isErr := w.tool("put_document", map[string]any{"path": "c/three.md", "content": "# Three\n\nA giraffe.\n"}); isErr {
 		t.Fatal("put failed")
 	}

@@ -49,7 +49,7 @@ commands:
   version    print the version
 
   signup, login, logout, whoami, db, query, upload, import, docs, search, rm-doc, token, backup, usage,
-             activity, webhook, mcp, password, member, invite, session
+             activity, webhook, password, member, invite, session
              use the service as a user; run "marquire help-user" for details
 
 Run "marquire <command> -h" for flags. Settings can also come from MARQUIRE_* environment variables.`
@@ -108,8 +108,6 @@ func main() {
 		err = backupCmd(args)
 	case "usage":
 		err = usageCmd(args)
-	case "mcp":
-		err = mcpCmd(args)
 	case "webhook":
 		err = webhookCmd(args)
 	case "activity":
@@ -336,7 +334,7 @@ func agentCmd(args []string) error {
 		return err
 	}
 
-	return agent.New(agent.Config{Remote: remote, ID: *id, Dir: *dir, Log: log, Binaries: bins, Control: client, ArchiveEvery: *archiveEvery, MaxDatabases: *maxDBs}).Run(ctx)
+	return agent.New(agent.Config{Data: data, Remote: remote, ID: *id, Dir: *dir, Log: log, Binaries: bins, Control: client, ArchiveEvery: *archiveEvery, MaxDatabases: *maxDBs}).Run(ctx)
 }
 
 // pkiCmd manages the small CA behind mutual TLS.
