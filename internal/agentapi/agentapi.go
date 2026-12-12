@@ -65,6 +65,9 @@ type Op struct {
 	// ToTime is for a restore: the point in time to restore to (RFC 3339); empty means the latest.
 	ToTime      string `json:"to_time,omitempty"`
 	MqdbVersion string `json:"mqdb_version"`
+	// Asked is when the op was last asked for. A failed one asked for again must not look like
+	// the list the agent already has, or it would never be sent.
+	Asked int64 `json:"asked,omitempty"`
 }
 
 type List struct {
@@ -246,7 +249,7 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 
 	out.Ops = []Op{}
 	for _, op := range ops {
-		out.Ops = append(out.Ops, Op{ID: op.ID, Kind: op.Kind, DatabaseID: op.DatabaseID, SourceDatabaseID: op.SourceDatabaseID, BackupID: op.BackupID, ToTime: op.ToTime, MqdbVersion: op.MqdbVersion})
+		out.Ops = append(out.Ops, Op{ID: op.ID, Kind: op.Kind, DatabaseID: op.DatabaseID, SourceDatabaseID: op.SourceDatabaseID, BackupID: op.BackupID, ToTime: op.ToTime, MqdbVersion: op.MqdbVersion, Asked: op.UpdatedAt.UnixMicro()})
 	}
 	b, _ := json.Marshal(out)
 	sum := sha256.Sum256(b)

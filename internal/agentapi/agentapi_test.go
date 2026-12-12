@@ -312,3 +312,31 @@ func TestNewDatabasesAreOfferedByRoom(t *testing.T) {
 		t.Fatalf("offered %d times in all", total)
 	}
 }
+
+// An op that failed and was asked for again before the agent looked is still news to it.
+func TestAnOpAskedForAgainIsSentAgain(t *testing.T) {
+	st, _, c := setup(t, "secret")
+	asked := time.Now()
+	op := store.InstanceOp{ID: ids.New(), Kind: store.InstanceBackup, AgentID: "a1", DatabaseID: ids.New(), BackupID: "b1", MqdbVersion: "0.5.0", CreatedAt: asked}
+
+	if _, err := st.PutOp(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	work, etag, _, err := c.Work(ctx, "a1", "", 0)
+	if err != nil || len(work.Ops) != 1 {
+		t.Fatalf("%+v %v", work, err)
+	}
+
+	if err := st.ReportOp(ctx, work.Ops[0].ID, "a1", store.InstanceOpFailed, 0, "no luck", asked); err != nil {
+		t.Fatal(err)
+	}
+	op.CreatedAt = asked.Add(time.Second)
+
+	if _, err := st.PutOp(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+
+	if work, _, changed, err := c.Work(ctx, "a1", etag, 0); err != nil || !changed || len(work.Ops) != 1 {
+		t.Fatalf("not sent again: %+v %v %v", work, changed, err)
+	}
+}

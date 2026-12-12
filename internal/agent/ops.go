@@ -43,9 +43,12 @@ func readDone(dir string) (int64, bool) {
 // runOps starts every pending op that is not already running here.
 func (a *Agent) runOps(ctx context.Context, ops []agentapi.Op) {
 	for _, op := range ops {
+		// One asked for again is new work, even while the last try is still being wound up.
+		key := op.ID + "@" + strconv.FormatInt(op.Asked, 10)
+
 		a.opMu.Lock()
-		busy := a.opBusy[op.ID]
-		a.opBusy[op.ID] = true
+		busy := a.opBusy[key]
+		a.opBusy[key] = true
 		a.opMu.Unlock()
 
 		if busy {
@@ -55,7 +58,7 @@ func (a *Agent) runOps(ctx context.Context, ops []agentapi.Op) {
 		a.wg.Add(1)
 		go func() {
 			defer a.wg.Done()
-			defer func() { a.opMu.Lock(); delete(a.opBusy, op.ID); a.opMu.Unlock() }()
+			defer func() { a.opMu.Lock(); delete(a.opBusy, key); a.opMu.Unlock() }()
 
 			select {
 			case a.opSem <- struct{}{}:
