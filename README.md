@@ -188,6 +188,8 @@ make build && node scripts/demo/record.cjs   # record the README GIF again (see 
 
 Issues and pull requests are welcome.
 
+If Marquire is useful to you, you can [sponsor its development](https://github.com/sponsors/harehare).
+
 ## License
 
 [MIT](LICENSE)
