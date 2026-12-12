@@ -395,3 +395,33 @@ func TestACallerMemoryExpiresEvenWhenTheRouteIsFresh(t *testing.T) {
 		t.Fatalf("the fresh caller should be served: %d", code)
 	}
 }
+
+// A remembered caller keeps its organization's address list: during an outage the same token from
+// elsewhere is refused.
+func TestMemoryDoesNotBypassTheAddressList(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	send := func(from string) int {
+		t.Helper()
+		req, _ := http.NewRequest("POST", r.srv.URL+r.path("sql"), strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+r.tok(gen.DbRead))
+		req.Header.Set("X-Test-From", from)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+
+		return res.StatusCode
+	}
+
+	if code := send("inside"); code != 200 {
+		t.Fatalf("%d", code)
+	}
+
+	authDown.Store(true)
+	defer authDown.Store(false)
+
+	if in, out := send("inside"), send("outside"); in != 200 || out != 403 {
+		t.Fatalf("from memory: inside %d, outside %d", in, out)
+	}
+}

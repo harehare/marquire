@@ -44,7 +44,9 @@ func New(baseURL, token string) *Client {
 
 // Error is an RFC 9457 problem returned by the service.
 type Error struct {
-	Status     int
+	Status int
+	// Type identifies the kind of problem, such as "urn:marquire:problem:ip-not-allowed".
+	Type       string
 	Title      string
 	Detail     string
 	RetryAfter int
@@ -237,12 +239,13 @@ func (c *Client) do(ctx context.Context, method, path string, body any, hdr map[
 		e := &Error{Status: res.StatusCode, Title: http.StatusText(res.StatusCode)}
 
 		var p struct {
+			Type       string `json:"type"`
 			Title      string `json:"title"`
 			Detail     string `json:"detail"`
 			RetryAfter int    `json:"retry_after_seconds"`
 		}
 		if json.Unmarshal(b, &p) == nil && p.Title != "" {
-			e.Title, e.Detail, e.RetryAfter = p.Title, p.Detail, p.RetryAfter
+			e.Type, e.Title, e.Detail, e.RetryAfter = p.Type, p.Title, p.Detail, p.RetryAfter
 		}
 
 		return res.Header, e

@@ -32,3 +32,13 @@ The [mTLS runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/
 ## When something fails
 
 Marquire restarts its own background work after a panic, and counts each one in `marquire_supervisor_failures_total` ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/panics.md)). The process itself needs Docker or systemd to start it again; the [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md) has a unit file for an agent. Neither notices a process that hangs, so monitor `/healthz` from outside.
+
+## Allowed addresses
+
+An owner or admin can limit where an organization's tokens work (**Organization → Allowed addresses**): the API, queries and `/mcp` then answer only from the listed addresses and CIDR ranges, and `403` elsewhere. A list that would lock out the person saving it is refused. If an organization's addresses change, clear its list on the server:
+
+```sh
+marquire operator clear-ip-allowlist <organization-id> --data /data
+```
+
+Behind a reverse proxy, set `--trusted-proxies` first, or every request seems to come from the proxy. Applications that run on a server, such as claude.ai, connect from their own addresses, so they need to be listed too.

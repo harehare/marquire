@@ -44,7 +44,7 @@ commands:
   loadtest   drive a running service with many concurrent users and report throughput and latency
   healthcheck  probe /healthz of a running service (for container health checks)
   mailbox    print the newest mails written by the file mailer
-  operator   grant|revoke platform administrators [-db URL]; run on the server
+  operator   grant|revoke platform administrators, clear-ip-allowlist [-db URL]; run on the server
   pepper     rewrap: re-encrypt stored secrets after rotating MARQUIRE_TOKEN_PEPPER
   version    print the version
 
@@ -503,8 +503,8 @@ func healthcheck(args []string) error {
 // operatorCmd marks who runs the service. It writes to the control plane's database directly, so
 // only someone with access to the server can do it: there is no API for it.
 func operatorCmd(args []string) error {
-	usage := fmt.Errorf("usage: marquire operator grant|revoke <email> [-data DIR] [-db URL]")
-	if len(args) < 2 || (args[0] != "grant" && args[0] != "revoke") {
+	usage := fmt.Errorf("usage: marquire operator grant|revoke <email> | clear-ip-allowlist <org-id> [-data DIR] [-db URL]")
+	if len(args) < 2 || (args[0] != "grant" && args[0] != "revoke" && args[0] != "clear-ip-allowlist") {
 		return usage
 	}
 	fs := flag.NewFlagSet("operator "+args[0], flag.ExitOnError)
@@ -517,6 +517,19 @@ func operatorCmd(args []string) error {
 		return err
 	}
 	defer st.Close()
+
+	if args[0] == "clear-ip-allowlist" { // for an organization whose addresses changed
+		if err := st.SetOrgAllowedCIDRs(context.Background(), args[1], nil); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("no organization with the id %s", args[1])
+			}
+
+			return err
+		}
+		fmt.Printf("%s: any address is allowed again\n", args[1])
+
+		return nil
+	}
 
 	if err := st.SetPlatformAdmin(context.Background(), args[1], args[0] == "grant"); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

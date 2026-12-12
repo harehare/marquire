@@ -247,10 +247,18 @@ func (s *Store) CreateOrg(ctx context.Context, o store.Org) error {
 func (s *Store) GetOrg(ctx context.Context, id string) (store.Org, error) {
 	var o store.Org
 	var created int64
-	err := s.queryRow(ctx, `SELECT id, name, plan, created_at FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created)
+	var cidrs string
+	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs)
 	o.CreatedAt = fromMicros(created)
+	if cidrs != "" {
+		o.AllowedCIDRs = strings.Split(cidrs, ",")
+	}
 
 	return o, notFound(err)
+}
+
+func (s *Store) SetOrgAllowedCIDRs(ctx context.Context, orgID string, cidrs []string) error {
+	return s.one(ctx, `UPDATE orgs SET allowed_cidrs = ? WHERE id = ?`, strings.Join(cidrs, ","), orgID)
 }
 
 func (s *Store) LockOrg(ctx context.Context, id string) error {

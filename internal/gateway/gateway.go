@@ -32,6 +32,8 @@ type Caller struct {
 	Can   func(scope gen.Scope) bool
 	// CanUseDatabase is nil for a token that reaches every database of the org.
 	CanUseDatabase func(id string) bool
+	// AllowsRequest says whether the organization accepts the address of a request; nil means any.
+	AllowsRequest func(r *http.Request) bool
 }
 
 // Auth authenticates requests and writes errors in the API's problem+json shape.
@@ -318,6 +320,11 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller *
 		remembered, ok := g.mem.caller(authz, g.Now(), g.StaleFor)
 		if !ok {
 			return nil, false, refuseStoreUnavailable
+		}
+
+		// The allowlist is remembered too, and the address may not be the one it was checked for.
+		if remembered.AllowsRequest != nil && !remembered.AllowsRequest(r) {
+			return nil, false, &refusal{"ip_not_allowed", http.StatusForbidden, problem.IPNotAllowed, "Forbidden", "this organization accepts requests only from its allowed addresses", 0}
 		}
 
 		return &remembered, true, nil

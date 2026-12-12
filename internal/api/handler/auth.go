@@ -25,6 +25,10 @@ type principal struct {
 	// Kind is the token's: a session someone signed in to, or an API token.
 	Kind   string
 	scopes map[string]bool
+	// refusedIP is set when the organization does not accept the caller's address (ADR-0035).
+	refusedIP string
+	// cidrs is the organization's allowlist.
+	cidrs []string
 	// dbs is the set of databases a limited token may use; nil means every database of the org.
 	dbs map[string]bool
 }
@@ -228,7 +232,13 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		return nil, s.notFoundOr(ctx, err)
 	}
 
-	if ip := clientIP(s.withClientIP(r)); t.LastUsedAt == nil || now.Sub(*t.LastUsedAt) > touchInterval || (t.Kind == store.TokenSession && ip != "" && ip != t.LastUsedIP) {
+	org, err := s.cfg.Store.GetOrg(ctx, t.OrgID)
+	if err != nil {
+		return nil, s.notFoundOr(ctx, err)
+	}
+
+	ip := clientIP(s.withClientIP(r))
+	if t.LastUsedAt == nil || now.Sub(*t.LastUsedAt) > touchInterval || (t.Kind == store.TokenSession && ip != "" && ip != t.LastUsedIP) {
 		_ = s.cfg.Store.TouchToken(ctx, t.ID, now, ip)
 	}
 
@@ -237,7 +247,10 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		allowed[sc] = true
 	}
 
-	p := &principal{TokenID: t.ID, UserID: user.ID, OrgID: t.OrgID, Role: m.Role, Verified: user.EmailVerifiedAt != nil, Kind: t.Kind, scopes: map[string]bool{}}
+	p := &principal{TokenID: t.ID, UserID: user.ID, OrgID: t.OrgID, Role: m.Role, Verified: user.EmailVerifiedAt != nil, Kind: t.Kind, scopes: map[string]bool{}, cidrs: org.AllowedCIDRs}
+	if !addressAllowed(org.AllowedCIDRs, ip) {
+		p.refusedIP = ip
+	}
 	for _, sc := range t.Scopes {
 		if allowed[sc] {
 			p.scopes[sc] = true

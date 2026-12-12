@@ -16,7 +16,7 @@ Every setting is a flag or an environment variable.
 | `--data-ca` / `MARQUIRE_DATA_CA` | system CAs | CA that issued the certificates of databases on other hosts |
 | `MARQUIRE_AGENT_TOKEN` | generated in `<data>/agent-token` | Agent authentication. Give the same value to a remote agent |
 | `--workers` / `MARQUIRE_WORKERS` | `2` | Concurrent operations. A negative value turns job execution off |
-| `--trusted-proxies` / `MARQUIRE_TRUSTED_PROXIES` | none | CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limits |
+| `--trusted-proxies` / `MARQUIRE_TRUSTED_PROXIES` | none | CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limits and IP allowlists |
 | `--webhook-allow-private` / `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | off | development only: let webhooks use http and private addresses |
 | `--public-url` / `MARQUIRE_PUBLIC_URL` | none | The address browsers use, such as `https://marquire.example.com`. Needed to sign in with GitHub or Google, and for MCP clients to sign in with OAuth |
 | `--status-url` / `MARQUIRE_STATUS_URL` | none | A status page hosted elsewhere. The console links to it instead of its own `/status`, which is down when the service is |

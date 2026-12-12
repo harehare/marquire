@@ -34,6 +34,7 @@ const (
 	AuditTokenRevoke                AuditAction = "token.revoke"
 	AuditGrantCreate                AuditAction = "grant.create"
 	AuditGrantRevoke                AuditAction = "grant.revoke"
+	AuditOrgIPAllowlist             AuditAction = "org.ip_allowlist"
 	AuditSessionCreate              AuditAction = "session.create"
 	AuditSessionRevoke              AuditAction = "session.revoke"
 	AuditSessionRevokeOthers        AuditAction = "session.revoke_others"

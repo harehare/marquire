@@ -499,6 +499,32 @@ paths:
       responses:
         '204': {description: revoked}
         default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/ip-allowlist:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getIpAllowlist
+      tags: [orgs]
+      summary: The addresses the organization's tokens may be used from, and the caller's own. Owners and admins
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/IpAllowlist'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setIpAllowlist
+      tags: [orgs]
+      summary: Replace the list. Empty allows any address. It must include the address of the request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cidrs]
+              additionalProperties: false
+              properties:
+                cidrs: {type: array, maxItems: 50, items: {type: string, maxLength: 64}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/IpAllowlist'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /sessions:
     get:
       operationId: listSessions
@@ -1251,6 +1277,12 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Grant'}}
+    IpAllowlist:
+      type: object
+      required: [cidrs, your_ip]
+      properties:
+        cidrs: {type: array, items: {type: string}, description: 'CIDR ranges. Empty means any address'}
+        your_ip: {type: string, description: 'The address the service sees for this request'}
     SessionList:
       type: object
       required: [items]

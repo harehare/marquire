@@ -9,6 +9,7 @@ const (
 	BadRequest           Code = "bad-request"
 	Unauthorized         Code = "unauthorized"
 	Forbidden            Code = "forbidden"
+	IPNotAllowed         Code = "ip-not-allowed"
 	NotFound             Code = "not-found"
 	Conflict             Code = "conflict"
 	InvalidRequest       Code = "invalid-request"

@@ -764,7 +764,7 @@ func (g gatewayAuth) Authenticate(w http.ResponseWriter, r *http.Request) (gatew
 	c, res := g.a.Resolve(w, r)
 	switch res {
 	case handler.AuthOK:
-		return gateway.Caller{OrgID: c.OrgID, Can: c.Can, CanUseDatabase: c.CanUseDatabase}, gateway.Authenticated
+		return gateway.Caller{OrgID: c.OrgID, Can: c.Can, CanUseDatabase: c.CanUseDatabase, AllowsRequest: c.AllowsRequest}, gateway.Authenticated
 	case handler.AuthUnavailable:
 		return gateway.Caller{}, gateway.Unavailable
 	}

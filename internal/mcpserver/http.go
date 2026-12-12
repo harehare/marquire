@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/harehare/marquire/client"
+	"github.com/harehare/marquire/internal/problem"
 )
 
 // HTTPOptions configure the remote server.
@@ -84,9 +85,15 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 		// A bad token is an HTTP 401, not a failing tool. Other refusals (a token without the
 		// scope to read the account) are left to the tools.
 		var refused *client.Error
-		if _, err := c.Me(r.Context()); errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
-			o.unauthorized(w, write, true)
-			return
+		if _, err := c.Me(r.Context()); errors.As(err, &refused) {
+			switch {
+			case refused.Status == http.StatusUnauthorized:
+				o.unauthorized(w, write, true)
+				return
+			case strings.HasSuffix(refused.Type, ":"+string(problem.IPNotAllowed)):
+				http.Error(w, refused.Detail, http.StatusForbidden)
+				return
+			}
 		}
 
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMessage))

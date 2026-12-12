@@ -31,6 +31,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 				return
 			}
 
+			if p.refusedIP != "" && !allowedElsewhere(p, r.Method, route.Path) {
+				writeProblem(w, r, errAddress(p.refusedIP))
+				return
+			}
+
 			if e := limitedTokenRoute(p, r.Method, route.Path, params["id"]); e != nil {
 				writeProblem(w, r, e)
 				return

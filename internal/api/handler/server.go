@@ -191,6 +191,13 @@ type Caller struct {
 	Role          store.Role
 	Verified      bool
 	p             *principal
+	s             *Server
+}
+
+// AllowsRequest reports whether the organization accepts the address r comes from. Resolve has
+// checked it; this is for a caller remembered from an earlier request.
+func (c Caller) AllowsRequest(r *http.Request) bool {
+	return addressAllowed(c.p.cidrs, clientIP(c.s.withClientIP(r)))
 }
 
 // Can reports whether the caller holds scope (token scopes within the role's limit).
@@ -222,8 +229,10 @@ const (
 func (a *Authenticator) Resolve(w http.ResponseWriter, r *http.Request) (Caller, AuthResult) {
 	p, e := a.s.authenticate(r)
 	switch {
+	case e == nil && p.refusedIP != "":
+		e = errAddress(p.refusedIP)
 	case e == nil:
-		return Caller{UserID: p.UserID, OrgID: p.OrgID, Role: p.Role, Verified: p.Verified, p: p}, AuthOK
+		return Caller{s: a.s, UserID: p.UserID, OrgID: p.OrgID, Role: p.Role, Verified: p.Verified, p: p}, AuthOK
 	case e.Status == http.StatusServiceUnavailable:
 		return Caller{}, AuthUnavailable
 	}

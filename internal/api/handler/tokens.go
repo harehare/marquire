@@ -57,6 +57,11 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 	}
 
 	orgID, role := p.OrgID, p.Role
+	// From an address the organization refuses, only moving to another one is possible.
+	if p.refusedIP != "" && (req.Body.OrgId == nil || *req.Body.OrgId == p.OrgID || req.Body.Kind == nil || string(*req.Body.Kind) != store.TokenSession) {
+		return nil, errAddress(p.refusedIP)
+	}
+
 	if req.Body.OrgId != nil && *req.Body.OrgId != p.OrgID {
 		m, err := s.cfg.Store.GetMembership(ctx, *req.Body.OrgId, p.UserID)
 		if err != nil {

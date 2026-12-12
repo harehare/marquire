@@ -50,6 +50,7 @@ func (auth) Authenticate(w http.ResponseWriter, r *http.Request) (gateway.Caller
 	if limited {
 		c.CanUseDatabase = func(id string) bool { return id == only }
 	}
+	c.AllowsRequest = func(r *http.Request) bool { return r.Header.Get("X-Test-From") != "outside" }
 
 	return c, gateway.Authenticated
 }

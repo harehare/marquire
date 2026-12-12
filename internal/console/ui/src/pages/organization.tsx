@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { AuditEvent, Delivery, Invitation, List, MaintenanceWindow, Member, Org, OrgSummary, Webhook } from "../api/types";
+import type { AuditEvent, Delivery, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSummary, Webhook } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
 import { useConfirm } from "../components/dialog";
@@ -259,13 +259,45 @@ function Activity({ o }: { o: Org }) {
   );
 }
 
+// Where the organization's tokens may be used from: everywhere, or listed networks only.
+function AllowedAddresses({ o }: { o: Org }) {
+  const list = useQuery({ queryKey: ["ip-allowlist", o.id], queryFn: () => api<IpAllowlist>("GET", `/orgs/${o.id}/ip-allowlist`) });
+  const run = useAction();
+  const [text, setText] = useState<string | null>(null);
+
+  if (list.isError) return <><h2>Allowed addresses</h2><LoadError error={list.error} /></>;
+
+  if (!list.data) return null;
+  const value = text ?? list.data.cidrs.join("\n");
+  return (
+    <>
+      <h2>Allowed addresses</h2>
+      <div className="card">
+        <p className="muted">One address or CIDR range per line. The API, queries and MCP then answer only from these. Leave empty to allow any address. You are at <span className="mono">{list.data.your_ip}</span>.</p>
+        <p className="muted">Applications that run on a server, such as claude.ai, connect from their own addresses.</p>
+        <form onSubmit={async (ev) => {
+          ev.preventDefault();
+          const cidrs = value.split(/[\s,]+/).filter(Boolean);
+
+          if (await run(() => api("PUT", `/orgs/${o.id}/ip-allowlist`, { cidrs }), cidrs.length ? "Allowed addresses saved." : "Any address is allowed.")) setText(null);
+        }}>
+          <label>Addresses<textarea rows={4} spellCheck={false} value={value} onChange={(e) => setText(e.target.value)} placeholder="203.0.113.0/24" /></label>
+          <button className="secondary" type="submit">Save</button>
+        </form>
+      </div>
+    </>
+  );
+}
+
 export function OrganizationPage() {
   useTitle("Organization");
   const me = useMe();
   const org = useQuery({ queryKey: ["org", me.org.id], queryFn: () => api<Org>("GET", "/orgs/" + me.org.id) });
   const canAdmin = ["owner", "admin"].includes(me.role);
 
-  if (org.isError) return <LoadError error={org.error} />;
+  // The organizations stay reachable when this one cannot be read, for example from an address
+  // it does not accept: otherwise there is no way to another.
+  if (org.isError) return <><LoadError error={org.error} /><YourOrganizations current={me.org.id} /></>;
 
   if (!org.data) return <Loading />;
   const o = org.data;
@@ -282,6 +314,7 @@ export function OrganizationPage() {
       <Members o={o} canAdmin={canAdmin} />
       <YourOrganizations current={o.id} />
       <WindowCard o={o} />
+      {canAdmin && <AllowedAddresses o={o} />}
       {canAdmin && <Webhooks o={o} />}
       {canAdmin && <Activity o={o} />}
     </div>

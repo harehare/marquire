@@ -48,6 +48,8 @@ type Org struct {
 	Name      string
 	Plan      string
 	CreatedAt time.Time
+	// AllowedCIDRs limits where the organization's tokens may be used from; empty means anywhere.
+	AllowedCIDRs []string
 }
 
 type Membership struct {
@@ -548,6 +550,8 @@ type Store interface {
 
 	CreateOrg(ctx context.Context, o Org) error
 	GetOrg(ctx context.Context, id string) (Org, error)
+	// SetOrgAllowedCIDRs replaces the organization's IP allowlist; empty removes it.
+	SetOrgAllowedCIDRs(ctx context.Context, orgID string, cidrs []string) error
 	// LockOrg serializes quota checks for one org until the transaction ends.
 	LockOrg(ctx context.Context, id string) error
 	ListOrgsForUser(ctx context.Context, userID string, p Page) ([]OrgMembership, *Cursor, error)
