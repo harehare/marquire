@@ -1,0 +1,43 @@
+import { SQL_BUILTIN_TABLES, sqlSuggestions, sqlTokens } from "./sql";
+import { extractTable, toCsv } from "./table";
+import { device, human, shortIds } from "./format";
+
+describe("sql", () => {
+  it("offers tables after FROM", () => {
+    const r = sqlSuggestions("SELECT * FROM ", 14, SQL_BUILTIN_TABLES);
+    expect(r?.items.map((i) => i.label)).toEqual(expect.arrayContaining(["documents", "blocks", "links"]));
+  });
+  it("offers the columns of an alias after a dot", () => {
+    const text = "SELECT b. FROM blocks b";
+    const r = sqlSuggestions(text, 9, SQL_BUILTIN_TABLES);
+    expect(r?.items.every((i) => i.kind === "column")).toBe(true);
+    expect(r?.items.map((i) => i.label)).toContain("block_type");
+  });
+  it("stays quiet inside a string", () => {
+    expect(sqlSuggestions("SELECT 'sel", 11, SQL_BUILTIN_TABLES)).toBeNull();
+  });
+  it("tokenizes without losing text", () => {
+    const text = "SELECT count(*), 'a''b' -- hi\nFROM t";
+    expect(sqlTokens(text).map(([, s]) => s).join("")).toBe(text);
+    expect(sqlTokens("count(x)")[0][0]).toBe("function");
+  });
+});
+
+describe("table", () => {
+  it("reads rows as objects and as arrays", () => {
+    expect(extractTable([{ a: 1, b: 2 }, { a: 3 }])).toEqual({ cols: ["a", "b"], rows: [[1, 2], [3, undefined]] });
+    expect(extractTable({ columns: ["x"], rows: [[1]] })).toEqual({ cols: ["x"], rows: [[1]] });
+    expect(extractTable("nope")).toBeNull();
+  });
+  it("defuses spreadsheet formulas and quotes CSV", () => {
+    expect(toCsv({ cols: ["a"], rows: [["=1+1"], ["x,y"], [-5]] })).toBe("a\r\n'=1+1\r\n\"x,y\"\r\n-5\r\n");
+  });
+});
+
+describe("format", () => {
+  it("formats", () => {
+    expect(human(1500)).toBe("1.5 KB");
+    expect(shortIds("tokens/01a26510-cc1e-72ab-87c7-314815c370d4")).toBe("tokens/01a26510…");
+    expect(device("Mozilla/5.0 (Macintosh; Intel Mac OS X) Firefox/120")).toBe("Firefox on macOS");
+  });
+});

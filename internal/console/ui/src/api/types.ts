@@ -1,0 +1,84 @@
+// The parts of the API's responses the console reads (api/openapi.yaml has the full shapes).
+
+export interface List<T> { items: T[] }
+
+export interface Limits { max_databases: number; max_members: number; max_tokens: number; max_queries_per_month: number }
+export interface OrgUsage { databases: number; members: number; tokens: number; queries_this_month: number }
+export interface Org { id: string; name: string; plan: string; usage: OrgUsage; limits: Limits }
+export interface OrgSummary { id: string; name: string; role: string }
+
+export interface Me {
+  user: { id: string; email: string; email_verified: boolean };
+  org: Org;
+  role: string;
+  mfa_enabled?: boolean;
+  platform_admin?: boolean;
+}
+
+export interface TokenResult { token: { id: string }; secret: string }
+
+export type DatabaseState = "creating" | "active" | "deleting" | string;
+export interface Database {
+  id: string;
+  name: string;
+  state: DatabaseState;
+  mqdb_version: string;
+  create_time: string;
+  restored_from?: { backup_id: string; database_id: string };
+}
+
+export interface DayUsage { day: string; queries: number; errors: number }
+export interface DatabaseUsage {
+  database_id: string;
+  size_bytes?: number | null;
+  document_count?: number | null;
+  measured_time?: string;
+  queries: number;
+  errors: number;
+  bytes_out: number;
+  running_seconds: number;
+}
+export interface Usage {
+  month: string;
+  queries_limit: number;
+  days: DayUsage[];
+  totals: { queries: number; errors: number; bytes_out: number; running_seconds: number };
+  databases: DatabaseUsage[];
+}
+
+export interface AuditEvent { time: string; action: string; actor: string; target: string; detail?: string }
+
+export interface Backup { id: string; state: string; create_time: string; bytes?: number | null }
+export interface BackupPolicy { enabled: boolean; interval_seconds: number; retain: number; update_time?: string }
+export interface MaintenanceWindow { days: string[]; start: string; duration_minutes: number }
+export interface BackupExport { state: string; message?: string }
+
+/** What a token may do; the values the API's Scope schema allows. */
+export const Scope = { DbRead: "db:read", DbWrite: "db:write", DbAdmin: "db:admin", OrgAdmin: "org:admin" } as const;
+export type Scope = (typeof Scope)[keyof typeof Scope];
+/** The most a member may hold; owners and admins may hold every scope. */
+export const MEMBER_SCOPES: Scope[] = [Scope.DbRead, Scope.DbWrite];
+export const ALL_SCOPES: Scope[] = [Scope.DbRead, Scope.DbWrite, Scope.DbAdmin, Scope.OrgAdmin];
+export interface ApiToken { id: string; name: string; prefix: string; scopes: Scope[]; database_ids?: string[]; last_used_time?: string }
+export interface Member { user_id: string; email: string; role: string }
+export interface Invitation { id: string; email: string; role: string; expire_time: string }
+export interface Webhook { id: string; url: string; events: string[]; enabled: boolean }
+export interface Delivery { create_time: string; event_type: string; state: string; attempts: number; last_status?: number; last_error?: string }
+export interface Session { id: string; current?: boolean; user_agent?: string; ip?: string; last_used_ip?: string; create_time: string; last_used_time?: string }
+export interface Identity { provider: string; email?: string }
+export interface Provider { id: string; name: string }
+
+export interface StatusComponent { name: string; status: string; detail?: string }
+export interface Status { status: string; components: StatusComponent[]; update_time: string }
+
+export interface AdminOverview {
+  users: number; orgs: number; running_instances: number; deliveries_waiting: number; deliveries_failed: number;
+  databases: Record<string, number>; operations: Record<string, number>;
+}
+export interface AdminOrg { id: string; name: string; plan: string; databases: number; members: number; queries_this_month: number; create_time: string }
+export interface AdminOperation { org_id: string; operation: { create_time: string; type: string; target: string; state: string; attempt?: number } }
+
+export interface ImportResult {
+  imported: number; skipped_count?: number; failed_count?: number; ignored?: number; truncated?: boolean;
+  skipped?: { path: string; reason: string }[]; failed?: { path: string; reason: string }[];
+}

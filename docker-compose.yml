@@ -1,0 +1,16 @@
+# Development PostgreSQL. The host port is assigned by Docker (not fixed);
+# `scripts/pg-url.sh` prints the resulting connection URL.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: marquire
+      POSTGRES_PASSWORD: ${MARQUIRE_PG_PASSWORD:-marquire-dev}
+      POSTGRES_DB: marquire
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marquire"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

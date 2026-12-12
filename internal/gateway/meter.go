@@ -1,0 +1,236 @@
+package gateway
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/harehare/marquire/internal/plan"
+	"github.com/harehare/marquire/internal/store"
+)
+
+// Metering counts what each database does and what it costs to keep running, per UTC day, and
+// enforces the plan's monthly query allowance. Counts are kept in memory and written to the
+// store in batches, so a query never waits for a write; a crash loses at most one batch
+// (FlushEvery). The allowance is therefore approximate by that margin, and it is checked per
+// process: several gateways would each admit up to the allowance until their next reload.
+
+type usageKey struct{ org, db, day string }
+
+type monthState struct {
+	month    string // "2026-01"
+	count    int64  // queries so far this month, committed and pending
+	limit    int64
+	loadedAt time.Time
+}
+
+type meter struct {
+	mu      sync.Mutex
+	pending map[usageKey]*store.UsageRow
+	months  map[string]*monthState
+	lastRun time.Time
+}
+
+func newMeter() *meter {
+	return &meter{pending: map[usageKey]*store.UsageRow{}, months: map[string]*monthState{}}
+}
+
+func dayOf(t time.Time) string   { return t.UTC().Format("2006-01-02") }
+func monthOf(t time.Time) string { return t.UTC().Format("2006-01") }
+
+func monthRange(t time.Time) (from, to string) {
+	u := t.UTC()
+	first := time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
+
+	return dayOf(first), dayOf(first.AddDate(0, 1, -1))
+}
+
+// reloadEvery bounds how stale the in-memory monthly count may be relative to other gateways.
+const reloadEvery = 5 * time.Minute
+
+// FlushEvery is how often counts are written to the store.
+const FlushEvery = 30 * time.Second
+
+// admit reports whether one more query fits in the organization's monthly allowance, and counts
+// it if so. If the store cannot be asked it admits: a metering failure must not become an outage.
+func (g *Gateway) admit(ctx context.Context, orgID string) (ok bool, limit int64) {
+	now := g.Now()
+	g.meter.mu.Lock()
+	st := g.meter.months[orgID]
+	fresh := st != nil && st.month == monthOf(now) && now.Sub(st.loadedAt) < reloadEvery
+	g.meter.mu.Unlock()
+
+	if !fresh {
+		st = g.loadMonth(ctx, orgID, now)
+		if st == nil {
+			return true, 0
+		}
+	}
+	g.meter.mu.Lock()
+	defer g.meter.mu.Unlock()
+
+	if st.count >= st.limit {
+		return false, st.limit
+	}
+	st.count++
+
+	return true, st.limit
+}
+
+func (g *Gateway) loadMonth(ctx context.Context, orgID string, now time.Time) *monthState {
+	org, err := g.Store.GetOrg(ctx, orgID)
+	if err != nil {
+		g.Log.WarnContext(ctx, "gateway: metering: plan lookup failed; admitting", "error", err)
+		return nil
+	}
+	from, to := monthRange(now)
+
+	committed, err := g.Store.CountQueries(ctx, orgID, from, to)
+	if err != nil {
+		g.Log.WarnContext(ctx, "gateway: metering: usage lookup failed; admitting", "error", err)
+		return nil
+	}
+	g.meter.mu.Lock()
+	defer g.meter.mu.Unlock()
+
+	var pending int64
+	for k, r := range g.meter.pending {
+		if k.org == orgID && k.day >= from && k.day <= to {
+			pending += r.Queries
+		}
+	}
+	st := &monthState{month: monthOf(now), count: committed + pending, limit: plan.For(org.Plan).MaxQueriesPerMonth, loadedAt: now}
+	g.meter.months[orgID] = st
+
+	return st
+}
+
+// record adds one finished query to today's row.
+func (g *Gateway) record(orgID, dbID string, failed bool, bytesOut int64) {
+	k := usageKey{orgID, dbID, dayOf(g.Now())}
+	g.meter.mu.Lock()
+	defer g.meter.mu.Unlock()
+
+	r := g.meter.pending[k]
+	if r == nil {
+		r = &store.UsageRow{OrgID: orgID, DatabaseID: dbID, Day: k.day}
+		g.meter.pending[k] = r
+	}
+
+	r.Queries++
+	if failed {
+		r.Errors++
+	}
+	r.BytesOut += bytesOut
+}
+
+// SampleRunning (called by Reap) charges every running database for the time since the last sample, at most a
+// minute (a stalled process must not bill a gap it could not have measured).
+func (g *Gateway) SampleRunning(ctx context.Context) {
+	g.init()
+	now := g.Now()
+	g.meter.mu.Lock()
+	last := g.meter.lastRun
+	g.meter.lastRun = now
+	g.meter.mu.Unlock()
+
+	if last.IsZero() {
+		return
+	}
+
+	secs := int64(now.Sub(last) / time.Second)
+	if secs <= 0 {
+		g.meter.mu.Lock()
+		g.meter.lastRun = last // too soon: keep the older mark so the time is not lost
+		g.meter.mu.Unlock()
+
+		return
+	}
+
+	if secs > 60 {
+		secs = 60
+	}
+
+	in, err := g.Store.ListRunningInstances(ctx, 5000)
+	if err != nil {
+		return
+	}
+	g.meter.mu.Lock()
+	defer g.meter.mu.Unlock()
+
+	for _, i := range in {
+		k := usageKey{i.OrgID, i.DatabaseID, dayOf(now)}
+
+		r := g.meter.pending[k]
+		if r == nil {
+			r = &store.UsageRow{OrgID: i.OrgID, DatabaseID: i.DatabaseID, Day: k.day}
+			g.meter.pending[k] = r
+		}
+		r.RunningSeconds += secs
+	}
+}
+
+// Flush writes pending counts to the store. On failure they are kept for the next try.
+func (g *Gateway) Flush(ctx context.Context) error {
+	g.init()
+	g.meter.mu.Lock()
+
+	rows := make([]store.UsageRow, 0, len(g.meter.pending))
+	for _, r := range g.meter.pending {
+		rows = append(rows, *r)
+	}
+	g.meter.pending = map[usageKey]*store.UsageRow{}
+	g.meter.mu.Unlock()
+
+	if len(rows) == 0 {
+		return nil
+	}
+
+	if err := g.Store.AddUsage(ctx, rows); err != nil {
+		g.meter.mu.Lock() // put them back, merged with anything recorded meanwhile
+		for _, r := range rows {
+			k := usageKey{r.OrgID, r.DatabaseID, r.Day}
+			if cur := g.meter.pending[k]; cur != nil {
+				cur.Queries += r.Queries
+				cur.Errors += r.Errors
+				cur.BytesOut += r.BytesOut
+				cur.RunningSeconds += r.RunningSeconds
+			} else {
+				c := r
+				g.meter.pending[k] = &c
+			}
+		}
+		g.meter.mu.Unlock()
+
+		return err
+	}
+
+	return nil
+}
+
+// statusWriter remembers the status and the bytes of a response.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (w *statusWriter) WriteHeader(c int) {
+	if w.status == 0 {
+		w.status = c
+	}
+	w.ResponseWriter.WriteHeader(c)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+
+	return n, err
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

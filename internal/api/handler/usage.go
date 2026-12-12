@@ -1,0 +1,120 @@
+package handler
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/plan"
+	"github.com/harehare/marquire/internal/store"
+)
+
+// monthBounds returns the first and last day (UTC, "YYYY-MM-DD") of t's month.
+func monthBounds(t time.Time) (string, string) {
+	u := t.UTC()
+	first := time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
+
+	return first.Format("2006-01-02"), first.AddDate(0, 1, -1).Format("2006-01-02")
+}
+
+func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (gen.GetUsageResponseObject, error) {
+	p, err := need(ctx, gen.DbRead)
+	if err != nil {
+		return nil, err
+	}
+	at := s.cfg.Now()
+
+	if req.Params.Month != nil {
+		t, err := time.Parse("2006-01", *req.Params.Month)
+		if err != nil {
+			return nil, errInvalid("month", "month must be YYYY-MM")
+		}
+		at = t
+	}
+	from, to := monthBounds(at)
+
+	org, err := s.cfg.Store.GetOrg(ctx, p.OrgID)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := s.cfg.Store.ListUsage(ctx, p.OrgID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.UsageReport{Month: at.UTC().Format("2006-01"), From: from, To: to, QueriesLimit: plan.For(org.Plan).MaxQueriesPerMonth,
+		Databases: []gen.UsageByDatabase{}, Days: []gen.UsageByDay{}}
+	byDB, byDay := map[string]*store.UsageRow{}, map[string]*store.UsageRow{}
+	add := func(m map[string]*store.UsageRow, k string, r store.UsageRow) {
+		c := m[k]
+		if c == nil {
+			c = &store.UsageRow{}
+			m[k] = c
+		}
+		c.Queries += r.Queries
+		c.Errors += r.Errors
+		c.BytesOut += r.BytesOut
+		c.RunningSeconds += r.RunningSeconds
+	}
+	var total store.UsageRow
+
+	for _, r := range rows {
+		if req.Params.DatabaseId != nil && r.DatabaseID != *req.Params.DatabaseId {
+			continue
+		}
+		add(byDB, r.DatabaseID, r)
+		add(byDay, r.Day, r)
+		total.Queries += r.Queries
+		total.Errors += r.Errors
+		total.BytesOut += r.BytesOut
+		total.RunningSeconds += r.RunningSeconds
+	}
+	out.Totals = amounts(total)
+	// Sizes are as of now, whatever the month; a database that took no queries still has one.
+	insts, err := s.cfg.Store.ListOrgInstances(ctx, p.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	size := map[string]store.Instance{}
+
+	for _, in := range insts {
+		if req.Params.DatabaseId == nil || in.DatabaseID == *req.Params.DatabaseId {
+			size[in.DatabaseID] = in
+			if byDB[in.DatabaseID] == nil {
+				byDB[in.DatabaseID] = &store.UsageRow{}
+			}
+		}
+	}
+
+	for _, k := range sortedKeys(byDB) {
+		r := byDB[k]
+
+		u := gen.UsageByDatabase{DatabaseId: k, Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds}
+		if in, ok := size[k]; ok && in.StoreBytes != nil && in.Documents != nil {
+			u.SizeBytes, u.DocumentCount, u.MeasuredTime = in.StoreBytes, in.Documents, in.MeasuredAt
+		}
+		out.Databases = append(out.Databases, u)
+	}
+
+	for _, k := range sortedKeys(byDay) {
+		r := byDay[k]
+		out.Days = append(out.Days, gen.UsageByDay{Day: k, Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds})
+	}
+
+	return gen.GetUsage200JSONResponse(out), nil
+}
+
+func amounts(r store.UsageRow) gen.UsageAmounts {
+	return gen.UsageAmounts{Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds}
+}
+
+func sortedKeys(m map[string]*store.UsageRow) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+
+	return ks
+}

@@ -1,0 +1,98 @@
+package storetest
+
+import (
+	"testing"
+
+	"github.com/harehare/marquire/internal/store"
+)
+
+func usageCases() map[string]func(*testing.T, store.Store) {
+	return map[string]func(*testing.T, store.Store){
+		"usage is added to, not replaced, and listed by range and organization": func(t *testing.T, s store.Store) {
+			o1, _ := newOrg(t, s, "one")
+			o2, _ := newOrg(t, s, "two")
+			d1 := newDatabase(t, s, o1.ID, "a", base)
+			d2 := newDatabase(t, s, o2.ID, "b", base)
+			add := func(o, d, day string, q, e, b, r int64) {
+				t.Helper()
+
+				if err := s.AddUsage(ctx, []store.UsageRow{{OrgID: o, DatabaseID: d, Day: day, Queries: q, Errors: e, BytesOut: b, RunningSeconds: r}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			add(o1.ID, d1.ID, "2026-01-31", 5, 1, 100, 60)
+			add(o1.ID, d1.ID, "2026-01-31", 3, 0, 50, 30)
+			add(o1.ID, d1.ID, "2026-02-01", 7, 2, 10, 0)
+			add(o2.ID, d2.ID, "2026-01-31", 99, 0, 0, 0)
+
+			rows, err := s.ListUsage(ctx, o1.ID, "2026-01-01", "2026-01-31")
+			if err != nil || len(rows) != 1 || rows[0].Queries != 8 || rows[0].Errors != 1 || rows[0].BytesOut != 150 || rows[0].RunningSeconds != 90 {
+				t.Fatalf("%+v %v", rows, err)
+			}
+
+			rows, _ = s.ListUsage(ctx, o1.ID, "2026-01-01", "2026-02-28")
+			if len(rows) != 2 || rows[0].Day != "2026-01-31" || rows[1].Day != "2026-02-01" {
+				t.Fatalf("not ordered by day: %+v", rows)
+			}
+
+			if n, err := s.CountQueries(ctx, o1.ID, "2026-01-01", "2026-01-31"); err != nil || n != 8 {
+				t.Fatalf("january: %d %v", n, err)
+			}
+
+			if n, _ := s.CountQueries(ctx, o1.ID, "2026-02-01", "2026-02-28"); n != 7 {
+				t.Fatalf("february: %d", n)
+			}
+
+			if n, _ := s.CountQueries(ctx, o2.ID, "2026-02-01", "2026-02-28"); n != 0 {
+				t.Fatalf("an empty range must be 0, got %d", n)
+			}
+
+			if rows, _ := s.ListUsage(ctx, o2.ID, "2026-01-01", "2026-12-31"); len(rows) != 1 || rows[0].Queries != 99 {
+				t.Fatalf("organizations leak into each other: %+v", rows)
+			}
+		},
+		// The gateway keeps a batch that failed and sends all of it again, so a batch that is
+		// written in part would count those rows twice.
+		"a batch of usage is written whole or not at all": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "one")
+			d := newDatabase(t, s, o.ID, "a", base)
+			good := store.UsageRow{OrgID: o.ID, DatabaseID: d.ID, Day: "2026-01-31", Queries: 5}
+
+			bad := store.UsageRow{OrgID: o.ID, DatabaseID: "no-such-database", Day: "2026-01-31", Queries: 1}
+			if err := s.AddUsage(ctx, []store.UsageRow{good, bad}); err == nil {
+				t.Fatal("a row for a database that does not exist was accepted")
+			}
+
+			if n, err := s.CountQueries(ctx, o.ID, "2026-01-01", "2026-01-31"); err != nil || n != 0 {
+				t.Fatalf("part of the failed batch was kept: %d %v", n, err)
+			}
+		},
+		"running instances are those running and serving": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "one")
+			for i, c := range []struct {
+				run   store.RunState
+				phase store.InstancePhase
+			}{{"running", "running"}, {"running", "starting"}, {"stopped", "stopped"}} {
+				d := newDatabase(t, s, o.ID, string(rune('a'+i))+"db", base)
+
+				in := store.Instance{DatabaseID: d.ID, OrgID: o.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: c.run, CreatedAt: base, UpdatedAt: base}
+				if err := s.PutInstance(ctx, in); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ClaimInstance(ctx, d.ID, "a"); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ReportInstance(ctx, d.ID, "a", store.InstanceReport{Phase: c.phase, ObservedGeneration: 1}, base); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := s.ListRunningInstances(ctx, 10)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("%+v %v", got, err)
+			}
+		},
+	}
+}

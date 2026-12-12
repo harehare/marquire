@@ -1,0 +1,11 @@
+.git
+bin
+marquire-data
+*.db
+*.db-wal
+*.db-shm
+.env
+docs
+node_modules
+internal/console/web/*
+!internal/console/web/.gitkeep

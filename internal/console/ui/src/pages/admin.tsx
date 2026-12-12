@@ -1,0 +1,90 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { api } from "../api/client";
+import type { AdminOperation, AdminOrg, AdminOverview, List } from "../api/types";
+import { useConfirm } from "../components/dialog";
+import { Badge, LoadError, Loading, Table, useTitle } from "../components/ui";
+import { fmt } from "../lib/format";
+import { useAction } from "../lib/hooks";
+
+const by = (m: Record<string, number>) => Object.entries(m).map(([k, v]) => `${v} ${k}`).join(", ") || "none";
+
+function Stat({ label, v }: { label: string; v?: number }) {
+  return <div className="stat"><div className="muted">{label}</div><div className="big">{String(v ?? 0)}</div></div>;
+}
+
+function Operations({ title, list }: { title: string; list: List<AdminOperation> }) {
+  return (
+    <div>
+      <h2>{title}</h2>
+      {list.items.length ? (
+        <div className="card">
+          <Table head={["Created", "Type", "Target", "State", "Attempt", "Org"]}>
+            {list.items.map(({ org_id, operation: o }, i) => (
+              <tr key={i}>
+                <td>{fmt(o.create_time)}</td><td>{o.type}</td><td className="mono">{o.target}</td><td><Badge state={o.state} /></td>
+                <td>{String(o.attempt ?? "")}</td><td className="mono">{org_id.slice(0, 8)}…</td>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      ) : <p className="muted">None.</p>}
+    </div>
+  );
+}
+
+// Operations for people who run the service. The server decides who may see this; a customer
+// gets a 404 and sees an empty page.
+export function AdminPage() {
+  useTitle("Administration");
+  const run = useAction();
+  const ask = useConfirm();
+  const overview = useQuery({ queryKey: ["admin", "overview"], queryFn: () => api<AdminOverview>("GET", "/admin/overview") });
+  const orgs = useQuery({ queryKey: ["admin", "orgs"], queryFn: () => api<List<AdminOrg>>("GET", "/admin/orgs?page_size=100") });
+  const failed = useQuery({ queryKey: ["admin", "failed"], queryFn: () => api<List<AdminOperation>>("GET", "/admin/operations?state=failed&page_size=20") });
+  const waiting = useQuery({ queryKey: ["admin", "waiting"], queryFn: () => api<List<AdminOperation>>("GET", "/admin/operations?state=pending&page_size=20") });
+
+  const error = overview.error ?? orgs.error ?? failed.error ?? waiting.error;
+
+  if (error) return <LoadError error={error} />;
+
+  if (!overview.data || !orgs.data || !failed.data || !waiting.data) return <Loading />;
+  const ov = overview.data;
+  return (
+    <div>
+      <h1>Administration</h1>
+      <div className="stats">
+        <Stat label="Users" v={ov.users} />
+        <Stat label="Organizations" v={ov.orgs} />
+        <Stat label="Running databases" v={ov.running_instances} />
+        <Stat label="Webhooks waiting" v={ov.deliveries_waiting} />
+        <Stat label="Webhooks given up" v={ov.deliveries_failed} />
+      </div>
+      <p className="muted">{"Databases: " + by(ov.databases) + ". Operations: " + by(ov.operations) + "."}</p>
+      <h2>Organizations</h2>
+      <div className="card">
+        <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Created"]}>
+          {orgs.data.items.map((o) => (
+            <tr key={o.id}>
+              <td>{o.name}</td>
+              <td>
+                <select aria-label={"plan of " + o.name} value={o.plan} onChange={async (e) => {
+                  const plan = e.target.value;
+
+                  if (!(await ask("Change plan?", `${o.name} moves from ${o.plan} to ${plan}. The organization sees this in its activity log.`, "Change plan"))) return;
+                  await run(() => api("PATCH", `/admin/orgs/${o.id}`, { plan }), `${o.name} is now on ${plan}.`);
+                }}>
+                  {["free", "pro"].map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+              </td>
+              <td>{String(o.databases)}</td><td>{String(o.members)}</td><td>{String(o.queries_this_month)}</td><td>{fmt(o.create_time)}</td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+      <Operations title="Failed operations" list={failed.data} />
+      <Operations title="Waiting operations" list={waiting.data} />
+      <p className="muted"><Link to="/status">Public status page</Link></p>
+    </div>
+  );
+}

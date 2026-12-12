@@ -1,0 +1,272 @@
+// Package agentprov provisions databases by writing the desired state of an mq-db instance to
+// the control plane's store, where agents pick it up (internal/agentapi), and by waiting for the
+// agent's report. Nothing here reaches out to a host: agents pull.
+package agentprov
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/provision"
+	"github.com/harehare/marquire/internal/store"
+	"github.com/harehare/marquire/internal/telemetry"
+)
+
+func init() {
+	provision.Register("agent", func(_ string, d provision.Deps) (provision.Provisioner, error) {
+		if d.Store == nil || d.Seal == nil {
+			return nil, errors.New("agent provisioner needs the control plane store")
+		}
+
+		return New(d), nil
+	})
+}
+
+type Provisioner struct {
+	Store store.Store
+	Seal  func(string) (string, error)
+	Log   *slog.Logger
+	Now   func() time.Time
+	// ReadyTimeout bounds how long Ready and Destroy wait for an agent. The job executor
+	// retries after that, so it only needs to cover a normal start or stop.
+	ReadyTimeout time.Duration
+	// OpTimeout bounds how long Backup, Restore and DeleteBackup wait for an agent.
+	OpTimeout time.Duration
+	Poll      time.Duration
+}
+
+func New(d provision.Deps) *Provisioner {
+	log := d.Log
+	if log == nil {
+		log = slog.Default()
+	}
+
+	return &Provisioner{Store: d.Store, Seal: d.Seal, Log: log, Now: time.Now, ReadyTimeout: 20 * time.Second, OpTimeout: 5 * time.Minute, Poll: 100 * time.Millisecond}
+}
+
+func newKey() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+
+	return hex.EncodeToString(b)
+}
+
+// Ensure records the desired instance. The first call also creates the instance's API key; later
+// calls change only the spec.
+func (p *Provisioner) Ensure(ctx context.Context, s provision.Spec) error {
+	sealed, err := p.Seal(newKey())
+	if err != nil {
+		return err
+	}
+	now := p.Now()
+
+	err = p.Store.PutInstance(ctx, store.Instance{DatabaseID: s.ID, OrgID: s.OrgID, MqdbVersion: s.MqdbVersion, Config: s.Config,
+		Generation: s.Generation, DataKey: sealed, Run: store.RunRunning, Traceparent: telemetry.Traceparent(ctx), CreatedAt: now, UpdatedAt: now})
+	if errors.Is(err, store.ErrConflict) {
+		return fmt.Errorf("instance %s was deleted and cannot be recreated: %w", s.ID, provision.ErrPermanent)
+	}
+
+	return err
+}
+
+// Ready waits for the agent to report the spec applied and the instance serving (or stopped on
+// purpose, which is how an idle database looks).
+func (p *Provisioner) Ready(ctx context.Context, id string, generation int64) (int64, error) {
+	var last store.Instance
+
+	err := p.wait(ctx, func() (bool, error) {
+		in, err := p.Store.GetInstance(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		last = in
+		serving := in.Phase == store.PhaseRunning || (in.Phase == store.PhaseStopped && in.Run == store.RunStopped)
+
+		return serving && in.ObservedGeneration >= generation, nil
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errTimeout):
+			return 0, p.notReady(last, generation)
+		default:
+			return 0, err
+		}
+	}
+
+	return last.ObservedGeneration, nil
+}
+
+func (p *Provisioner) notReady(in store.Instance, generation int64) error {
+	switch {
+	case in.AgentID == "":
+		return errors.New("no agent has picked up the instance yet")
+	case in.Phase == store.PhaseFailed:
+		return fmt.Errorf("agent %s reports a failure: %s", in.AgentID, in.Message)
+	}
+
+	return fmt.Errorf("agent %s has not applied generation %d (phase %q, generation %d)", in.AgentID, generation, in.Phase, in.ObservedGeneration)
+}
+
+// Destroy asks the agent to remove the instance and waits until it has.
+func (p *Provisioner) Destroy(ctx context.Context, id string) error {
+	err := p.Store.SetInstanceRun(ctx, id, store.RunAbsent, p.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+	var last store.Instance
+
+	err = p.wait(ctx, func() (bool, error) {
+		in, err := p.Store.GetInstance(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		last = in
+		// Nobody ever ran it, so there is nothing to clean up on a host.
+		return in.Phase == store.PhaseAbsent || in.AgentID == "", nil
+	})
+	if errors.Is(err, errTimeout) {
+		return fmt.Errorf("agent %s has not removed the instance yet (phase %q)", last.AgentID, last.Phase)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return p.Store.DeleteInstance(ctx, id)
+}
+
+var errTimeout = errors.New("timed out")
+
+// wait polls cond until it holds, ReadyTimeout passes or ctx ends.
+func (p *Provisioner) wait(ctx context.Context, cond func() (bool, error)) error {
+	return p.waitFor(ctx, p.ReadyTimeout, cond)
+}
+
+func (p *Provisioner) waitFor(ctx context.Context, timeout time.Duration, cond func() (bool, error)) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
+	tick := time.NewTicker(p.Poll)
+	defer tick.Stop()
+
+	for {
+		if ok, err := cond(); err != nil || ok {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return errTimeout
+		case <-tick.C:
+		}
+	}
+}
+
+// runOp asks the agent that holds the data to do op and waits for its answer. The op is keyed by
+// (kind, database, backup), so a retry after a crash or a timeout finds the same op: still
+// pending, or already finished.
+func (p *Provisioner) runOp(ctx context.Context, op store.InstanceOp) (store.InstanceOp, error) {
+	op.ID, op.CreatedAt = ids.New(), p.Now()
+
+	got, err := p.Store.PutOp(ctx, op)
+	if err != nil {
+		return got, err
+	}
+
+	err = p.waitFor(ctx, p.OpTimeout, func() (bool, error) {
+		got, err = p.Store.GetOp(ctx, op.Kind, op.DatabaseID, op.BackupID)
+		return err == nil && got.State != store.InstanceOpPending, err
+	})
+	if errors.Is(err, errTimeout) {
+		return got, fmt.Errorf("agent %s has not finished the %s yet", got.AgentID, op.Kind)
+	}
+
+	if err != nil {
+		return got, err
+	}
+
+	switch got.State {
+	case store.InstanceOpRejected:
+		return got, fmt.Errorf("agent %s cannot do the %s: %s: %w", got.AgentID, op.Kind, got.Message, provision.ErrPermanent)
+	case store.InstanceOpFailed:
+		return got, fmt.Errorf("agent %s failed the %s: %s", got.AgentID, op.Kind, got.Message)
+	}
+
+	return got, nil
+}
+
+// Backup has the agent that runs the database take one on its host and returns its size.
+func (p *Provisioner) Backup(ctx context.Context, dbID, backupID string) (int64, error) {
+	in, err := p.Store.GetInstance(ctx, dbID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return 0, fmt.Errorf("database %s has no instance: %w", dbID, provision.ErrPermanent)
+	case err != nil:
+		return 0, err
+	case in.AgentID == "":
+		return 0, errors.New("no agent has picked up the instance yet") // may happen soon: retry
+	}
+	op, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceBackup, AgentID: in.AgentID, DatabaseID: dbID, BackupID: backupID, MqdbVersion: in.MqdbVersion})
+
+	return op.Bytes, err
+}
+
+// Restore has the agent that holds the backup build the new database's store from it, then
+// creates the instance on that same agent: the backup exists only on its host.
+func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB, backupID, toTime string) error {
+	src, err := p.Store.GetOp(ctx, store.InstanceBackup, srcDB, backupID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return fmt.Errorf("no record of backup %s of database %s: %w", backupID, srcDB, provision.ErrPermanent)
+	case err != nil:
+		return err
+	case src.State != store.InstanceOpSucceeded:
+		return fmt.Errorf("backup %s was not completed: %w", backupID, provision.ErrPermanent)
+	}
+
+	if _, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceRestore, AgentID: src.AgentID, DatabaseID: s.ID, SourceDatabaseID: srcDB, BackupID: backupID, ToTime: toTime, MqdbVersion: s.MqdbVersion}); err != nil {
+		return err
+	}
+
+	if err := p.Ensure(ctx, s); err != nil {
+		return err
+	}
+	// Another agent must not create an empty store where the restored one is not.
+	if err := p.Store.ClaimInstance(ctx, s.ID, src.AgentID); err != nil {
+		return fmt.Errorf("the restored database must run on agent %s, which holds its data: %w", src.AgentID, err)
+	}
+
+	return nil
+}
+
+// DeleteBackup removes a backup from the host that holds it. A backup nobody knows is gone.
+func (p *Provisioner) DeleteBackup(ctx context.Context, dbID, backupID string) error {
+	b, err := p.Store.GetOp(ctx, store.InstanceBackup, dbID, backupID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if _, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceDeleteBackup, AgentID: b.AgentID, DatabaseID: dbID, BackupID: backupID, MqdbVersion: b.MqdbVersion}); err != nil {
+		return err
+	}
+
+	return p.Store.DeleteBackupOps(ctx, dbID, backupID)
+}

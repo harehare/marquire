@@ -1,0 +1,245 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+
+	"github.com/harehare/marquire/internal/store"
+)
+
+const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at`
+
+func scanInstance(r scanner) (store.Instance, error) {
+	var in store.Instance
+	var cfg string
+	var reported, last, rotated, bytes, docs, measured sql.NullInt64
+	var created, updated int64
+
+	var revoke int
+	if err := r.Scan(&in.DatabaseID, &in.OrgID, &in.MqdbVersion, &cfg, &in.Generation, &in.DataKey, &in.Run, &in.AgentID,
+		&in.ObservedGeneration, &in.Phase, &in.Addr, &in.Message, &reported, &last, &in.Traceparent, &created, &updated,
+		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured); err != nil {
+		return in, notFound(err)
+	}
+
+	if err := json.Unmarshal([]byte(cfg), &in.Config); err != nil {
+		return in, err
+	}
+	in.ReportedAt, in.LastRequestAt, in.KeysRotatedAt = ptrTime(reported), ptrTime(last), ptrTime(rotated)
+	in.RevokeOld = revoke != 0
+	in.StoreBytes, in.Documents, in.MeasuredAt = ptrInt(bytes), ptrInt(docs), ptrTime(measured)
+	in.CreatedAt, in.UpdatedAt = fromMicros(created), fromMicros(updated)
+
+	return in, nil
+}
+
+func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
+	cfg, err := json.Marshal(in.Config)
+	if err != nil {
+		return err
+	}
+	// Update first: the common case is a spec change on an existing instance.
+	res, err := s.exec(ctx, `UPDATE instances SET mqdb_version = ?, config = ?, generation = ?, traceparent = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`,
+		in.MqdbVersion, string(cfg), in.Generation, in.Traceparent, micros(in.UpdatedAt), in.DatabaseID)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+
+	_, err = s.exec(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL)`,
+		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
+	if err == store.ErrAlreadyExists {
+		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
+	}
+
+	return err
+}
+
+func (s *Store) GetInstance(ctx context.Context, id string) (store.Instance, error) {
+	return scanInstance(s.queryRow(ctx, `SELECT `+instCols+` FROM instances WHERE database_id = ?`, id))
+}
+
+func (s *Store) ListInstances(ctx context.Context, agentID string) ([]store.Instance, error) {
+	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE agent_id = ? OR agent_id = '' ORDER BY created_at, database_id`, agentID)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanInstance)
+}
+
+func collect[T any](rows *sql.Rows, scan func(scanner) (T, error)) ([]T, error) {
+	defer rows.Close()
+	var out []T
+
+	for rows.Next() {
+		v, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+
+	return out, rows.Err()
+}
+
+func (s *Store) ClaimInstance(ctx context.Context, id, agentID string) error {
+	res, err := s.exec(ctx, `UPDATE instances SET agent_id = ? WHERE database_id = ? AND (agent_id = '' OR agent_id = ?)`, agentID, id, agentID)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+
+	if _, err := s.GetInstance(ctx, id); err != nil {
+		return err
+	}
+
+	return store.ErrConflict
+}
+
+func (s *Store) ReportInstance(ctx context.Context, id, agentID string, r store.InstanceReport, at time.Time) error {
+	res, err := s.exec(ctx, `UPDATE instances SET observed_generation = ?, observed_key_epoch = ?, phase = ?, addr = ?, message = ?, reported_at = ?
+		WHERE database_id = ? AND agent_id = ?`, r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message, micros(at), id, agentID)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n > 0 {
+		if r.Measure != nil {
+			_, err = s.exec(ctx, `UPDATE instances SET store_bytes = ?, documents = ?, measured_at = ? WHERE database_id = ?`, r.Measure.StoreBytes, r.Measure.Documents, micros(at), id)
+		}
+
+		return err
+	}
+
+	if _, err := s.GetInstance(ctx, id); err != nil {
+		return err
+	}
+
+	return store.ErrConflict
+}
+
+func (s *Store) ListOrgInstances(ctx context.Context, orgID string) ([]store.Instance, error) {
+	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE org_id = ? AND run <> 'absent' ORDER BY created_at, database_id`, orgID)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanInstance)
+}
+
+func ptrInt(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+
+	return &n.Int64
+}
+
+func (s *Store) SetInstanceRun(ctx context.Context, id string, run store.RunState, at time.Time) error {
+	res, err := s.exec(ctx, `UPDATE instances SET run = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`, run, micros(at), id)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+
+	in, err := s.GetInstance(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if in.Run == store.RunAbsent && run == store.RunAbsent {
+		return nil
+	}
+
+	return store.ErrConflict
+}
+
+func (s *Store) TouchInstance(ctx context.Context, id string, at time.Time) error {
+	return s.one(ctx, `UPDATE instances SET last_request_at = ? WHERE database_id = ?`, micros(at), id)
+}
+
+func (s *Store) ListIdleInstances(ctx context.Context, before time.Time, limit int) ([]store.Instance, error) {
+	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances
+		WHERE run = 'running' AND phase = 'running' AND COALESCE(last_request_at, reported_at, created_at) < ?
+		ORDER BY database_id LIMIT ?`, micros(before), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanInstance)
+}
+
+func (s *Store) DeleteInstance(ctx context.Context, id string) error {
+	_, err := s.exec(ctx, `DELETE FROM instances WHERE database_id = ?`, id)
+	return err
+}
+
+func (s *Store) BeginKeyRotation(ctx context.Context, id, next string, revokeOld bool, at time.Time) (store.Instance, error) {
+	revoke := 0
+	if revokeOld {
+		revoke = 1
+	}
+
+	res, err := s.exec(ctx, `UPDATE instances SET next_data_key = ?, revoke_old = ?, key_epoch = key_epoch + 1, updated_at = ?
+		WHERE database_id = ? AND run <> 'absent' AND next_data_key = ''`, next, revoke, micros(at), id)
+	if err != nil {
+		return store.Instance{}, err
+	}
+
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, err := s.GetInstance(ctx, id); err != nil {
+			return store.Instance{}, err
+		}
+
+		return store.Instance{}, store.ErrConflict
+	}
+
+	return s.GetInstance(ctx, id)
+}
+
+// The new key is current only once the agent has applied the epoch that added it, so the
+// gateway never presents a key the instance does not know yet. The epoch moves again so the
+// agent applies the final set (without the old key, when it was revoked).
+func (s *Store) PromoteStagedKeys(ctx context.Context, at time.Time) ([]string, error) {
+	rows, err := s.query(ctx, `UPDATE instances SET
+			prev_data_key = CASE WHEN revoke_old = 1 THEN '' ELSE data_key END,
+			data_key = next_data_key, next_data_key = '', revoke_old = 0,
+			key_epoch = key_epoch + 1, keys_rotated_at = ?, updated_at = ?
+		WHERE next_data_key <> '' AND observed_key_epoch >= key_epoch AND run <> 'absent'
+		RETURNING database_id`, micros(at), micros(at))
+	if err != nil {
+		return nil, err
+	}
+
+	return collectIDs(rows)
+}
+
+func (s *Store) ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([]string, error) {
+	rows, err := s.query(ctx, `UPDATE instances SET prev_data_key = '', key_epoch = key_epoch + 1, updated_at = ?
+		WHERE prev_data_key <> '' AND keys_rotated_at < ? AND run <> 'absent'
+		RETURNING database_id`, micros(at), micros(before))
+	if err != nil {
+		return nil, err
+	}
+
+	return collectIDs(rows)
+}
+
+func collectIDs(rows *sql.Rows) ([]string, error) {
+	return collect(rows, func(r scanner) (string, error) {
+		var id string
+		return id, r.Scan(&id)
+	})
+}

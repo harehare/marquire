@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
+  "ignorePatterns": ["internal/console/web", "sdk/typescript/dist*", "**/node_modules"],
+  "jsPlugins": ["./tools/lint/node_modules/@stylistic/eslint-plugin/dist/index.js"],
+  "rules": {
+    "@stylistic/padding-line-between-statements": [
+      "warn",
+      { "blankLine": "always", "prev": "*", "next": ["if", "for", "while", "switch", "try"] },
+      { "blankLine": "any", "prev": ["const", "let"], "next": ["if", "for", "while", "switch", "try"] }
+    ],
+    "no-unused-expressions": ["warn", { "allowShortCircuit": true, "allowTernary": true }],
+    "no-sparse-arrays": "off"
+  },
+  "overrides": [
+    {
+      "files": ["internal/console/ui/src/**/*.{ts,tsx}"],
+      "rules": { "no-unused-vars": ["warn", { "vars": "local" }] }
+    }
+  ]
+}

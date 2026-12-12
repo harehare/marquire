@@ -1,0 +1,36 @@
+# OpenTelemetry Collector (contrib distribution) between Marquire and the backends.
+# Point Marquire at it with OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 (OTLP/HTTP).
+# Not run in CI: validate with `otelcol-contrib validate --config otel-collector.yaml`.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+  # mq-db writes plain log lines to its output; the agent keeps the last bytes in error messages,
+  # and a filelog receiver can read each instance's log if you redirect it to a file.
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+  batch: {}
+  # Second line of defence: Marquire already redacts secrets in its own logs and never puts them in labels.
+  redaction:
+    allow_all_keys: true
+    blocked_values:
+      - 'mqr_[a-z0-9]{8}_[a-z0-9]{32}'
+      - '(?i)bearer\s+[a-z0-9._-]+'
+    blocked_key_patterns:
+      - '(?i).*(token|secret|password|authorization|api[-_]?key|cookie).*'
+    summary: info
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls: {insecure: true}
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+service:
+  pipelines:
+    metrics: {receivers: [otlp], processors: [memory_limiter, redaction, batch], exporters: [prometheus]}
+    traces: {receivers: [otlp], processors: [memory_limiter, redaction, batch], exporters: [otlp/tempo]}

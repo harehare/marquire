@@ -1,0 +1,50 @@
+package sqlstore
+
+import (
+	"context"
+
+	"github.com/harehare/marquire/internal/store"
+)
+
+// DeleteUser removes the user and everything that is only about them. The audit log keeps the
+// user's id and nothing else. Call it inside a transaction.
+func (s *Store) DeleteUser(ctx context.Context, userID, email string) error {
+	if _, err := s.exec(ctx, `DELETE FROM invitations WHERE invited_by = ? OR email = ?`, userID, email); err != nil {
+		return err
+	}
+
+	for _, table := range []string{"tokens", "memberships", "recovery_codes", "email_tokens", "identities"} {
+		if _, err := s.exec(ctx, `DELETE FROM `+table+` WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
+	}
+
+	return s.one(ctx, `DELETE FROM users WHERE id = ?`, userID)
+}
+
+// RetireOrg empties an organization nobody belongs to any more. The row itself stays, renamed,
+// because operations and deleted databases point at it and jobs may still be removing its data.
+// Call it inside a transaction.
+func (s *Store) RetireOrg(ctx context.Context, orgID string) error {
+	if _, err := s.exec(ctx, `DELETE FROM webhook_deliveries WHERE webhook_id IN (SELECT id FROM webhooks WHERE org_id = ?)`, orgID); err != nil {
+		return err
+	}
+
+	for _, table := range []string{"webhooks", "backup_policies", "maintenance_windows", "invitations", "usage_alerts", "idempotency_keys", "tokens", "memberships"} {
+		if _, err := s.exec(ctx, `DELETE FROM `+table+` WHERE org_id = ?`, orgID); err != nil {
+			return err
+		}
+	}
+
+	return s.one(ctx, `UPDATE orgs SET name = ? WHERE id = ?`, "deleted-"+orgID, orgID)
+}
+
+// ListOrgBackups lists every backup of the organization, including those of deleted databases.
+func (s *Store) ListOrgBackups(ctx context.Context, orgID string) ([]store.Backup, error) {
+	rows, err := s.query(ctx, `SELECT `+backupCols+` FROM backups WHERE org_id = ? ORDER BY created_at, id`, orgID)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanBackup)
+}

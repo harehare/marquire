@@ -1,0 +1,171 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/plan"
+	"github.com/harehare/marquire/internal/store"
+)
+
+func toToken(t store.Token) gen.Token {
+	out := gen.Token{Id: t.ID, OrgId: t.OrgID, Name: t.Name, Prefix: t.Prefix, CreateTime: t.CreatedAt, ExpireTime: t.ExpiresAt, LastUsedTime: t.LastUsedAt}
+	for _, sc := range t.Scopes {
+		out.Scopes = append(out.Scopes, gen.Scope(sc))
+	}
+
+	if len(t.DatabaseIDs) > 0 {
+		out.DatabaseIds = &t.DatabaseIDs
+	}
+
+	return out
+}
+
+func (s *Server) ListTokens(ctx context.Context, req gen.ListTokensRequestObject) (gen.ListTokensResponseObject, error) {
+	p, err := needUser(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+
+	page, err := pageFrom(req.Params.PageSize, req.Params.PageToken)
+	if err != nil {
+		return nil, err
+	}
+
+	items, next, err := s.cfg.Store.ListTokens(ctx, p.OrgID, p.UserID, page)
+	if err != nil {
+		return nil, err
+	}
+
+	out := gen.TokenList{Items: make([]gen.Token, 0, len(items)), NextPageToken: nextToken(next)}
+	for _, t := range items {
+		out.Items = append(out.Items, toToken(t))
+	}
+
+	return gen.ListTokens200JSONResponse(out), nil
+}
+
+// CreateToken mints a token for the caller. It can never carry a scope the caller's own token
+// lacks, nor one the caller's role in the target org forbids.
+func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObject) (gen.CreateTokenResponseObject, error) {
+	p, err := needUser(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+
+	orgID, role := p.OrgID, p.Role
+	if req.Body.OrgId != nil && *req.Body.OrgId != p.OrgID {
+		m, err := s.cfg.Store.GetMembership(ctx, *req.Body.OrgId, p.UserID)
+		if err != nil {
+			return nil, errForbidden("you are not a member of that organization")
+		}
+		orgID, role = m.OrgID, m.Role
+	}
+	allowed := roleScopes(role)
+	var scopes []string
+
+	for _, sc := range req.Body.Scopes {
+		if !p.has(sc) || !slices.Contains(allowed, string(sc)) {
+			return nil, errForbidden("cannot grant scope " + string(sc))
+		}
+
+		if !slices.Contains(scopes, string(sc)) {
+			scopes = append(scopes, string(sc))
+		}
+	}
+	var dbIDs []string
+
+	if req.Body.DatabaseIds != nil && len(*req.Body.DatabaseIds) > 0 {
+		if slices.Contains(scopes, string(gen.OrgAdmin)) {
+			return nil, errInvalid("database_ids", "a token limited to databases cannot hold org:admin")
+		}
+
+		for _, id := range *req.Body.DatabaseIds {
+			if !p.mayUse(id) {
+				return nil, errForbidden("this token cannot reach database " + id)
+			}
+
+			if _, err := s.cfg.Store.GetDatabase(ctx, orgID, id); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return nil, errInvalid("database_ids", "no such database: "+id)
+				}
+
+				return nil, err
+			}
+
+			if !slices.Contains(dbIDs, id) {
+				dbIDs = append(dbIDs, id)
+			}
+		}
+	}
+	var exp *time.Time
+
+	if d := req.Body.ExpiresInDays; d != nil {
+		t := s.cfg.Now().AddDate(0, 0, *d)
+		exp = &t
+	}
+	kind := store.TokenAPI
+
+	if req.Body.Kind != nil && *req.Body.Kind == gen.TokenCreateKindSession {
+		if exp == nil {
+			return nil, errInvalid("expires_in_days", "a session must expire")
+		}
+		kind = store.TokenSession
+	}
+	var tok gen.TokenCreated
+
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		org, err := tx.GetOrg(ctx, orgID)
+		if err != nil {
+			return err
+		}
+
+		if err := tx.LockOrg(ctx, orgID); err != nil {
+			return err
+		}
+
+		if kind == store.TokenAPI {
+			n, err := tx.CountTokens(ctx, orgID)
+			if err != nil {
+				return err
+			}
+
+			if limit := plan.For(org.Plan).MaxTokens; n >= limit {
+				return errQuota("active tokens", limit)
+			}
+		}
+		tok, err = s.issueToken(ctx, tx, kind, p.UserID, orgID, req.Body.Name, scopes, dbIDs, exp)
+
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.CreateToken201JSONResponse(tok), nil
+}
+
+func (s *Server) RevokeToken(ctx context.Context, req gen.RevokeTokenRequestObject) (gen.RevokeTokenResponseObject, error) {
+	p, err := needUser(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		if err := tx.RevokeToken(ctx, p.OrgID, p.UserID, req.Id, s.cfg.Now()); err != nil {
+			return err
+		}
+
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditTokenRevoke, "tokens/"+req.Id, "")
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errNotFound("token")
+	} else if err != nil {
+		return nil, err
+	}
+
+	return gen.RevokeToken204Response{}, nil
+}

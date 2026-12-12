@@ -1,0 +1,242 @@
+//go:build unix
+
+package agent
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/harehare/marquire/internal/agentapi"
+)
+
+// proc is one running mq-db.
+type proc struct {
+	cmd     *exec.Cmd
+	addr    string
+	spec    string
+	fp      string   // keysFingerprint of the keys it accepts
+	keys    []string // the full keys it accepts, as of the last start or reload
+	started time.Time
+	done    chan struct{} // closed when the process has exited
+	err     error
+	tail    *ring
+}
+
+func (p *proc) exitErr() error { <-p.done; return p.err }
+
+// terminate asks the process to stop and kills it if it has not within grace.
+func (p *proc) terminate(grace time.Duration) {
+	select {
+	case <-p.done:
+		return
+	default:
+	}
+	_ = p.cmd.Process.Signal(syscall.SIGTERM)
+
+	t := time.NewTimer(grace)
+	defer t.Stop()
+
+	select {
+	case <-p.done:
+	case <-t.C:
+		_ = p.cmd.Process.Kill()
+		<-p.done
+	}
+}
+
+// ring keeps the last bytes of output, for error messages.
+type ring struct {
+	mu      sync.Mutex
+	buf     []byte
+	secrets []string // keys and what is derived from them
+}
+
+func (r *ring) Write(b []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.buf = append(r.buf, b...)
+	if len(r.buf) > 4096 {
+		r.buf = r.buf[len(r.buf)-4096:]
+	}
+
+	return len(b), nil
+}
+
+func (r *ring) setSecrets(s []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.secrets = s
+}
+
+func (r *ring) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	s := string(bytes.TrimSpace(r.buf))
+	for _, k := range r.secrets {
+		s = strings.ReplaceAll(s, k, "[redacted]")
+	}
+
+	return s
+}
+
+// minimalEnv is all a child gets: not the agent's environment, which holds the agent token.
+func minimalEnv(home string) []string {
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
+}
+
+// listening is the first line mq-db prints on stdout once it is bound: the address it actually got.
+type listening struct {
+	Event string `json:"event"`
+	Addr  string `json:"addr"`
+}
+
+func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*proc, error) {
+	dir := a.instDir(in.ID)
+	// Port 0: mq-db picks a free port and reports it, so two instances cannot race for one.
+	// --writable: a managed database is one its owner can put data into.
+	grace := max(int(a.StopTimeout/time.Second)-1, 1)
+	args := []string{"serve", "--db", filepath.Join(dir, "store.mq-db"), "--host", "127.0.0.1", "--port", "0",
+		"--writable", "--shutdown-timeout", strconv.Itoa(grace)}
+	// Keys are only in a file of hashes, never in argv or the environment.
+	keys, err := writeKeysFile(dir, in)
+	if err != nil {
+		return nil, err
+	}
+
+	args = append(args, "--keys-file", keys)
+	if in.Config.TimeoutS != nil {
+		args = append(args, "--timeout", strconv.Itoa(*in.Config.TimeoutS))
+	}
+
+	if in.Config.RateLimitRPS != nil {
+		args = append(args, "--rate-limit", strconv.Itoa(*in.Config.RateLimitRPS))
+	}
+	out := &ring{secrets: secrets(in)}
+	cmd := exec.Command(bin, args...)
+	// Documents have paths a tenant chose, and mq-db 0.4 releases can read files at those paths
+	// (its /mq endpoint, which the gateway does not expose). It runs in an empty directory so that
+	// nothing on the host is reachable that way.
+	files := filepath.Join(dir, "files")
+	if err := os.MkdirAll(files, 0o700); err != nil {
+		return nil, err
+	}
+	cmd.Dir, cmd.Env, cmd.Stderr = files, minimalEnv(dir), out
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	// Own process group: a Ctrl-C aimed at the agent must not kill children before the agent has
+	// stopped them in order.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	p := &proc{cmd: cmd, spec: specKey(in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
+	addrs := make(chan string, 1)
+
+	go func() {
+		// The first line says where it listens; whatever follows is kept for error messages.
+		r := bufio.NewReader(stdout)
+		line, _ := r.ReadString('\n')
+
+		var l listening
+		if json.Unmarshal([]byte(line), &l) == nil && l.Event == "listening" {
+			addrs <- l.Addr
+		} else {
+			_, _ = out.Write([]byte(line))
+		}
+		_, _ = io.Copy(out, r)
+	}()
+	go func() { p.err = cmd.Wait(); close(p.done) }()
+	_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintf("%d %s\n", cmd.Process.Pid, bin)), 0o600)
+
+	deadline := time.Now().Add(a.StartTimeout)
+
+	for {
+		select {
+		case <-p.done:
+			return nil, fmt.Errorf("exited during start: %v: %s", p.err, out.String())
+		case <-ctx.Done():
+			p.terminate(a.StopTimeout)
+			return nil, ctx.Err()
+		case addr := <-addrs:
+			p.addr = addr
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		if p.addr != "" && ready(p.addr) {
+			return p, nil
+		}
+
+		if time.Now().After(deadline) {
+			p.terminate(a.StopTimeout)
+			return nil, fmt.Errorf("not ready within %s: %s", a.StartTimeout, out.String())
+		}
+	}
+}
+
+// ready asks mq-db's readiness probe, which needs no key and turns 503 once it is shutting down.
+func ready(addr string) bool {
+	res, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://" + addr + "/health/ready")
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+
+	return res.StatusCode == http.StatusOK
+}
+
+// adopt stops mq-db processes a previous agent left behind (it crashed or was killed), so a
+// restarted agent never runs two copies against one store.
+func (a *Agent) adopt() {
+	files, _ := filepath.Glob(filepath.Join(a.Dir, "*", "pid"))
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+
+		fields := strings.Fields(string(b))
+		if len(fields) == 2 {
+			if pid, err := strconv.Atoi(fields[0]); err == nil && pid > 1 && sameProgram(pid, fields[1]) {
+				a.Log.Warn("stopping a leftover mq-db", "pid", pid, "file", f)
+
+				_ = syscall.Kill(pid, syscall.SIGTERM)
+				for i := 0; i < 50 && syscall.Kill(pid, 0) == nil; i++ {
+					time.Sleep(100 * time.Millisecond)
+				}
+
+				if syscall.Kill(pid, 0) == nil {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			}
+		}
+		_ = os.Remove(f)
+	}
+}
+
+// sameProgram guards against killing an unrelated process that reused the pid.
+func sameProgram(pid int, bin string) bool {
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	if err != nil {
+		return false
+	}
+
+	return filepath.Base(strings.TrimSpace(string(out))) == filepath.Base(bin)
+}

@@ -1,0 +1,141 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router";
+import { api, ApiError, onUnauthorized, tokenStore } from "../api/client";
+import { ALL_SCOPES, MEMBER_SCOPES, type List, type Me, OrgSummary, Provider, TokenResult } from "../api/types";
+import { useFlash } from "../components/flash";
+import { bootParams } from "./boot";
+import { LINK_ERRORS, SSO_ERRORS } from "./messages";
+
+export interface Config { status_url?: string; version?: string }
+
+interface Session {
+  config: Config;
+  providers: Provider[];
+  token: string | null;
+  // Set while a provider sign-in waits for an authentication code.
+  ssoCode: string | null;
+  signIn: (t: TokenResult) => void;
+  signOut: () => void;
+  logout: () => Promise<void>;
+  exchangeSso: (code: string, mfa?: string) => Promise<void>;
+  switchOrg: (org: OrgSummary) => Promise<void>;
+}
+
+const SessionContext = createContext<Session | null>(null);
+
+export function useSession(): Session {
+  const ctx = useContext(SessionContext);
+
+  if (!ctx) throw new Error("useSession needs a SessionProvider");
+  return ctx;
+}
+
+export const meQuery = { queryKey: ["me"], queryFn: () => api<Me>("GET", "/me"), retry: false } as const;
+
+// Who is signed in, as of the last read. Only for screens inside RequireAuth, which waits for it.
+export function useMe(): Me {
+  const { data } = useQuery(meQuery);
+  return data as Me;
+}
+
+const providerName = (list: Provider[], id: string) => list.find((p) => p.id === id)?.name || id;
+
+let booted = false; // the sign-in code can be used once, whatever the dev server does to effects
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { say, fail } = useFlash();
+  const [token, setToken] = useState(tokenStore.token);
+  const [config, setConfig] = useState<Config>({});
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [ready, setReady] = useState(false);
+  const [ssoCode, setSsoCode] = useState<string | null>(null);
+
+  const signIn = useCallback((t: TokenResult) => {
+    qc.clear(); // nothing read as somebody else, or in another organization, may show
+    tokenStore.set(t.secret, t.token.id);
+    setToken(t.secret);
+  }, [qc]);
+
+  const signOut = useCallback(() => {
+    tokenStore.set(null);
+    setToken(null);
+    setSsoCode(null);
+  }, []);
+
+  useEffect(() => { if (!token) qc.clear(); }, [token, qc]);
+  useEffect(() => { onUnauthorized(signOut); }, [signOut]);
+
+  // Logging out ends the session on the server too, so a copy of its token is worth nothing. If
+  // that fails (offline, or the token is not a session) the console still forgets it.
+  const logout = useCallback(async () => {
+    const id = tokenStore.tokenId;
+
+    if (id) { try { await api("DELETE", "/sessions/" + id); } catch { /* the session may already be gone */ } }
+    navigate("/login", { replace: true });
+    signOut();
+  }, [navigate, signOut]);
+
+  const exchangeSso = useCallback(async (code: string, mfa?: string) => {
+    try {
+      const res = await api<{ token: TokenResult }>("POST", "/oauth/exchange", mfa ? { code, mfa_code: mfa } : { code });
+      signIn(res.token);
+      setSsoCode(null);
+    } catch (e) {
+      const t = e instanceof ApiError ? e.kind : "";
+
+      if (t.endsWith("mfa-required") || t.endsWith("invalid-mfa-code")) {
+        if (mfa) fail(e);
+        setSsoCode(code);
+        return;
+      }
+      fail(e);
+      setSsoCode(null);
+      navigate("/login", { replace: true });
+    }
+  }, [signIn, fail, navigate]);
+
+  // Moves the console to another organization of the same user: it gets a token there, and drops
+  // the one it was using.
+  const switchOrg = useCallback(async (org: OrgSummary) => {
+    const scopes = org.role === "member" ? MEMBER_SCOPES : ALL_SCOPES;
+    const t = await api<TokenResult>("POST", "/tokens", { name: "console", scopes, expires_in_days: 30, org_id: org.id, kind: "session" });
+    const old = tokenStore.tokenId;
+
+    if (old) { try { await api("DELETE", "/sessions/" + old); } catch { /* it may already be gone, or be an API token */ } }
+    signIn(t);
+  }, [signIn]);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      let list: Provider[] = [];
+      try { const c = await (await fetch("/config.json")).json(); if (live) setConfig(c); } catch { /* the built-in links will do */ }
+      try { list = (await api<List<Provider>>("GET", "/oauth/providers")).items; } catch { /* none */ }
+
+      if (!live) return;
+      setProviders(list);
+      setReady(true);
+
+      if (booted) return;
+      booted = true; // the address said what it said once: the sign-in code is single-use
+
+      if (bootParams.sso) await exchangeSso(bootParams.sso);
+
+      if (bootParams.ssoError) say("error", SSO_ERRORS[bootParams.ssoError] || SSO_ERRORS.failed);
+
+      if (bootParams.linkError) say("error", LINK_ERRORS[bootParams.linkError] || LINK_ERRORS.failed);
+
+      if (bootParams.linked) say("ok", `${providerName(list, bootParams.linked)} linked. You can now sign in with it.`);
+    })();
+    return () => { live = false; };
+  }, [exchangeSso, say]);
+
+  const value = useMemo(() => ({ config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg }),
+    [config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg]);
+
+  if (!ready) return null;
+  return <SessionContext value={value}>{children}</SessionContext>;
+}

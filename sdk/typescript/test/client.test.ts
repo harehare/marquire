@@ -1,0 +1,215 @@
+// Runs the SDK against the real service. Set MARQUIRE_BIN to a built `marquire` binary.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Marquire, MarquireError, verifyWebhookSignature } from "../src/index.js";
+import { createHmac } from "node:crypto";
+
+const bin = process.env.MARQUIRE_BIN;
+// With a real mq-db the data path works, and the import test runs. Without one the service uses a fake.
+const mqdb = process.env.MARQUIRE_MQDB_BIN;
+let proc: ChildProcess;
+let dir: string;
+let base = "";
+
+before(async () => {
+  if (!bin) throw new Error("set MARQUIRE_BIN to the marquire binary");
+  dir = mkdtempSync(join(tmpdir(), "marquire-sdk-"));
+  const args = ["serve", "--data", join(dir, "data")];
+  args.push(...(mqdb ? ["--mqdb-bin", mqdb] : ["--provisioner", `fake:${join(dir, "plane")}`]));
+  proc = spawn(bin, args, { stdio: ["ignore", "pipe", "ignore"] });
+  base = await new Promise<string>((resolve, reject) => {
+    let buf = "";
+    proc.stdout!.on("data", (d: Buffer) => {
+      buf += d.toString();
+      const m = buf.match(/"addr":"([^"]+)"/);
+      if (m) resolve(`http://${m[1]}`);
+    });
+    proc.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+  });
+});
+
+after(() => { proc?.kill(); });
+
+test("signup, create, find, tokens, delete", async () => {
+  const c = new Marquire({ baseUrl: base, pollIntervalMs: 20 });
+  const res = await c.signup("sdk@example.com", "a long enough pass");
+  assert.equal(res.user.email, "sdk@example.com");
+
+  const mailDir = join(dir, "data", "mailbox");
+  const text = readFileSync(join(mailDir, readdirSync(mailDir)[0]), "utf8");
+  const tok = text.match(/^\s+([a-z2-7]{26})$/m)?.[1];
+  assert.ok(tok, "verification token in mail");
+  await c.verifyEmail(tok);
+
+  assert.equal((await c.me()).user.email, "sdk@example.com");
+
+  const db = await c.createDatabase("notes");
+  assert.equal(db.state, "active");
+  assert.equal((await c.findDatabase("notes")).id, db.id);
+  assert.equal((await c.findDatabase(db.id)).name, "notes");
+
+  const t = await c.createToken({ name: "ro", scopes: ["db:read"], databaseIds: [db.id], expiresInDays: 3 });
+  assert.ok(t.secret.startsWith("mqr_"));
+  await c.revokeToken(t.token.id);
+
+  await c.deleteDatabase(db.id);
+  assert.deepEqual(await c.listDatabases(), []);
+});
+
+/** The token in the newest mail to `to` whose subject contains `subject`. */
+function mailToken(to: string, subject: string): string {
+  const mailDir = join(dir, "data", "mailbox");
+  let found = "";
+  for (const f of readdirSync(mailDir).sort()) {
+    const text = readFileSync(join(mailDir, f), "utf8");
+    if (text.includes(`To: ${to}\n`) && text.split("\n")[1].includes(subject)) found = text.match(/^\s+([a-z2-7]{26})$/m)?.[1] ?? found;
+  }
+  assert.ok(found, `no ${subject} mail for ${to}`);
+  return found;
+}
+
+test("password reset and change", async () => {
+  const c = new Marquire({ baseUrl: base });
+  await c.signup("reset@example.com", "a long enough pass");
+  const anon = new Marquire({ baseUrl: base });
+  await anon.requestPasswordReset("nobody@example.com"); // looks the same as a known address
+  await anon.requestPasswordReset("reset@example.com");
+  await anon.confirmPasswordReset(mailToken("reset@example.com", "Reset"), "a brand new passphrase");
+  await assert.rejects(c.me(), (e: unknown) => e instanceof MarquireError && e.status === 401);
+  await anon.login("reset@example.com", "a brand new passphrase");
+  await assert.rejects(anon.changePassword("wrong password!!", "yet another passphrase"), (e: unknown) => e instanceof MarquireError && e.status === 403);
+  await anon.changePassword("a brand new passphrase", "yet another passphrase");
+  await anon.me(); // the calling token survives a change
+});
+
+test("invitations", async () => {
+  const owner = new Marquire({ baseUrl: base });
+  await owner.signup("boss@example.com", "a long enough pass");
+  await owner.verifyEmail(mailToken("boss@example.com", "Confirm"));
+  const org = (await owner.me()).org;
+
+  const inv = await owner.invite(org.id, "guest@example.com", "member");
+  assert.equal(inv.role, "member");
+  assert.equal((await owner.listInvitations(org.id)).length, 1);
+
+  const guest = new Marquire({ baseUrl: base });
+  await guest.signup("guest@example.com", "a long enough pass");
+  await guest.verifyEmail(mailToken("guest@example.com", "Confirm"));
+  const joined = await guest.acceptInvitation(mailToken("guest@example.com", "invited"));
+  assert.equal(joined.id, org.id);
+  const members = await owner.listMembers(org.id);
+  assert.equal(members.length, 2);
+  await owner.removeMember(org.id, members.find((m) => m.email === "guest@example.com")!.user_id);
+
+  const log = await owner.auditLog(org.id);
+  assert.ok(log.some((e) => e.action === "invitation.accept"), JSON.stringify(log));
+  assert.deepEqual((await owner.auditLog(org.id, { action: "invitation." })).map((e) => e.action), ["invitation.accept", "invitation.create"]);
+
+  const again = await owner.invite(org.id, "other@example.com", "admin");
+  await owner.revokeInvitation(org.id, again.id);
+  assert.equal((await owner.listInvitations(org.id)).length, 0);
+});
+
+test("import a folder of documents", { skip: mqdb ? false : "set MARQUIRE_MQDB_BIN to run against a real mq-db" }, async () => {
+  const c = new Marquire({ baseUrl: base, pollIntervalMs: 50 });
+  await c.signup("import@example.com", "a long enough pass");
+  await c.verifyEmail(mailToken("import@example.com", "Confirm"));
+  const db = await c.createDatabase("knowledge");
+
+  const long = "very/".repeat(30) + "deep.md"; // over 100 bytes: needs the ustar prefix
+  const res = await c.importFiles(db.id, [
+    { path: "guide/intro.md", content: "# Intro\n\nWelcome.\n" },
+    { path: "guide/日本語.md", content: "# 日本語\n\n本文\n" },
+    { path: long, content: "# Deep\n" },
+    { path: "../escape.md", content: "# no" },
+    { path: "notes.txt", content: "not markdown" },
+  ]);
+  assert.equal(res.imported, 3, JSON.stringify(res));
+  assert.equal(res.skipped_count, 1);
+  assert.equal(res.ignored, 1);
+
+  const rows = JSON.stringify(await c.sql(db.id, "SELECT path FROM documents ORDER BY path"));
+  assert.ok(rows.includes("guide/intro.md") && rows.includes("日本語.md") && rows.includes(long), rows);
+  assert.ok(!rows.includes("escape"));
+  const listed = await c.listDocuments(db.id, { prefix: "guide/" });
+  assert.deepEqual(listed.map((d) => d.path), ["guide/intro.md", "guide/日本語.md"]);
+  assert.deepEqual((await c.listDocuments(db.id, { after: "guide/intro.md", prefix: "guide/" })).map((d) => d.path), ["guide/日本語.md"]);
+
+  for (const p of ["x' OR '1'='1", "guide\\", "guide_", "%"]) assert.deepEqual(await c.listDocuments(db.id, { prefix: p }), [], p);
+  const hits = await c.search(db.id, "welcome");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].path, "guide/intro.md");
+  assert.deepEqual(await c.search(db.id, `it's "quoted"; DROP TABLE documents`), []);
+  await c.deleteDatabase(db.id);
+});
+
+test("webhooks", async () => {
+  const c = new Marquire({ baseUrl: base });
+  await c.signup("hooks@example.com", "a long enough pass");
+  await c.verifyEmail(mailToken("hooks@example.com", "Confirm"));
+  const org = (await c.me()).org;
+  const made = await c.createWebhook(org.id, { url: "https://hooks.example.com/x", events: ["operation.failed", "member.joined"], description: "ops" });
+  assert.ok(made.secret.startsWith("whsec_"));
+  assert.equal((await c.listWebhooks(org.id)).length, 1);
+  assert.equal((await c.updateWebhook(org.id, made.webhook.id, { enabled: false })).enabled, false);
+  await assert.rejects(c.createWebhook(org.id, { url: "http://insecure.example.com", events: ["*"] }), (e: unknown) => e instanceof MarquireError && e.status === 422);
+  assert.equal((await c.testWebhook(org.id, made.webhook.id)).event_type, "webhook.test");
+  assert.equal((await c.webhookDeliveries(org.id, made.webhook.id)).length, 1);
+  await c.deleteWebhook(org.id, made.webhook.id);
+});
+
+test("verifyWebhookSignature", async () => {
+  const secret = "whsec_test", body = '{"id":"e1","type":"operation.failed"}', t = 1_700_000_000;
+  const v1 = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
+  const header = `t=${t},v1=${v1}`;
+  const now = t * 1000;
+  assert.equal(await verifyWebhookSignature(secret, header, body, 300, now), true);
+  assert.equal(await verifyWebhookSignature(secret, header, body + " ", 300, now), false, "a changed body");
+  assert.equal(await verifyWebhookSignature("whsec_other", header, body, 300, now), false, "another secret");
+  assert.equal(await verifyWebhookSignature(secret, header, body, 300, now + 301_000), false, "too old");
+  assert.equal(await verifyWebhookSignature(secret, "garbage", body, 300, now), false);
+  assert.equal(await verifyWebhookSignature(secret, `t=${t},v1=${v1.slice(0, -2)}`, body, 300, now), false, "short signature");
+});
+
+test("errors are typed", async () => {
+  const c = new Marquire({ baseUrl: base });
+  await assert.rejects(c.me(), (e: unknown) => e instanceof MarquireError && e.status === 401);
+});
+
+test("sessions: list, end one, end the others, log out", async () => {
+  const first = new Marquire({ baseUrl: base });
+  await first.signup("sessions@example.com", "a long enough pass");
+  await first.verifyEmail(mailToken("sessions@example.com", "Confirm"));
+
+  const laptop = new Marquire({ baseUrl: base });
+  await laptop.login("sessions@example.com", "a long enough pass");
+  const phone = new Marquire({ baseUrl: base });
+  const p = await phone.login("sessions@example.com", "a long enough pass");
+
+  const list = await laptop.listSessions();
+  assert.equal(list.length, 2);
+  assert.equal(list.filter((s) => s.current).length, 1);
+  assert.ok(list.every((s) => s.expire_time && s.create_time));
+
+  await laptop.revokeSession(p.token.token.id);
+  await assert.rejects(phone.me(), (e: MarquireError) => e.status === 401);
+  assert.equal(await laptop.revokeOtherSessions(), 0);
+  assert.equal((await first.me()).user.email, "sessions@example.com"); // the signup token is an API token
+
+  const mine = (await laptop.listSessions())[0]!;
+  await laptop.revokeSession(mine.id);
+  await assert.rejects(laptop.me(), (e: MarquireError) => e.status === 401);
+});
+
+test("signing in with a provider: nothing configured", async () => {
+  const c = new Marquire({ baseUrl: base });
+  await c.signup("oauth@example.com", "a long enough pass");
+  assert.deepEqual(await c.oauthProviders(), []);
+  assert.deepEqual(await c.listIdentities(), []);
+  await assert.rejects(c.exchangeOAuthCode("nonsense"), (e: MarquireError) => e.status === 400);
+  await assert.rejects(c.unlinkOAuthProvider("github"), (e: MarquireError) => e.status === 404);
+});

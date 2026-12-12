@@ -1,0 +1,645 @@
+package storetest
+
+import (
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/store"
+)
+
+func newOp(t *testing.T, s store.Store, org, target string, created time.Time) store.Operation {
+	t.Helper()
+
+	op := store.Operation{ID: ids.New(), OrgID: org, Type: "create_database", Target: target, State: "pending", Step: "queued", CreatedAt: created, UpdatedAt: created, NextRunAt: created}
+	if err := s.CreateOperation(ctx, op); err != nil {
+		t.Fatalf("CreateOperation: %v", err)
+	}
+
+	return op
+}
+
+const lease = time.Minute
+
+func jobCases() map[string]func(*testing.T, store.Store) {
+	return map[string]func(*testing.T, store.Store){
+		"claim takes the oldest due operation and nothing else": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			_, err := s.ClaimOperation(ctx, "w1", base, lease)
+			is(t, err, store.ErrNotFound)
+			a := newOp(t, s, o.ID, "databases/a", base)
+			newOp(t, s, o.ID, "databases/b", base.Add(time.Second))
+
+			got, err := s.ClaimOperation(ctx, "w1", base.Add(time.Hour), lease)
+			if err != nil || got.ID != a.ID || got.State != "running" || got.LeaseOwner != "w1" || got.LeaseEpoch != 1 || got.Attempt != 1 {
+				t.Fatalf("claim: %+v %v", got, err)
+			}
+
+			if got.LeaseExpiresAt == nil || !got.LeaseExpiresAt.Equal(base.Add(time.Hour).Add(lease)) {
+				t.Fatalf("lease expiry = %v", got.LeaseExpiresAt)
+			}
+
+			if again, err := s.ClaimOperation(ctx, "w2", base.Add(time.Hour), lease); err != nil || again.Target != "databases/b" {
+				t.Fatalf("second claim: %+v %v", again, err)
+			}
+			_, err = s.ClaimOperation(ctx, "w3", base.Add(time.Hour), lease)
+			is(t, err, store.ErrNotFound) // both are running with live leases
+		},
+		"an operation waits for older unfinished operations on its target": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			first := newOp(t, s, o.ID, "databases/x", base)
+			second := newOp(t, s, o.ID, "databases/x", base.Add(time.Second))
+			other := newOp(t, s, o.ID, "databases/y", base.Add(2*time.Second))
+			now := base.Add(time.Hour)
+			c1, _ := s.ClaimOperation(ctx, "w", now, lease)
+
+			c2, _ := s.ClaimOperation(ctx, "w", now, lease)
+			if c1.ID != first.ID || c2.ID != other.ID {
+				t.Fatalf("claimed %s then %s; want %s then %s (the younger op on x must wait)", c1.ID, c2.ID, first.ID, other.ID)
+			}
+
+			if _, err := s.ClaimOperation(ctx, "w", now, lease); err == nil {
+				t.Fatal("claimed the younger operation while the older one runs")
+			}
+
+			if err := s.FinishOperation(ctx, other.ID, c2.LeaseEpoch, "succeeded", nil, now); err != nil {
+				t.Fatal(err)
+			}
+			// A retry-pending older operation still holds its place in line.
+			if err := s.RetryOperation(ctx, first.ID, c1.LeaseEpoch, now.Add(time.Hour), nil, now); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := s.ClaimOperation(ctx, "w", now.Add(time.Minute), lease); err == nil {
+				t.Fatal("younger operation jumped a backing-off older one")
+			}
+
+			got, err := s.ClaimOperation(ctx, "w", now.Add(2*time.Hour), lease)
+			if err != nil || got.ID != first.ID {
+				t.Fatalf("after backoff: %+v %v", got, err)
+			}
+
+			if err := s.FinishOperation(ctx, first.ID, got.LeaseEpoch, "succeeded", nil, now.Add(2*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err = s.ClaimOperation(ctx, "w", now.Add(2*time.Hour), lease)
+			if err != nil || got.ID != second.ID {
+				t.Fatalf("after the older one finished: %+v %v", got, err)
+			}
+		},
+		"an expired lease can be taken over, and the old owner is fenced out": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			op := newOp(t, s, o.ID, "databases/x", base)
+
+			a, _ := s.ClaimOperation(ctx, "a", base, lease)
+			if _, err := s.ClaimOperation(ctx, "b", base.Add(lease/2), lease); err == nil {
+				t.Fatal("took over a live lease")
+			}
+
+			if err := s.ExtendLease(ctx, op.ID, a.LeaseEpoch, base.Add(lease/2), lease); err != nil {
+				t.Fatal(err)
+			}
+			late := base.Add(3 * lease)
+
+			b, err := s.ClaimOperation(ctx, "b", late, lease)
+			if err != nil || b.ID != op.ID || b.LeaseEpoch != a.LeaseEpoch+1 || b.Attempt != 2 || b.LeaseOwner != "b" {
+				t.Fatalf("takeover: %+v %v", b, err)
+			}
+			// Every write by the old owner is rejected and changes nothing.
+			cp := store.Checkpoint{Phase: "forward", StepIndex: 5, Step: "zombie", Progress: 0.9, At: late}
+			is(t, s.CheckpointOperation(ctx, op.ID, a.LeaseEpoch, cp), store.ErrLeaseLost)
+			is(t, s.ExtendLease(ctx, op.ID, a.LeaseEpoch, late, lease), store.ErrLeaseLost)
+			is(t, s.RetryOperation(ctx, op.ID, a.LeaseEpoch, late, nil, late), store.ErrLeaseLost)
+			is(t, s.FinishOperation(ctx, op.ID, a.LeaseEpoch, "succeeded", nil, late), store.ErrLeaseLost)
+
+			got, _ := s.GetOperation(ctx, o.ID, op.ID)
+			if got.Step == "zombie" || got.State != "running" || got.LeaseOwner != "b" {
+				t.Fatalf("zombie write took effect: %+v", got)
+			}
+			// The new owner's writes work, and checkpoints are kept for the next claimant.
+			cp = store.Checkpoint{Phase: "compensate", StepIndex: 1, Step: "undo:x", Progress: 0.5, At: late, Error: json.RawMessage(`{"detail":"boom"}`)}
+			if err := s.CheckpointOperation(ctx, op.ID, b.LeaseEpoch, cp); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ = s.GetOperation(ctx, o.ID, op.ID)
+			if got.Phase != "compensate" || got.StepIndex != 1 || got.Step != "undo:x" || string(got.Error) != `{"detail":"boom"}` {
+				t.Fatalf("checkpoint not saved: %+v", got)
+			}
+
+			if err := s.CheckpointOperation(ctx, op.ID, b.LeaseEpoch, store.Checkpoint{Phase: "compensate", StepIndex: 0, Step: "undo:y", At: late}); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ = s.GetOperation(ctx, o.ID, op.ID); string(got.Error) != `{"detail":"boom"}` {
+				t.Fatalf("a checkpoint without an error erased the last error: %s", got.Error)
+			}
+		},
+		"retry schedules a later attempt and finish ends the operation": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			op := newOp(t, s, o.ID, "databases/x", base)
+
+			c, _ := s.ClaimOperation(ctx, "w", base, lease)
+			if err := s.RetryOperation(ctx, op.ID, c.LeaseEpoch, base.Add(10*time.Second), json.RawMessage(`{"detail":"flaky"}`), base); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ := s.GetOperation(ctx, o.ID, op.ID)
+			if got.State != "pending" || got.LeaseOwner != "" || got.LeaseExpiresAt != nil || string(got.Error) != `{"detail":"flaky"}` || !got.NextRunAt.Equal(base.Add(10*time.Second)) {
+				t.Fatalf("after retry: %+v", got)
+			}
+
+			if _, err := s.ClaimOperation(ctx, "w", base.Add(5*time.Second), lease); err == nil {
+				t.Fatal("claimed before the backoff ended")
+			}
+
+			c, err := s.ClaimOperation(ctx, "w", base.Add(10*time.Second), lease)
+			if err != nil || c.Attempt != 2 {
+				t.Fatalf("second attempt: %+v %v", c, err)
+			}
+
+			if err := s.FinishOperation(ctx, op.ID, c.LeaseEpoch, "succeeded", nil, base.Add(11*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ = s.GetOperation(ctx, o.ID, op.ID)
+			if got.State != "succeeded" || got.Progress != 1 || got.FinishedAt == nil || got.LeaseOwner != "" || len(got.Error) != 0 {
+				t.Fatalf("after finish: %+v", got)
+			}
+
+			if _, err := s.ClaimOperation(ctx, "w", base.Add(time.Hour), lease); err == nil {
+				t.Fatal("claimed a finished operation")
+			}
+		},
+		"only one operation per target can be running": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+
+			run := func() error {
+				return s.CreateOperation(ctx, store.Operation{ID: ids.New(), OrgID: o.ID, Type: "create_backup", Target: "databases/x", State: "running", CreatedAt: base, UpdatedAt: base})
+			}
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+			is(t, run(), store.ErrAlreadyExists)
+		},
+		"concurrent workers never claim the same operation twice": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+
+			const n = 24
+			for i := 0; i < n; i++ {
+				newOp(t, s, o.ID, "databases/"+ids.New(), base.Add(time.Duration(i)*time.Millisecond))
+			}
+			var mu sync.Mutex
+			claimed := map[string]int{}
+
+			var wg sync.WaitGroup
+			for w := 0; w < 6; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+
+					for {
+						c, err := s.ClaimOperation(ctx, ids.New(), base.Add(time.Hour), lease)
+						if err != nil {
+							return
+						}
+						mu.Lock()
+						claimed[c.ID]++
+						mu.Unlock()
+					}
+				}()
+			}
+			wg.Wait()
+
+			if len(claimed) != n {
+				t.Fatalf("claimed %d of %d operations", len(claimed), n)
+			}
+
+			for id, c := range claimed {
+				if c != 1 {
+					t.Fatalf("operation %s claimed %d times", id, c)
+				}
+			}
+		},
+		"drift: only databases with nothing running and no recent failure": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			mk := func(name string, state store.DatabaseState, gen, obs int64) store.Database {
+				d := store.Database{ID: ids.New(), OrgID: o.ID, Name: name, MqdbVersion: "0.4.2", State: state, Version: 1, Generation: gen, ObservedGeneration: obs, CreatedAt: base, UpdatedAt: base}
+				if err := s.CreateDatabase(ctx, d); err != nil {
+					t.Fatal(err)
+				}
+
+				return d
+			}
+			inSync := mk("insync", "active", 2, 2)
+			drift := mk("drift", "active", 3, 2)
+			busy := mk("busy", "active", 3, 2)
+			failedRecently := mk("failedrecently", "active", 3, 2)
+			deleting := mk("deleting", "deleting", 4, 4)
+			mk("creating", "creating", 1, 0) // a create operation owns this; not drift
+			mk("failed", "failed", 3, 0)     // needs a user's decision
+
+			newOp(t, s, o.ID, "databases/"+busy.ID, base)
+			f := newOp(t, s, o.ID, "databases/"+failedRecently.ID, base)
+
+			c, _ := s.ClaimOperation(ctx, "w", base, lease)
+			for c.ID != f.ID { // claim order is by age; finish whichever came first
+				_ = s.FinishOperation(ctx, c.ID, c.LeaseEpoch, "succeeded", nil, base)
+				c, _ = s.ClaimOperation(ctx, "w", base, lease)
+			}
+
+			if err := s.FinishOperation(ctx, f.ID, c.LeaseEpoch, "failed", nil, base.Add(30*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			// busy's operation may have been consumed above; re-add one that stays pending.
+			if ok, _ := s.HasActiveOperation(ctx, "databases/"+busy.ID); !ok {
+				newOp(t, s, o.ID, "databases/"+busy.ID, base.Add(time.Minute))
+			}
+
+			got, err := s.ListDriftedDatabases(ctx, base.Add(time.Minute), time.Minute, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			names := map[string]bool{}
+			for _, d := range got {
+				names[d.Name] = true
+			}
+
+			if !names[drift.Name] || !names[deleting.Name] || len(names) != 2 {
+				t.Fatalf("drifted = %v (in sync %s)", names, inSync.Name)
+			}
+			// Once the cooldown has passed, the recently failed one is retried too.
+			got, _ = s.ListDriftedDatabases(ctx, base.Add(5*time.Minute), time.Minute, 10)
+
+			names = map[string]bool{}
+			for _, d := range got {
+				names[d.Name] = true
+			}
+
+			if !names["failedrecently"] {
+				t.Fatalf("after cooldown: %v", names)
+			}
+		},
+		"status changes do not touch the spec version": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			d := newDatabase(t, s, o.ID, "docs", base)
+
+			g := int64(1)
+			if err := s.SetDatabaseStatus(ctx, d.ID, "active", &g, nil, base.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ := s.GetDatabase(ctx, o.ID, d.ID)
+			if got.State != "active" || got.ObservedGeneration != 1 || got.Version != d.Version {
+				t.Fatalf("got %+v", got)
+			}
+
+			at := base.Add(time.Minute)
+			if err := s.SetDatabaseStatus(ctx, d.ID, "deleting", nil, &at, at); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := s.GetDatabase(ctx, o.ID, d.ID); err == nil {
+				t.Fatal("deleted database still visible")
+			}
+
+			any, err := s.GetDatabaseAny(ctx, d.ID)
+			if err != nil || any.DeletedAt == nil || any.ObservedGeneration != 1 {
+				t.Fatalf("any: %+v %v", any, err)
+			}
+			is(t, s.SetDatabaseStatus(ctx, ids.New(), "active", nil, nil, at), store.ErrNotFound)
+		},
+	}
+}
+
+func instanceCases() map[string]func(*testing.T, store.Store) {
+	mk := func(t *testing.T, s store.Store, org string, gen int64) store.Instance {
+		in := store.Instance{DatabaseID: ids.New(), OrgID: org, MqdbVersion: "0.4.2", Config: store.DatabaseConfig{}, Generation: gen, DataKey: "sealed", Run: "running", CreatedAt: base, UpdatedAt: base}
+		if err := s.PutInstance(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+
+		return in
+	}
+
+	return map[string]func(*testing.T, store.Store){
+		"instance: put creates, then updates only the spec": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			in := mk(t, s, o.ID, 1)
+			must := func(err error) {
+				t.Helper()
+
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(s.SetInstanceRun(ctx, in.DatabaseID, "stopped", base))
+			in2 := in
+			in2.MqdbVersion, in2.Generation, in2.DataKey, in2.Run, in2.UpdatedAt = "0.5.0", 2, "other-key", "running", base.Add(time.Second)
+			in2.Config = store.DatabaseConfig{}
+			must(s.PutInstance(ctx, in2))
+			got, err := s.GetInstance(ctx, in.DatabaseID)
+			must(err)
+
+			if got.MqdbVersion != "0.5.0" || got.Generation != 2 || got.DataKey != "sealed" || got.Run != "stopped" {
+				t.Fatalf("got %+v: spec must change, key and run must not", got)
+			}
+			_, err = s.GetInstance(ctx, ids.New())
+			is(t, err, store.ErrNotFound)
+		},
+		"instance: key rotation moves only when the agent has applied each step": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			in := mk(t, s, o.ID, 1)
+			must := func(err error) {
+				t.Helper()
+
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(s.ClaimInstance(ctx, in.DatabaseID, "a1"))
+			is2 := func(ids []string, err error, want int) {
+				t.Helper()
+
+				if err != nil || len(ids) != want {
+					t.Fatalf("got %v, %v; want %d instances", ids, err, want)
+				}
+			}
+			// Nothing staged: nothing to promote or expire.
+			got1, err := s.PromoteStagedKeys(ctx, base)
+			is2(got1, err, 0)
+			got1, err = s.ExpirePreviousKeys(ctx, base.Add(time.Hour), base)
+			is2(got1, err, 0)
+
+			staged, err := s.BeginKeyRotation(ctx, in.DatabaseID, "next", false, base)
+			must(err)
+
+			if staged.NextDataKey != "next" || staged.DataKey != in.DataKey || staged.KeyEpoch != 1 {
+				t.Fatalf("staged: %+v", staged)
+			}
+			_, err = s.BeginKeyRotation(ctx, in.DatabaseID, "again", false, base)
+			is(t, err, store.ErrConflict) // one rotation at a time
+			_, err = s.BeginKeyRotation(ctx, ids.New(), "x", false, base)
+			is(t, err, store.ErrNotFound)
+
+			// Not promoted until the agent reports the staging epoch.
+			got1, err = s.PromoteStagedKeys(ctx, base)
+			is2(got1, err, 0)
+			must(s.ReportInstance(ctx, in.DatabaseID, "a1", store.InstanceReport{ObservedGeneration: 1, ObservedKeyEpoch: 0, Phase: "running"}, base))
+			got1, err = s.PromoteStagedKeys(ctx, base)
+			is2(got1, err, 0)
+			must(s.ReportInstance(ctx, in.DatabaseID, "a1", store.InstanceReport{ObservedGeneration: 1, ObservedKeyEpoch: 1, Phase: "running"}, base))
+			got1, err = s.PromoteStagedKeys(ctx, base.Add(time.Minute))
+			is2(got1, err, 1)
+
+			got, _ := s.GetInstance(ctx, in.DatabaseID)
+			if got.DataKey != "next" || got.PrevDataKey != in.DataKey || got.NextDataKey != "" || got.KeyEpoch != 2 || got.KeysRotatedAt == nil {
+				t.Fatalf("promoted: %+v", got)
+			}
+			got1, err = s.PromoteStagedKeys(ctx, base.Add(time.Minute))
+			is2(got1, err, 0) // promoting is not repeated
+
+			// The previous key is dropped only after the grace period.
+			got1, err = s.ExpirePreviousKeys(ctx, base, base.Add(time.Hour))
+			is2(got1, err, 0)
+			got1, err = s.ExpirePreviousKeys(ctx, base.Add(2*time.Minute), base.Add(time.Hour))
+			is2(got1, err, 1)
+
+			got, _ = s.GetInstance(ctx, in.DatabaseID)
+			if got.PrevDataKey != "" || got.KeyEpoch != 3 || got.DataKey != "next" {
+				t.Fatalf("expired: %+v", got)
+			}
+
+			// A revoking rotation keeps no previous key.
+			_, err = s.BeginKeyRotation(ctx, in.DatabaseID, "third", true, base.Add(3*time.Minute))
+			must(err)
+			must(s.ReportInstance(ctx, in.DatabaseID, "a1", store.InstanceReport{ObservedGeneration: 1, ObservedKeyEpoch: 4, Phase: "running"}, base))
+			got1, err = s.PromoteStagedKeys(ctx, base.Add(4*time.Minute))
+			is2(got1, err, 1)
+
+			got, _ = s.GetInstance(ctx, in.DatabaseID)
+			if got.DataKey != "third" || got.PrevDataKey != "" || got.RevokeOld {
+				t.Fatalf("revoked: %+v", got)
+			}
+			// A deleted instance is left alone.
+			must(s.SetInstanceRun(ctx, in.DatabaseID, "absent", base))
+			_, err = s.BeginKeyRotation(ctx, in.DatabaseID, "late", false, base)
+			is(t, err, store.ErrConflict)
+		},
+		"instance: claim, report and ownership": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+
+			in := mk(t, s, o.ID, 3)
+			if err := s.ClaimInstance(ctx, in.DatabaseID, "a1"); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.ClaimInstance(ctx, in.DatabaseID, "a1"); err != nil {
+				t.Fatalf("re-claim by the owner: %v", err)
+			}
+			is(t, s.ClaimInstance(ctx, in.DatabaseID, "a2"), store.ErrConflict)
+			is(t, s.ClaimInstance(ctx, ids.New(), "a1"), store.ErrNotFound)
+			r := store.InstanceReport{ObservedGeneration: 3, Phase: "running", Addr: "127.0.0.1:9", Message: "ok"}
+			is(t, s.ReportInstance(ctx, in.DatabaseID, "a2", r, base), store.ErrConflict)
+
+			if err := s.ReportInstance(ctx, in.DatabaseID, "a1", r, base.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ := s.GetInstance(ctx, in.DatabaseID)
+			if got.Phase != "running" || got.Addr != "127.0.0.1:9" || got.ObservedGeneration != 3 || got.ReportedAt == nil || got.AgentID != "a1" {
+				t.Fatalf("got %+v", got)
+			}
+			// a1 sees its own; a2 sees nothing (taken); a fresh instance is visible to both.
+			other := mk(t, s, o.ID, 1)
+			l1, _ := s.ListInstances(ctx, "a1")
+
+			l2, _ := s.ListInstances(ctx, "a2")
+			if len(l1) != 2 || len(l2) != 1 || l2[0].DatabaseID != other.DatabaseID {
+				t.Fatalf("a1 sees %d, a2 sees %v", len(l1), l2)
+			}
+		},
+		"instance: absent is final": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+
+			in := mk(t, s, o.ID, 1)
+			if err := s.SetInstanceRun(ctx, in.DatabaseID, "absent", base); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.SetInstanceRun(ctx, in.DatabaseID, "absent", base); err != nil {
+				t.Fatalf("absent twice: %v", err)
+			}
+			is(t, s.SetInstanceRun(ctx, in.DatabaseID, "running", base), store.ErrConflict)
+			is(t, s.PutInstance(ctx, in), store.ErrConflict)
+
+			if err := s.DeleteInstance(ctx, in.DatabaseID); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.GetInstance(ctx, in.DatabaseID)
+			is(t, err, store.ErrNotFound)
+			is(t, s.SetInstanceRun(ctx, in.DatabaseID, "running", base), store.ErrNotFound)
+		},
+		"instance: idle means running, serving and quiet": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			serve := func(in store.Instance) {
+				t.Helper()
+
+				if err := s.ClaimInstance(ctx, in.DatabaseID, "a"); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ReportInstance(ctx, in.DatabaseID, "a", store.InstanceReport{Phase: "running", Addr: "x:1"}, base); err != nil {
+					t.Fatal(err)
+				}
+			}
+			quiet, busy, starting := mk(t, s, o.ID, 1), mk(t, s, o.ID, 1), mk(t, s, o.ID, 1)
+			serve(quiet)
+			serve(busy)
+
+			if err := s.TouchInstance(ctx, busy.DatabaseID, base.Add(9*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			_ = starting // never reported running
+
+			got, err := s.ListIdleInstances(ctx, base.Add(5*time.Minute), 10)
+			if err != nil || len(got) != 1 || got[0].DatabaseID != quiet.DatabaseID {
+				t.Fatalf("idle = %v %v", got, err)
+			}
+
+			_ = s.SetInstanceRun(ctx, quiet.DatabaseID, "stopped", base)
+			if got, _ = s.ListIdleInstances(ctx, base.Add(time.Hour), 10); len(got) != 1 || got[0].DatabaseID != busy.DatabaseID {
+				t.Fatalf("a stopped instance is not idle: %v", got)
+			}
+			is(t, s.TouchInstance(ctx, ids.New(), base), store.ErrNotFound)
+		},
+	}
+}
+
+func observabilityCases() map[string]func(*testing.T, store.Store) {
+	return map[string]func(*testing.T, store.Store){
+		"agents: a poll is a heartbeat": func(t *testing.T, s store.Store) {
+			if err := s.TouchAgent(ctx, "a1", base); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.TouchAgent(ctx, "a1", base.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.TouchAgent(ctx, "a2", base.Add(2*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := s.ListAgents(ctx)
+			if err != nil || len(got) != 2 || got[0].ID != "a1" || !got[0].FirstSeen.Equal(base) || !got[0].LastSeen.Equal(base.Add(time.Minute)) {
+				t.Fatalf("%+v %v", got, err)
+			}
+		},
+		"stats: operations by state and the oldest unfinished": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+
+			by, oldest, err := s.OperationStats(ctx)
+			if err != nil || len(by) != 0 || oldest != nil {
+				t.Fatalf("empty: %v %v %v", by, oldest, err)
+			}
+			a := newOp(t, s, o.ID, "databases/a", base)
+			newOp(t, s, o.ID, "databases/b", base.Add(time.Hour))
+
+			c, _ := s.ClaimOperation(ctx, "w", base.Add(2*time.Hour), lease)
+			if c.ID != a.ID {
+				t.Fatal("unexpected claim")
+			}
+
+			if err := s.FinishOperation(ctx, c.ID, c.LeaseEpoch, "succeeded", nil, base.Add(2*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+
+			by, oldest, err = s.OperationStats(ctx)
+			if err != nil || by["succeeded"] != 1 || by["pending"] != 1 || oldest == nil || !oldest.Equal(base.Add(time.Hour)) {
+				t.Fatalf("%v %v %v", by, oldest, err)
+			}
+		},
+		"stats: instances by phase": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			for _, ph := range []store.InstancePhase{"", store.PhaseRunning, store.PhaseRunning, store.PhaseStopped} {
+				in := store.Instance{DatabaseID: ids.New(), OrgID: o.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: "running", CreatedAt: base, UpdatedAt: base}
+				if err := s.PutInstance(ctx, in); err != nil {
+					t.Fatal(err)
+				}
+
+				if ph != "" {
+					_ = s.ClaimInstance(ctx, in.DatabaseID, "a")
+					_ = s.ReportInstance(ctx, in.DatabaseID, "a", store.InstanceReport{Phase: ph}, base)
+				}
+			}
+
+			got, err := s.InstanceStats(ctx)
+			if err != nil || got["unknown"] != 1 || got["running"] != 2 || got["stopped"] != 1 {
+				t.Fatalf("%v %v", got, err)
+			}
+		},
+		"trace context is stored with operations and instances": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			tp := "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
+			op := store.Operation{ID: ids.New(), OrgID: o.ID, Type: "create_database", Target: "databases/x", State: "pending", Traceparent: tp, CreatedAt: base, UpdatedAt: base}
+			if err := s.CreateOperation(ctx, op); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetOperation(ctx, o.ID, op.ID); got.Traceparent != tp {
+				t.Fatalf("operation: %q", got.Traceparent)
+			}
+			in := store.Instance{DatabaseID: ids.New(), OrgID: o.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: "running", Traceparent: tp, CreatedAt: base, UpdatedAt: base}
+			_ = s.PutInstance(ctx, in)
+			in.Traceparent = "00-11111111111111111111111111111111-2222222222222222-01"
+			in.UpdatedAt = base.Add(time.Second)
+
+			_ = s.PutInstance(ctx, in)
+			if got, _ := s.GetInstance(ctx, in.DatabaseID); got.Traceparent != in.Traceparent {
+				t.Fatalf("instance: %q", got.Traceparent)
+			}
+		},
+		"audit: entries chain, in order, even when appended concurrently": func(t *testing.T, s store.Store) {
+			const n = 20
+
+			var wg sync.WaitGroup
+			for i := 0; i < n; i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+
+					_, err := s.AppendAudit(ctx, store.AuditEvent{At: base.Add(time.Duration(i) * time.Second), OrgID: "o", Actor: "u", Action: "x", Target: "t", Detail: "d"})
+					if err != nil {
+						t.Error(err)
+					}
+				}(i)
+			}
+			wg.Wait()
+
+			got, err := s.ListAudit(ctx, 0, 100)
+			if err != nil || len(got) != n {
+				t.Fatalf("%d entries: %v", len(got), err)
+			}
+
+			last, err := store.VerifyAudit("", 0, got)
+			if err != nil || last != got[n-1].Hash {
+				t.Fatalf("verify: %v", err)
+			}
+			// Paging continues the chain.
+			page, _ := s.ListAudit(ctx, 5, 3)
+			if len(page) != 3 || page[0].Seq != 6 {
+				t.Fatalf("page: %+v", page)
+			}
+
+			if _, err := store.VerifyAudit(got[4].Hash, 5, page); err != nil {
+				t.Fatalf("verify page: %v", err)
+			}
+		},
+	}
+}

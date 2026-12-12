@@ -1,0 +1,289 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { api, ApiError } from "../api/client";
+import type { AuditEvent, Delivery, Invitation, List, MaintenanceWindow, Member, Org, OrgSummary, Webhook } from "../api/types";
+import { useMe, useSession } from "../auth/session";
+import { LimitNotices } from "../components/charts";
+import { useConfirm } from "../components/dialog";
+import { Badge, LoadError, Loading, Meter, PageHead, Table, useTitle } from "../components/ui";
+import { fmt, shortIds } from "../lib/format";
+import { useAction } from "../lib/hooks";
+import { useChecked } from "./settings";
+
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const HOOK_EVENTS: [string, string][] = [
+  ["operation.succeeded", "An operation finished (a database was created, deleted, restored, a backup was taken)"],
+  ["operation.failed", "An operation failed"],
+  ["member.joined", "Someone accepted an invitation"],
+];
+
+function WindowCard({ o }: { o: Org }) {
+  const me = useMe();
+  const run = useAction();
+  const win = useQuery({
+    queryKey: ["maintenance-window", o.id],
+    queryFn: async () => {
+      try { return await api<MaintenanceWindow>("GET", `/orgs/${o.id}/maintenance-window`); } catch (e) { if (e instanceof ApiError && e.status === 404) return null; throw e; }
+    },
+  });
+
+  if (win.isError) return <LoadError error={win.error} />;
+
+  if (win.data === undefined) return null;
+  return <WindowForm key={JSON.stringify(win.data)} o={o} w={win.data} canAdmin={["owner", "admin"].includes(me.role)} run={run} />;
+}
+
+function WindowForm({ o, w, canAdmin, run }: { o: Org; w: MaintenanceWindow | null; canAdmin: boolean; run: ReturnType<typeof useAction> }) {
+  const days = useChecked(w ? w.days : ["sun"]);
+  const [start, setStart] = useState(w ? w.start : "03:00");
+  const [dur, setDur] = useState(String(w ? w.duration_minutes : 120));
+  return (
+    <div>
+      <h2>Maintenance window</h2>
+      <div className="card">
+        <p className="muted">{w ? "Scheduled work (backups and clean-up) runs only inside this weekly window, in UTC. Anything you start yourself is never held back." : "No window: scheduled work runs at any time."}</p>
+        <form onSubmit={(ev) => {
+          ev.preventDefault();
+          void run(() => api("PUT", `/orgs/${o.id}/maintenance-window`, { days: DAYS.filter((x) => days.has(x)), start, duration_minutes: Number(dur) }), "Maintenance window saved.");
+        }}>
+          <div className="checks">{DAYS.map((x) => <label key={x}><input type="checkbox" value={x} checked={days.has(x)} onChange={() => days.toggle(x)} />{x}</label>)}</div>
+          <div className="row">
+            <label>Start (UTC)<input type="time" required aria-label="start (UTC)" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+            <label>Length (minutes)<input type="number" min="15" max="1440" required aria-label="duration in minutes" value={dur} onChange={(e) => setDur(e.target.value)} /></label>
+            <button className="primary" type="submit" disabled={!canAdmin}>Save</button>
+            {w && <button className="danger" type="button" disabled={!canAdmin} onClick={() => void run(() => api("DELETE", `/orgs/${o.id}/maintenance-window`), "Maintenance window removed.")}>Remove</button>}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// Endpoints that are told about events. The signing secret is shown once, when one is created.
+function Webhooks({ o }: { o: Org }) {
+  const me = useMe();
+  const run = useAction();
+  const ask = useConfirm();
+  const hooks = useQuery({ queryKey: ["webhooks", o.id], queryFn: () => api<List<Webhook>>("GET", `/orgs/${o.id}/webhooks?page_size=100`) });
+  const [url, setUrl] = useState("");
+  const events = useChecked(HOOK_EVENTS.map(([e]) => e));
+  const [secret, setSecret] = useState<{ url: string; secret: string } | null>(null);
+  const [logFor, setLogFor] = useState<Webhook | null>(null);
+  const log = useQuery({
+    queryKey: ["deliveries", o.id, logFor?.id], enabled: !!logFor,
+    queryFn: () => api<List<Delivery>>("GET", `/orgs/${o.id}/webhooks/${logFor!.id}/deliveries?page_size=10`),
+  });
+
+  if (hooks.isError) return <LoadError error={hooks.error} />;
+  const list = hooks.data?.items ?? [];
+  return (
+    <div>
+      <h2>Webhooks</h2>
+      {secret && (
+        <div className="notice">
+          Signing secret for <code>{secret.url}</code>. It is shown only now: store it where your endpoint can read it, and check every delivery's Marquire-Signature with it.
+          <div className="codes secret"><div>{secret.secret}</div></div>
+        </div>
+      )}
+      <p className="muted">Marquire sends a signed JSON POST to each endpoint when something happens. A failed delivery is retried for about 7 hours.</p>
+      <div className="card">
+        <form className="stack" onSubmit={(ev) => {
+          ev.preventDefault();
+
+          if (!events.values.length) { void run(async () => { throw new Error("Choose at least one event."); }); return; }
+          void run(async () => {
+            const r = await api<{ webhook: Webhook; secret: string }>("POST", `/orgs/${o.id}/webhooks`, { url: url.trim(), events: events.values });
+            setSecret({ url: r.webhook.url, secret: r.secret });
+          }, "Webhook added.");
+        }}>
+          <label>Endpoint URL (https, a public address)
+            <input type="url" required placeholder="https://example.com/marquire-hook" aria-label="endpoint URL" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} />
+          </label>
+          <div className="muted">Send me</div>
+          {HOOK_EVENTS.map(([ev, text]) => (
+            <label key={ev} className="checks"><input type="checkbox" aria-label={ev} checked={events.has(ev)} onChange={() => events.toggle(ev)} /><span><code>{ev}</code> {text}</span></label>
+          ))}
+          <div className="toolbar"><button className="primary" type="submit" disabled={!me.user.email_verified}>Add webhook</button></div>
+        </form>
+      </div>
+      {list.length > 0 && (
+        <div className="card">
+          <Table head={["Endpoint", "Events", "", ""]}>
+            {list.map((hk) => (
+              <tr key={hk.id}>
+                <td className="mono">{hk.url}</td>
+                <td>{hk.events.join(", ")}{hk.enabled ? null : <span className="badge">paused</span>}</td>
+                <td className="actions">
+                  <button className="secondary" onClick={() => void run(() => api("POST", `/orgs/${o.id}/webhooks/${hk.id}/test`), "Test event queued: see the log in a moment.")}>Send test</button>
+                  <button className="secondary" onClick={() => setLogFor(hk)}>Log</button>
+                  <button className="secondary" onClick={() => void run(() => api("PATCH", `/orgs/${o.id}/webhooks/${hk.id}`, { enabled: !hk.enabled }))}>{hk.enabled ? "Pause" : "Resume"}</button>
+                  <button className="danger" onClick={async () => {
+                    if (!(await ask("Delete this webhook?", `${hk.url} stops receiving events and its delivery log is deleted.`, "Delete webhook"))) return;
+                    await run(() => api("DELETE", `/orgs/${o.id}/webhooks/${hk.id}`));
+                  }}>Delete</button>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      )}
+      {logFor && log.data && (
+        <div>
+          <h3>Latest deliveries to <span className="mono">{logFor.url}</span></h3>
+          {log.data.items.length ? (
+            <Table head={["Time", "Event", "State", "Tries", "Status", "Error"]}>
+              {log.data.items.map((x, i) => (
+                <tr key={i}>
+                  <td>{fmt(x.create_time)}</td><td className="mono">{x.event_type}</td><td><Badge state={x.state} /></td>
+                  <td>{String(x.attempts)}</td><td>{x.last_status || "—"}</td><td>{x.last_error}</td>
+                </tr>
+              ))}
+            </Table>
+          ) : <p className="muted">Nothing was sent yet.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
+  const me = useMe();
+  const run = useAction();
+  const ask = useConfirm();
+  const members = useQuery({ queryKey: ["members", o.id], queryFn: () => api<List<Member>>("GET", `/orgs/${o.id}/members?page_size=100`) });
+  const pending = useQuery({ queryKey: ["invitations", o.id], enabled: canAdmin, queryFn: () => api<List<Invitation>>("GET", `/orgs/${o.id}/invitations?page_size=100`) });
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("member");
+
+  if (members.isError) return <LoadError error={members.error} />;
+  const roles = me.role === "owner" ? ["member", "admin", "owner"] : ["member", "admin"];
+  return (
+    <>
+      <h2>Members</h2>
+      {canAdmin && (
+        <div className="card">
+          <form className="row" onSubmit={async (ev) => {
+            ev.preventDefault();
+
+            if (await run(() => api("POST", `/orgs/${o.id}/invitations`, { email, role }), `Invitation sent to ${email}.`)) setEmail("");
+          }}>
+            <label>Invite by email<input type="email" placeholder="teammate@example.com" required aria-label="email to invite" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+            <label>Role<select aria-label="role" value={role} onChange={(e) => setRole(e.target.value)}>{roles.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
+            <button className="primary" disabled={!me.user.email_verified} type="submit">Send invitation</button>
+          </form>
+        </div>
+      )}
+      <div className="card">
+        <Table head={["Email", "Role", ""]}>
+          {(members.data?.items ?? []).map((x) => (
+            <tr key={x.user_id}>
+              <td>{x.email}</td><td><span className="badge">{x.role}</span></td>
+              <td className="actions">
+                {canAdmin && x.user_id !== me.user.id ? (
+                  <button className="danger" onClick={async () => {
+                    if (!(await ask(`Remove ${x.email}?`, "They lose access to this organization.", "Remove member"))) return;
+                    await run(() => api("DELETE", `/orgs/${o.id}/members/${x.user_id}`));
+                  }}>Remove</button>
+                ) : null}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+      {pending.data && pending.data.items.length > 0 && (
+        <div>
+          <h2>Pending invitations</h2>
+          <div className="card">
+            <Table head={["Email", "Role", "Expires", ""]}>
+              {pending.data.items.map((i) => (
+                <tr key={i.id}>
+                  <td>{i.email}</td><td><span className="badge">{i.role}</span></td><td>{fmt(i.expire_time)}</td>
+                  <td className="actions"><button className="danger" onClick={() => void run(() => api("DELETE", `/orgs/${o.id}/invitations/${i.id}`), "Invitation revoked.")}>Revoke</button></td>
+                </tr>
+              ))}
+            </Table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function YourOrganizations({ current }: { current: string }) {
+  const run = useAction();
+  const { switchOrg } = useSession();
+  const mine = useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100") });
+
+  if (!mine.data || mine.data.items.length < 2) return null;
+  return (
+    <div>
+      <h2>Your organizations</h2>
+      <div className="card">
+        <Table head={["Organization", "Role", ""]}>
+          {mine.data.items.map((x) => (
+            <tr key={x.id}>
+              <td>{x.name}</td><td><span className="badge">{x.role}</span></td>
+              <td className="actions">{x.id === current ? <span className="badge active">current</span> : <button className="secondary" onClick={() => void run(() => switchOrg(x))}>Switch</button>}</td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+    </div>
+  );
+}
+
+function Activity({ o }: { o: Org }) {
+  const events = useQuery({ queryKey: ["audit-log", o.id, 50], queryFn: () => api<List<AuditEvent>>("GET", `/orgs/${o.id}/audit-log?page_size=50`) });
+  const members = useQuery({ queryKey: ["members", o.id], queryFn: () => api<List<Member>>("GET", `/orgs/${o.id}/members?page_size=100`) });
+  const who = (id: string) => members.data?.items.find((x) => x.user_id === id)?.email || (id === "system" ? "system" : id.slice(0, 8) + "…");
+
+  if (events.isError) return <LoadError error={events.error} />;
+  const list = events.data?.items ?? [];
+  return (
+    <div>
+      <h2>Activity</h2>
+      <p className="muted">The latest 50 changes in this organization, newest first.</p>
+      <div className="card">
+        {list.length ? (
+          <Table head={["Time", "Action", "By", "Details"]}>
+            {list.map((e, i) => (
+              <tr key={i}>
+                <td>{fmt(e.time)}</td><td className="mono">{e.action}</td><td>{who(e.actor)}</td>
+                <td className="activity-detail"><div className="mono" title={e.target}>{shortIds(e.target)}</div>{e.detail ? <div className="muted">{e.detail}</div> : null}</td>
+              </tr>
+            ))}
+          </Table>
+        ) : <div className="empty">Nothing yet.</div>}
+      </div>
+    </div>
+  );
+}
+
+export function OrganizationPage() {
+  useTitle("Organization");
+  const me = useMe();
+  const org = useQuery({ queryKey: ["org", me.org.id], queryFn: () => api<Org>("GET", "/orgs/" + me.org.id) });
+  const canAdmin = ["owner", "admin"].includes(me.role);
+
+  if (org.isError) return <LoadError error={org.error} />;
+
+  if (!org.data) return <Loading />;
+  const o = org.data;
+  return (
+    <div>
+      <PageHead title={<span>{o.name} <span className="badge">{o.plan}</span></span>} />
+      <LimitNotices org={o} />
+      <div className="card grid">
+        <Meter label="Databases" used={o.usage.databases} max={o.limits.max_databases} />
+        <Meter label="Members" used={o.usage.members} max={o.limits.max_members} />
+        <Meter label="Tokens" used={o.usage.tokens} max={o.limits.max_tokens} />
+        <Meter label="Queries this month" used={o.usage.queries_this_month} max={o.limits.max_queries_per_month} />
+      </div>
+      <Members o={o} canAdmin={canAdmin} />
+      <YourOrganizations current={o.id} />
+      <WindowCard o={o} />
+      {canAdmin && <Webhooks o={o} />}
+      {canAdmin && <Activity o={o} />}
+    </div>
+  );
+}

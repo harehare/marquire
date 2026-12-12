@@ -1,0 +1,90 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { App } from "./App";
+import { SessionProvider } from "./auth/session";
+import { ConfirmProvider } from "./components/dialog";
+import { FlashProvider } from "./components/flash";
+
+const me = {
+  user: { id: "u1", email: "a@example.com", email_verified: true },
+  org: { id: "o1", name: "acme", plan: "free", usage: { databases: 1, members: 1, tokens: 0, queries_this_month: 3 }, limits: { max_databases: 5, max_members: 3, max_tokens: 10, max_queries_per_month: 1000 } },
+  role: "owner",
+};
+const dbs = { items: [{ id: "d1", name: "notes", state: "active", mqdb_version: "0.4", create_time: "2026-01-01T00:00:00Z" }] };
+
+function mockApi(extra: Record<string, unknown> = {}) {
+  const routes: Record<string, unknown> = {
+    "GET /config.json": {}, "GET /v1/oauth/providers": { items: [] }, "GET /v1/me": me, "GET /v1/databases": dbs,
+    "GET /v1/usage": { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 3, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 2, size_bytes: 2048, queries: 3, errors: 0, bytes_out: 0, running_seconds: 0 }] },
+    ...extra,
+  };
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
+    calls.push(key);
+    const body = routes[key];
+
+    if (body === undefined) return new Response(JSON.stringify({ title: "not found" }), { status: 404 });
+    return new Response(JSON.stringify(body), { status: 200 });
+  }));
+  return calls;
+}
+
+function mount(path: string) {
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[path]}>
+        <FlashProvider><ConfirmProvider><SessionProvider><App /></SessionProvider></ConfirmProvider></FlashProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => { sessionStorage.clear(); localStorage.clear(); });
+afterEach(() => vi.unstubAllGlobals());
+
+describe("console", () => {
+  it("shows the log-in screen when signed out", async () => {
+    mockApi();
+    mount("/databases");
+    expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+  });
+
+  it("signs in and lists databases", async () => {
+    mockApi({ "POST /v1/login": { token: { secret: "s3", token: { id: "t1" } } } });
+    mount("/login");
+    await userEvent.type(await screen.findByLabelText("Email"), "a@example.com");
+    await userEvent.type(screen.getByLabelText("Password"), "correct horse battery");
+    await userEvent.click(screen.getAllByRole("button", { name: "Log in" }).find((b) => b.getAttribute("type") === "submit")!);
+    expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
+    expect((await screen.findAllByText("notes")).length).toBeGreaterThan(0);
+    expect(sessionStorage.getItem("marquire.token")).toBe("s3");
+  });
+
+  it("opens a database with its five sections and runs a query", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({
+      "GET /v1/databases/d1": dbs.items[0],
+      "GET /v1/databases/d1/backups": { items: [] },
+      "GET /v1/databases/d1/backup-policy": { enabled: false, interval_seconds: 86400, retain: 7 },
+      "POST /v1/databases/d1/sql": [{ path: "a.md" }],
+    });
+    mount("/databases/d1");
+    expect(await screen.findByRole("tab", { name: "Query" })).toBeInTheDocument();
+    for (const n of ["Overview", "Documents", "Connect", "Backups"]) expect(screen.getByRole("tab", { name: n })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Query" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Query" }), "SELECT path FROM documents");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(screen.getByRole("cell", { name: "a.md" })).toBeInTheDocument());
+  });
+
+  it("shows not-found inside the shell", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi();
+    mount("/nowhere");
+    expect(await screen.findByText(/no page at this address/)).toBeInTheDocument();
+  });
+});

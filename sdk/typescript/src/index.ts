@@ -1,0 +1,665 @@
+/**
+ * TypeScript client for the Marquire API: the control plane (accounts, databases, tokens, backups)
+ * and the data path (SQL, mq and documents). It uses `fetch`, so it runs on Node 20+, Deno, Bun,
+ * Cloudflare Workers and browsers, and has no dependencies.
+ *
+ * ```ts
+ * const c = new Marquire({ baseUrl: "https://marquire.example.com", token });
+ * const db = await c.createDatabase("notes"); // waits until it is ready
+ * await c.putDocument(db.id, "a.md", "# Hello");
+ * const result = await c.sql(db.id, "SELECT path FROM documents");
+ * ```
+ */
+
+export interface User { id: string; email: string; email_verified: boolean; create_time?: string }
+export interface Org { id: string; name: string; plan: string; role?: string }
+export interface Me { user: User; org: Org; role: string; mfa_enabled: boolean }
+export interface Token {
+  id: string; org_id?: string; name: string; prefix: string; scopes: Scope[];
+  database_ids?: string[]; create_time?: string; expire_time?: string; last_used_time?: string;
+}
+/** A sign-in: a browser or tool that logged in to the account. */
+export interface Session {
+  id: string; org_id: string;
+  /** The client as it described itself when it signed in. */
+  user_agent: string;
+  /** Where the session was created from, and where it was last seen. */
+  ip: string; last_used_ip: string;
+  create_time: string; last_used_time?: string; expire_time?: string;
+  /** True for the session that made the request. */
+  current: boolean;
+}
+export type OAuthProviderId = "github" | "google";
+export interface OAuthProvider { id: OAuthProviderId; name: string }
+/** A provider account linked to the signed-in user. */
+export interface Identity { provider: OAuthProviderId; email: string; create_time: string }
+/** Returned once, when a token is created: `secret` is never shown again. */
+export interface TokenCreated { token: Token; secret: string }
+export interface AuthResult { user: User; org: Org; token: TokenCreated }
+export type Scope = "db:read" | "db:write" | "db:admin" | "org:admin";
+export interface Database {
+  id: string; name: string; state: "creating" | "active" | "deleting" | "failed";
+  mqdb_version: string; create_time: string;
+}
+export interface Member { user_id: string; email: string; role: string; create_time: string }
+export type Role = "owner" | "admin" | "member";
+export interface Invitation {
+  id: string; org_id: string; email: string; role: Role; invited_by: string; create_time: string; expire_time: string;
+}
+export interface ImportIssue { path: string; reason: string }
+/**
+ * What an import did. `skipped` files were refused before upload (unsafe path, too large, not
+ * UTF-8); `failed` files were refused by the database. The lists are cut at 100 entries; the
+ * counts are complete.
+ */
+export interface ImportResult {
+  imported: number; ignored: number;
+  skipped?: ImportIssue[]; failed?: ImportIssue[];
+  skipped_count: number; failed_count: number;
+  /** The import stopped at the service's limit (5000 files or 128 MiB unpacked). */
+  truncated?: boolean;
+}
+export interface ImportOptions {
+  /** Drop this many leading directories from every path (the folder a repository archive wraps everything in). */
+  strip?: number;
+  /** Put this in front of every path. */
+  prefix?: string;
+}
+/** A document to import. */
+export interface DocumentFile { path: string; content: string | Uint8Array }
+
+export interface DocumentInfo { path: string; title: string | null; tags: string | null }
+/** A block that matched a full-text search. */
+export interface SearchHit { path: string; block_type: string; content: string }
+
+/** One entry of an organization's audit log. */
+export interface AuditEvent { seq: number; time: string; actor: string; action: string; target: string; detail: string }
+
+export type WebhookEventType = "*" | "operation.succeeded" | "operation.failed" | "member.joined" | "webhook.test";
+/** An endpoint that receives events. */
+export interface Webhook {
+  id: string; org_id: string; url: string; description: string; events: WebhookEventType[]; enabled: boolean; create_time: string;
+}
+/** Returned once, when a webhook is created: `secret` is never shown again. */
+export interface WebhookCreated { webhook: Webhook; secret: string }
+export interface WebhookDelivery {
+  id: string; webhook_id: string; event_id: string; event_type: string; state: "pending" | "succeeded" | "failed";
+  attempts: number; last_status: number; last_error: string; create_time: string; next_attempt_time?: string; deliver_time?: string;
+}
+
+export interface BackupExport { backup_id: string; state: "pending" | "ready" | "failed"; bytes?: number; expire_time?: string; message?: string }
+
+export type ComponentStatus = "operational" | "degraded" | "outage";
+export interface ServiceStatus { status: ComponentStatus; update_time: string; components: { name: string; status: ComponentStatus; detail?: string }[] }
+
+export interface Operation {
+  id: string; type: string; target: string; resource?: string;
+  state: "pending" | "running" | "succeeded" | "failed" | "cancelled";
+  error?: { detail?: string };
+}
+export interface Backup {
+  id: string; database_id: string; kind: "manual" | "scheduled";
+  state: "pending" | "available" | "failed"; bytes?: number; create_time: string;
+}
+
+/** An RFC 9457 problem returned by the service. */
+export class MarquireError extends Error {
+  constructor(
+    readonly status: number,
+    readonly title: string,
+    readonly detail?: string,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(detail ? `${title} (HTTP ${status}): ${detail}` : `${title} (HTTP ${status})`);
+    this.name = "MarquireError";
+  }
+}
+
+export interface Options {
+  baseUrl: string;
+  token?: string;
+  /** Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+  /** How often to poll an operation, in milliseconds. Default 500. */
+  pollIntervalMs?: number;
+  /** How long to wait for an operation, in milliseconds. Default 300000. */
+  timeoutMs?: number;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function newKey(): string {
+  const b = new Uint8Array(12);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+export class Marquire {
+  private baseUrl: string;
+  token?: string;
+  private f: typeof fetch;
+  private poll: number;
+  private timeout: number;
+
+  constructor(o: Options) {
+    this.baseUrl = o.baseUrl.replace(/\/+$/, "");
+    this.token = o.token;
+    this.f = o.fetch ?? ((...a) => fetch(...a));
+    this.poll = o.pollIntervalMs ?? 500;
+    this.timeout = o.timeoutMs ?? 300_000;
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, raw = false): Promise<{ data: T; headers: Headers }> {
+    const h: Record<string, string> = { ...headers };
+    if (this.token) h.Authorization = `Bearer ${this.token}`;
+
+    if (body !== undefined && !raw) h["Content-Type"] = "application/json";
+    const res = await this.f(this.baseUrl + path, { method, headers: h, body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body) });
+    const text = await res.text();
+    if (!res.ok) {
+      let p: { title?: string; detail?: string; retry_after_seconds?: number } = {};
+      try { p = JSON.parse(text); } catch { /* not JSON */ }
+      throw new MarquireError(res.status, p.title ?? (res.statusText || "Error"), p.detail, p.retry_after_seconds);
+    }
+    return { data: (text ? JSON.parse(text) : undefined) as T, headers: res.headers };
+  }
+
+  /** The public service status. Needs no token. */
+  async status(): Promise<ServiceStatus> {
+    return (await this.request<ServiceStatus>("GET", "/v1/status")).data;
+  }
+
+  // ---- identity
+
+  /** Creates a user and an organization. The returned token's secret is also saved as this client's token. */
+  async signup(email: string, password: string, orgName?: string): Promise<AuthResult> {
+    const { data } = await this.request<AuthResult>("POST", "/v1/signup", { email, password, ...(orgName ? { org_name: orgName } : {}) });
+    this.token = data.token.secret;
+    return data;
+  }
+
+  async login(email: string, password: string, opts: { mfaCode?: string; orgId?: string } = {}): Promise<AuthResult> {
+    const { data } = await this.request<AuthResult>("POST", "/v1/login", {
+      email, password, ...(opts.mfaCode ? { mfa_code: opts.mfaCode } : {}), ...(opts.orgId ? { org_id: opts.orgId } : {}),
+    });
+    this.token = data.token.secret;
+    return data;
+  }
+
+  async verifyEmail(token: string): Promise<void> {
+    await this.request("POST", "/v1/verify-email", { token });
+  }
+
+  /**
+   * Mails a password reset token. It resolves whether or not the address has an account, so it
+   * cannot be used to find accounts.
+   */
+  async requestPasswordReset(email: string): Promise<void> {
+    await this.request("POST", "/v1/password-reset", { email });
+  }
+
+  /**
+   * Sets a new password with the mailed token. `mfaCode` is needed only when the account has MFA.
+   * Every token of the user is revoked, so sign in again afterwards.
+   */
+  async confirmPasswordReset(token: string, newPassword: string, mfaCode?: string): Promise<void> {
+    await this.request("POST", "/v1/password-reset/confirm", { token, new_password: newPassword, ...(mfaCode ? { mfa_code: mfaCode } : {}) });
+  }
+
+  /** Changes the password. The caller's other tokens are revoked; this client's token stays valid. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.request("POST", "/v1/me/password", { current_password: currentPassword, new_password: newPassword });
+  }
+
+  async me(): Promise<Me> {
+    return (await this.request<Me>("GET", "/v1/me")).data;
+  }
+
+  /**
+   * The organization's newest audit events, newest first (needs org:admin). `action` keeps events
+   * whose action starts with it ("token."). `limit` defaults to 50 and is at most 1000.
+   */
+  async auditLog(orgId: string, opts: { action?: string; limit?: number } = {}): Promise<AuditEvent[]> {
+    const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 1000);
+    const out: AuditEvent[] = [];
+    let tok = "";
+    while (out.length < limit) {
+      const q = new URLSearchParams({ page_size: String(Math.min(limit - out.length, 100)) });
+      if (opts.action) q.set("action", opts.action);
+
+      if (tok) q.set("page_token", tok);
+      const { data } = await this.request<{ items: AuditEvent[]; next_page_token?: string }>("GET", `/v1/orgs/${orgId}/audit-log?${q}`);
+      out.push(...data.items);
+
+      if (!data.next_page_token) break;
+      tok = data.next_page_token;
+    }
+    return out;
+  }
+
+  // ---- webhooks (need org:admin)
+
+  /**
+   * Registers an https endpoint. Every delivery carries `Marquire-Signature`; verify it with
+   * {@link verifyWebhookSignature} and the returned secret.
+   */
+  async createWebhook(orgId: string, o: { url: string; events: WebhookEventType[]; description?: string }): Promise<WebhookCreated> {
+    return (await this.request<WebhookCreated>("POST", `/v1/orgs/${orgId}/webhooks`, o)).data;
+  }
+
+  async listWebhooks(orgId: string): Promise<Webhook[]> {
+    return (await this.request<{ items: Webhook[] }>("GET", `/v1/orgs/${orgId}/webhooks?page_size=100`)).data.items;
+  }
+
+  /** Pause or resume, or change the URL, events or description. */
+  async updateWebhook(orgId: string, id: string, patch: { url?: string; events?: WebhookEventType[]; description?: string; enabled?: boolean }): Promise<Webhook> {
+    return (await this.request<Webhook>("PATCH", `/v1/orgs/${orgId}/webhooks/${id}`, patch)).data;
+  }
+
+  async deleteWebhook(orgId: string, id: string): Promise<void> {
+    await this.request("DELETE", `/v1/orgs/${orgId}/webhooks/${id}`);
+  }
+
+  /** The newest deliveries to a webhook (up to 100), newest first. */
+  async webhookDeliveries(orgId: string, id: string): Promise<WebhookDelivery[]> {
+    return (await this.request<{ items: WebhookDelivery[] }>("GET", `/v1/orgs/${orgId}/webhooks/${id}/deliveries?page_size=100`)).data.items;
+  }
+
+  /** Queues a `webhook.test` event; read {@link webhookDeliveries} for the result. */
+  async testWebhook(orgId: string, id: string): Promise<WebhookDelivery> {
+    return (await this.request<WebhookDelivery>("POST", `/v1/orgs/${orgId}/webhooks/${id}/test`)).data;
+  }
+
+  // ---- members and invitations
+
+  async listMembers(orgId: string): Promise<Member[]> {
+    return (await this.request<{ items: Member[] }>("GET", `/v1/orgs/${orgId}/members?page_size=100`)).data.items;
+  }
+
+  async removeMember(orgId: string, userId: string): Promise<void> {
+    await this.request("DELETE", `/v1/orgs/${orgId}/members/${userId}`);
+  }
+
+  /** Mails an invitation. The invitee accepts with the token in the mail ({@link acceptInvitation}). */
+  async invite(orgId: string, email: string, role: Role = "member"): Promise<Invitation> {
+    return (await this.request<Invitation>("POST", `/v1/orgs/${orgId}/invitations`, { email, role })).data;
+  }
+
+  /** Pending invitations of the organization. */
+  async listInvitations(orgId: string): Promise<Invitation[]> {
+    return (await this.request<{ items: Invitation[] }>("GET", `/v1/orgs/${orgId}/invitations?page_size=100`)).data.items;
+  }
+
+  async revokeInvitation(orgId: string, invitationId: string): Promise<void> {
+    await this.request("DELETE", `/v1/orgs/${orgId}/invitations/${invitationId}`);
+  }
+
+  /** Joins the organization of a mailed invitation. The caller's address must be verified and be the one invited. */
+  async acceptInvitation(token: string): Promise<Org> {
+    return (await this.request<Org>("POST", "/v1/invitations/accept", { token })).data;
+  }
+
+  // ---- databases
+
+  async listDatabases(): Promise<Database[]> {
+    const all: Database[] = [];
+    let tok = "";
+    for (;;) {
+      const { data } = await this.request<{ items: Database[]; next_page_token?: string }>(
+        "GET", `/v1/databases?page_size=100${tok ? `&page_token=${encodeURIComponent(tok)}` : ""}`);
+      all.push(...data.items);
+
+      if (!data.next_page_token) return all;
+      tok = data.next_page_token;
+    }
+  }
+
+  async getDatabase(id: string): Promise<Database> {
+    return (await this.request<Database>("GET", `/v1/databases/${id}`)).data;
+  }
+
+  /** Accepts an ID or a name. */
+  async findDatabase(idOrName: string): Promise<Database> {
+    try { return await this.getDatabase(idOrName); } catch (e) {
+      if (!(e instanceof MarquireError) || (e.status !== 404 && e.status !== 400)) throw e;
+    }
+    const found = (await this.listDatabases()).find((d) => d.name === idOrName);
+    if (!found) throw new MarquireError(404, "Not Found", `no database ${idOrName}`);
+    return found;
+  }
+
+  /** Creates a database and waits until it is active. */
+  async createDatabase(name: string): Promise<Database> {
+    const { data: op } = await this.request<Operation>("POST", "/v1/databases", { name }, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+    return this.getDatabase((op.resource ?? "").replace(/^databases\//, ""));
+  }
+
+  /** Deletes a database and waits until it is gone. */
+  async deleteDatabase(id: string): Promise<void> {
+    const { headers } = await this.request("GET", `/v1/databases/${id}`);
+    const { data: op } = await this.request<Operation>("DELETE", `/v1/databases/${id}`, undefined,
+      { "If-Match": headers.get("ETag") ?? "", "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
+  /** Polls an operation until it succeeds. Throws if it fails, is cancelled or times out. */
+  async wait(operationId: string): Promise<void> {
+    const deadline = Date.now() + this.timeout;
+    for (;;) {
+      const { data: op } = await this.request<Operation>("GET", `/v1/operations/${operationId}`);
+      if (op.state === "succeeded") return;
+
+      if (op.state === "failed" || op.state === "cancelled") {
+        throw new Error(`operation ${op.state}${op.error?.detail ? `: ${op.error.detail}` : ""}`);
+      }
+
+      if (Date.now() > deadline) throw new Error(`operation ${operationId} did not finish within ${this.timeout} ms`);
+      await sleep(this.poll);
+    }
+  }
+
+  // ---- data path
+
+  /** Runs SQL and returns the response body as is. A cold start (503) is retried. */
+  sql<T = unknown>(dbId: string, query: string): Promise<T> {
+    return this.data<T>("POST", `/v1/databases/${dbId}/sql`, { query });
+  }
+
+  /** Creates or replaces a document. */
+  async putDocument(dbId: string, path: string, content: string): Promise<void> {
+    await this.data("PUT", `/v1/databases/${dbId}/documents`, { path, content });
+  }
+
+  /**
+   * Uploads a zip or tar.gz archive (up to 32 MiB) and puts every Markdown file in it into the
+   * database as a document, keeping its path. One bad file does not stop the others.
+   */
+  async importArchive(dbId: string, archive: Blob | Uint8Array | ArrayBuffer, opts: ImportOptions = {}): Promise<ImportResult> {
+    const q = new URLSearchParams();
+    if (opts.strip) q.set("strip", String(opts.strip));
+
+    if (opts.prefix) q.set("prefix", opts.prefix);
+    const body = archive instanceof Blob ? archive : new Blob([archive as BlobPart]);
+    const headers: Record<string, string> = { "Content-Type": "application/gzip" };
+    for (let i = 0; ; i++) {
+      try {
+        return (await this.request<ImportResult>("POST", `/v1/databases/${dbId}/import${q.size ? `?${q}` : ""}`, body, headers, true)).data;
+      } catch (e) {
+        if (!(e instanceof MarquireError) || e.status !== 503 || i >= 5) throw e;
+        await sleep(Math.max(e.retryAfterSeconds ?? 1, 1) * 1000);
+      }
+    }
+  }
+
+  /**
+   * Packs documents into archives of at most 1000 files or 16 MiB and imports them, one request
+   * each, adding the results up. `onProgress` is called after every batch with the files done.
+   */
+  async importFiles(dbId: string, files: Iterable<DocumentFile>, onProgress?: (done: number) => void): Promise<ImportResult> {
+    const total: ImportResult = { imported: 0, ignored: 0, skipped: [], failed: [], skipped_count: 0, failed_count: 0 };
+    let batch: DocumentFile[] = [];
+    let size = 0, done = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const r = await this.importArchive(dbId, await packTarGz(batch));
+      total.imported += r.imported; total.ignored += r.ignored;
+      total.skipped_count += r.skipped_count; total.failed_count += r.failed_count;
+      total.skipped!.push(...(r.skipped ?? [])); total.failed!.push(...(r.failed ?? []));
+      total.truncated = total.truncated || r.truncated;
+      done += batch.length; batch = []; size = 0;
+      onProgress?.(done);
+    };
+    for (const f of files) {
+      const n = typeof f.content === "string" ? f.content.length * 3 : f.content.length; // an upper bound on the UTF-8 size
+      if (batch.length >= 1000 || size + n > 16 << 20) await flush();
+      batch.push(f); size += n;
+    }
+    await flush();
+    return total;
+  }
+
+  /**
+   * Lists documents whose path starts with `prefix`, ordered by path. `limit` defaults to 100 and
+   * is capped at 1000; pass the last path as `after` to page.
+   */
+  listDocuments(dbId: string, opts: { prefix?: string; after?: string; limit?: number } = {}): Promise<DocumentInfo[]> {
+    const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 100), 1), 1000);
+    let q = `SELECT path, title, tags FROM documents WHERE path LIKE ${likePrefix(opts.prefix ?? "")} ESCAPE '\\'`;
+    if (opts.after) q += ` AND path > ${sqlString(opts.after)}`;
+    return this.sql<DocumentInfo[]>(dbId, `${q} ORDER BY path LIMIT ${limit}`);
+  }
+
+  /** Full-text search over blocks, ordered by document path. `limit` defaults to 20 and is capped at 1000. */
+  search(dbId: string, query: string, limit = 20): Promise<SearchHit[]> {
+    const n = Math.min(Math.max(Math.trunc(limit), 1), 1000);
+    return this.sql<SearchHit[]>(dbId,
+      `SELECT d.path AS path, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${sqlString(query)}) ORDER BY d.path, b.pre LIMIT ${n}`);
+  }
+
+  async deleteDocument(dbId: string, path: string): Promise<void> {
+    await this.data("DELETE", `/v1/databases/${dbId}/documents?path=${encodeURIComponent(path)}`);
+  }
+
+  private async data<T>(method: string, path: string, body?: unknown): Promise<T> {
+    for (let i = 0; ; i++) {
+      try {
+        return (await this.request<T>(method, path, body)).data;
+      } catch (e) {
+        if (!(e instanceof MarquireError) || e.status !== 503 || i >= 5) throw e;
+        await sleep(Math.max(e.retryAfterSeconds ?? 1, 1) * 1000);
+      }
+    }
+  }
+
+  // ---- tokens
+
+  async listTokens(): Promise<Token[]> {
+    return (await this.request<{ items: Token[] }>("GET", "/v1/tokens?page_size=100")).data.items;
+  }
+
+  async createToken(o: { name: string; scopes: Scope[]; expiresInDays?: number; databaseIds?: string[] }): Promise<TokenCreated> {
+    const body: Record<string, unknown> = { name: o.name, scopes: o.scopes };
+    if (o.expiresInDays) body.expires_in_days = o.expiresInDays;
+
+    if (o.databaseIds?.length) body.database_ids = o.databaseIds;
+    return (await this.request<TokenCreated>("POST", "/v1/tokens", body)).data;
+  }
+
+  async revokeToken(id: string): Promise<void> {
+    await this.request("DELETE", `/v1/tokens/${id}`);
+  }
+
+  // ---- signing in with a provider
+
+  /** The providers the service lets people sign in with. Empty if none; needs no token. */
+  async oauthProviders(): Promise<OAuthProvider[]> {
+    return (await this.request<{ items: OAuthProvider[] }>("GET", "/v1/oauth/providers")).data.items;
+  }
+
+  /**
+   * Trades the one-time code from a provider sign-in (`sso=` in the address the browser comes
+   * back to) for a session, and uses it from now on. With multi-factor authentication on, the
+   * first try fails with `mfa-required` and leaves the code usable: repeat with `mfaCode`.
+   */
+  async exchangeOAuthCode(code: string, mfaCode?: string): Promise<AuthResult> {
+    const { data } = await this.request<AuthResult>("POST", "/v1/oauth/exchange", { code, ...(mfaCode ? { mfa_code: mfaCode } : {}) });
+    this.token = data.token.secret;
+    return data;
+  }
+
+  /** The providers linked to this account. */
+  async listIdentities(): Promise<Identity[]> {
+    return (await this.request<{ items: Identity[] }>("GET", "/v1/oauth/identities")).data.items;
+  }
+
+  /** Where to send the browser to link a provider to this account. */
+  async linkOAuthProvider(provider: OAuthProviderId): Promise<string> {
+    return (await this.request<{ url: string }>("POST", `/v1/oauth/${provider}/link`)).data.url;
+  }
+
+  /** Unlinks a provider. Fails with 409 if it is the only way to sign in. */
+  async unlinkOAuthProvider(provider: OAuthProviderId): Promise<void> {
+    await this.request("DELETE", `/v1/oauth/${provider}/link`);
+  }
+
+  // ---- sessions
+
+  /** Where the account is signed in, in every organization, newest first. */
+  async listSessions(): Promise<Session[]> {
+    return (await this.request<{ items: Session[] }>("GET", "/v1/sessions")).data.items;
+  }
+
+  /** Signs one session out. Ending the current session is a log out. */
+  async revokeSession(id: string): Promise<void> {
+    await this.request("DELETE", `/v1/sessions/${id}`);
+  }
+
+  /** Signs out every session but this one, and returns how many ended. API tokens are not touched. */
+  async revokeOtherSessions(): Promise<number> {
+    return (await this.request<{ revoked: number }>("POST", "/v1/sessions/revoke-others")).data.revoked;
+  }
+
+  // ---- account
+
+  /**
+   * Deletes the account for good. The token must be a session, not an API token. `password` is
+   * needed if the account has one and `code` if MFA is on. Databases in an organization nobody
+   * else belongs to must be deleted first.
+   */
+  async deleteAccount(confirmEmail: string, password?: string, code?: string): Promise<void> {
+    await this.request("POST", "/v1/me/delete", { confirm_email: confirmEmail, password, code });
+  }
+
+  // ---- backups
+
+  async listBackups(dbId: string): Promise<Backup[]> {
+    return (await this.request<{ items: Backup[] }>("GET", `/v1/databases/${dbId}/backups?page_size=100`)).data.items;
+  }
+
+  /** Takes a manual backup and waits for it. */
+  async createBackup(dbId: string): Promise<void> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/backups`, undefined, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
+  /**
+   * Asks for a downloadable copy of a backup and waits until it is ready. The copy is a gzipped
+   * tar of the backup directory (what `mq-db restore --from` reads) and is kept for 24 hours.
+   * Needs db:admin.
+   */
+  async exportBackup(backupId: string): Promise<BackupExport> {
+    let { data: ex } = await this.request<BackupExport>("POST", `/v1/backups/${backupId}/export`);
+    while (ex.state === "pending") {
+      await sleep(this.poll);
+      ex = (await this.request<BackupExport>("GET", `/v1/backups/${backupId}/export`)).data;
+    }
+
+    if (ex.state === "failed") throw new Error(`export failed: ${ex.message ?? ""}`);
+    return ex;
+  }
+
+  /** Downloads a ready export (see {@link exportBackup}) as bytes. */
+  async downloadBackup(backupId: string): Promise<Uint8Array> {
+    const res = await this.f(`${this.baseUrl}/v1/backups/${backupId}/download`, { headers: this.token ? { Authorization: `Bearer ${this.token}` } : {} });
+    if (!res.ok) {
+      let p: { title?: string; detail?: string } = {};
+      try { p = await res.json(); } catch { /* not JSON */ }
+      throw new MarquireError(res.status, p.title ?? (res.statusText || "Error"), p.detail);
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /** Creates a new database from a backup and waits for it. The source is not changed. */
+  async restore(dbId: string, backupId: string, newName: string): Promise<Database> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/restore`,
+      { backup_id: backupId, name: newName }, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+    return this.getDatabase((op.resource ?? "").replace(/^databases\//, ""));
+  }
+
+  /** Monthly usage. `month` is "YYYY-MM"; default is this month. */
+  async usage<T = unknown>(month?: string): Promise<T> {
+    return (await this.request<T>("GET", `/v1/usage${month ? `?month=${encodeURIComponent(month)}` : ""}`)).data;
+  }
+}
+
+// ---- archives
+
+const enc = new TextEncoder();
+
+function octal(n: number, width: number): string {
+  return n.toString(8).padStart(width - 1, "0") + "\0";
+}
+
+function put(buf: Uint8Array, at: number, text: string, max: number) {
+  const b = enc.encode(text);
+  if (b.length > max) throw new Error(`"${text}" is too long for an archive entry`);
+  buf.set(b, at);
+}
+
+/** One ustar entry: a 512-byte header, then the content padded to a multiple of 512. */
+function tarEntry(path: string, content: Uint8Array): Uint8Array[] {
+  let name = path, prefix = "";
+  if (enc.encode(name).length > 100) {
+    // ustar splits a long path at a "/" into a prefix (up to 155 bytes) and a name (up to 100).
+    let at = -1;
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+      if (enc.encode(path.slice(0, i)).length <= 155 && enc.encode(path.slice(i + 1)).length <= 100) { at = i; break; }
+    }
+
+    if (at < 0) throw new Error(`"${path}" is too long for an archive entry`);
+    prefix = path.slice(0, at); name = path.slice(at + 1);
+  }
+  const h = new Uint8Array(512);
+  put(h, 0, name, 100);
+  put(h, 100, "0000644\0", 8);
+  put(h, 108, "0000000\0", 8);
+  put(h, 116, "0000000\0", 8);
+  put(h, 124, octal(content.length, 12), 12);
+  put(h, 136, octal(0, 12), 12);
+  h.fill(0x20, 148, 156); // the checksum is computed with this field as spaces
+  h[156] = "0".charCodeAt(0);
+  put(h, 257, "ustar\0", 6);
+  put(h, 263, "00", 2);
+  put(h, 345, prefix, 155);
+  let sum = 0;
+  for (const b of h) sum += b;
+  put(h, 148, sum.toString(8).padStart(6, "0") + "\0 ", 8);
+  const pad = new Uint8Array((512 - (content.length % 512)) % 512);
+  return [h, content, pad];
+}
+
+/** Packs documents into a tar.gz. Uses the platform's CompressionStream (Node 18+, browsers, Workers). */
+export async function packTarGz(files: Iterable<DocumentFile>): Promise<Blob> {
+  const parts: Uint8Array[] = [];
+  for (const f of files) parts.push(...tarEntry(f.path, typeof f.content === "string" ? enc.encode(f.content) : f.content));
+  parts.push(new Uint8Array(1024)); // end of archive
+  const raw = new Blob(parts as BlobPart[]);
+  return new Response(raw.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+}
+
+/** Quotes a string as a SQL literal. */
+const sqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
+/** A LIKE pattern that matches paths starting with `prefix`, whatever characters it holds. */
+const likePrefix = (prefix: string) => sqlString(prefix.replace(/[\\%_]/g, (c) => `\\${c}`) + "%");
+
+// ---- receiving webhooks
+
+/**
+ * Checks the `Marquire-Signature` header of a delivery. Pass the raw request body (not parsed and
+ * re-serialized JSON). `toleranceSeconds` rejects old signatures, which stops replays (default 300).
+ * Uses Web Crypto, so it runs on Node 20+, Deno, Bun and Workers.
+ */
+export async function verifyWebhookSignature(secret: string, header: string, rawBody: string, toleranceSeconds = 300, now = Date.now()): Promise<boolean> {
+  const parts = Object.fromEntries(header.split(",").map((p) => p.trim().split("=", 2) as [string, string]));
+  const t = Number(parts.t);
+  if (!Number.isFinite(t) || !parts.v1 || Math.abs(now / 1000 - t) > toleranceSeconds) return false;
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${parts.t}.${rawBody}`)));
+  const want = Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
+  if (want.length !== parts.v1.length) return false;
+  let diff = 0; // compare without stopping at the first difference
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ parts.v1.charCodeAt(i);
+  return diff === 0;
+}

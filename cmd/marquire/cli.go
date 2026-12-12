@@ -1,0 +1,1286 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/harehare/marquire/client"
+	"github.com/harehare/marquire/internal/mcpserver"
+)
+
+// The commands below talk to a running Marquire service as a user. They keep the service URL and a
+// token in a config file (or MARQUIRE_URL and MARQUIRE_TOKEN).
+
+const cliUsage = `usage: marquire <command> [flags]
+
+user commands:
+  signup     create an account
+  login      sign in and save a token
+  logout     forget the saved token
+  whoami     show the signed-in user and organization
+  db         ls | create <name> | rm <db>
+  query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
+  upload     upload Markdown files: marquire upload <db> <dir|file>...
+  import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
+  docs       list documents: marquire docs <db> [prefix] [-n 100]
+  search     full-text search: marquire search <db> "words" [-n 20]
+  rm-doc     delete a document: marquire rm-doc <db> <path>
+  token      ls | create | rm
+  session    ls | rm <id> | rm-others   (where you are signed in)
+  backup     ls <db> | create <db> | restore <db> <backup-id> <new-name>
+  usage      show this month's usage
+  activity   the organization's audit log, newest first: marquire activity [-action token.] [-n 50]
+  mcp        serve your databases to Claude and other MCP clients over stdio [-db NAME] [-write]
+  webhook    ls | create <url> [-events a,b] | test <id> | log <id> | pause <id> | resume <id> | rm <id>
+  password   reset (forgot it) | change
+  member     ls | rm <user-id>
+  invite     create <email> [-role member|admin|owner] | ls | rm <id> | accept <token>
+
+<db> is a database name or ID.`
+
+type cliConfig struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
+func configPath() (string, error) {
+	if p := os.Getenv("MARQUIRE_CONFIG"); p != "" {
+		return p, nil
+	}
+
+	d, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(d, "marquire", "config.json"), nil
+}
+
+func loadConfig() cliConfig {
+	var c cliConfig
+
+	if p, err := configPath(); err == nil {
+		if b, err := os.ReadFile(p); err == nil {
+			_ = json.Unmarshal(b, &c)
+		}
+	}
+
+	if v := os.Getenv("MARQUIRE_URL"); v != "" {
+		c.URL = v
+	}
+
+	if v := os.Getenv("MARQUIRE_TOKEN"); v != "" {
+		c.Token = v
+	}
+
+	return c
+}
+
+func saveConfig(c cliConfig) error {
+	p, err := configPath()
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(c, "", "  ")
+
+	return os.WriteFile(p, append(b, '\n'), 0o600)
+}
+
+// api returns a client for the saved service and token.
+func api() (*client.Client, error) {
+	c := loadConfig()
+	if c.URL == "" || c.Token == "" {
+		return nil, errors.New("not signed in: run `marquire login -url https://...`")
+	}
+
+	return newClient(c.URL, c.Token), nil
+}
+
+// newClient identifies this program, so a sign-in shows up as "marquire-cli" in the session list.
+func newClient(url, token string) *client.Client {
+	c := client.New(url, token)
+	c.UserAgent = "marquire-cli/" + version
+
+	return c
+}
+
+func ctxTimeout(d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), d)
+}
+
+// readPassword reads from MARQUIRE_PASSWORD, a terminal prompt, or the first line of stdin.
+func readPassword(prompt string) (string, error) { return readSecret(prompt, "MARQUIRE_PASSWORD") }
+
+func readSecret(prompt, env string) (string, error) {
+	if v := os.Getenv(env); v != "" {
+		return v, nil
+	}
+
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprint(os.Stderr, prompt)
+		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+
+		return string(b), err
+	}
+
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", fmt.Errorf("no password: set %s or pipe it on stdin", env)
+	}
+
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+func newFlags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	return fs
+}
+
+func authCmd(name string, args []string) error {
+	fs := newFlags(name)
+	cur := loadConfig()
+	url := fs.String("url", cur.URL, "service URL (saved for next time)")
+	email := fs.String("email", "", "email address")
+	mfa := fs.String("mfa", "", "TOTP or recovery code (login, when MFA is on)")
+
+	org := fs.String("org", "", "organization name (signup) or ID (login)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if *url == "" || *email == "" {
+		return errors.New("-url and -email are required")
+	}
+
+	pw, err := readPassword("Password: ")
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Second)
+	defer cancel()
+	c := newClient(*url, "")
+
+	var res client.AuthResult
+	if name == "signup" {
+		res, err = c.Signup(ctx, *email, pw, *org)
+	} else {
+		res, err = c.Login(ctx, *email, pw, *mfa, *org)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if err := saveConfig(cliConfig{URL: *url, Token: res.Secret()}); err != nil {
+		return err
+	}
+	fmt.Printf("signed in as %s (organization %s)\n", res.User.Email, res.Org.Name)
+
+	if name == "signup" && !res.User.EmailVerified {
+		fmt.Println("check your mail for the verification link: databases cannot be created until the address is verified")
+	}
+
+	return nil
+}
+
+// logout ends the saved session on the server, if it is one (a token made with `token create`
+// is not), and forgets it here. A service that cannot be reached does not stop the log out.
+func logout() error {
+	cfg := loadConfig()
+	if cfg.URL != "" && cfg.Token != "" {
+		ctx, cancel := ctxTimeout(10 * time.Second)
+		defer cancel()
+
+		cl := newClient(cfg.URL, cfg.Token)
+		if ss, err := cl.ListSessions(ctx); err == nil {
+			for _, s := range ss {
+				if s.Current {
+					_ = cl.RevokeSession(ctx, s.ID)
+				}
+			}
+		}
+	}
+	cfg.Token = ""
+
+	return saveConfig(cfg)
+}
+
+func whoami() error {
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Second)
+	defer cancel()
+
+	me, err := c.Me(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s  org %s (%s, %s)  mfa=%v\n", me.User.Email, me.Org.Name, me.Org.Plan, me.Role, me.MFAEnabled)
+
+	return nil
+}
+
+func printJSON(raw json.RawMessage) {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		fmt.Println(string(raw))
+		return
+	}
+	b, _ := json.MarshalIndent(v, "", "  ")
+	fmt.Println(string(b))
+}
+
+func dbCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: marquire db ls | create <name> | rm <db>")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(6 * time.Minute)
+	defer cancel()
+
+	switch args[0] {
+	case "ls":
+		dbs, err := c.ListDatabases(ctx)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tID\tSTATE\tCREATED")
+
+		for _, d := range dbs {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Name, d.ID, d.State, d.CreateTime)
+		}
+
+		return w.Flush()
+	case "create":
+		if len(args) != 2 {
+			return errors.New("usage: marquire db create <name>")
+		}
+
+		d, err := c.CreateDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Println(d.ID)
+
+		return nil
+	case "rm":
+		if len(args) != 2 {
+			return errors.New("usage: marquire db rm <db>")
+		}
+
+		d, err := c.FindDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		return c.DeleteDatabase(ctx, d.ID)
+	}
+
+	return fmt.Errorf("unknown db command %q", args[0])
+}
+
+func queryCmd(args []string) error {
+	fs := newFlags("query")
+
+	file := fs.String("f", "", "read the query from a file (- for stdin)")
+	if err := fs.Parse(reorder(args, "f")); err != nil {
+		return err
+	}
+
+	rest := fs.Args()
+	if len(rest) < 1 || (*file == "" && len(rest) != 2) {
+		return errors.New(`usage: marquire query <db> "<query>" | marquire query <db> -f <file>`)
+	}
+	q := ""
+
+	switch {
+	case *file == "-":
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		q = string(b)
+	case *file != "":
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		q = string(b)
+	default:
+		q = rest[1]
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, rest[0])
+	if err != nil {
+		return err
+	}
+
+	out, err := c.SQL(ctx, d.ID, q)
+	if err != nil {
+		return err
+	}
+	printJSON(out)
+
+	return nil
+}
+
+// reorder lets flags come after positional arguments (`query mydb "SELECT 1" -mq`). valued names
+// the flags that take a value.
+func reorder(args []string, valued ...string) []string {
+	var flags, pos []string
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flags = append(flags, a)
+
+			name := strings.TrimLeft(a, "-")
+			for _, v := range valued {
+				if name == v && i+1 < len(args) {
+					i++
+					flags = append(flags, args[i])
+				}
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+
+	return append(flags, pos...)
+}
+
+// maxDocBytes mirrors the console: the gateway refuses request bodies over 1 MiB, JSON escaping included.
+const maxDocBytes = 900 * 1024
+
+func uploadCmd(args []string) error {
+	flags := newFlags("upload")
+	prefix := flags.String("prefix", "", "prepend this to every document path")
+
+	dry := flags.Bool("n", false, "list what would be uploaded without uploading")
+	if err := flags.Parse(reorder(args, "prefix")); err != nil {
+		return err
+	}
+
+	rest := flags.Args()
+	if len(rest) < 2 {
+		return errors.New("usage: marquire upload [-prefix p/] [-n] <db> <dir|file>...")
+	}
+	type item struct{ file, doc string }
+	var items []item
+
+	for _, root := range rest[1:] {
+		info, err := os.Stat(root)
+		if err != nil {
+			return err
+		}
+
+		if !info.IsDir() {
+			items = append(items, item{root, *prefix + filepath.Base(root)})
+			continue
+		}
+
+		err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			if d.IsDir() {
+				if p != root && strings.HasPrefix(d.Name(), ".") {
+					return filepath.SkipDir
+				}
+
+				return nil
+			}
+
+			if ext := strings.ToLower(filepath.Ext(p)); ext != ".md" && ext != ".markdown" {
+				return nil
+			}
+			rel, _ := filepath.Rel(root, p)
+			items = append(items, item{p, *prefix + filepath.ToSlash(rel)})
+
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	if len(items) == 0 {
+		return errors.New("no Markdown files found")
+	}
+
+	if *dry {
+		for _, it := range items {
+			fmt.Println(it.doc)
+		}
+
+		return nil
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, rest[0])
+	if err != nil {
+		return err
+	}
+	// Files are sent in batches, each one request, instead of one request per document.
+	i, tooBig := 0, 0
+	next := func() (client.File, bool, error) {
+		for i < len(items) {
+			it := items[i]
+			i++
+
+			b, err := os.ReadFile(it.file)
+			if err != nil {
+				return client.File{}, false, err
+			}
+
+			if len(b) > maxDocBytes {
+				tooBig++
+				fmt.Fprintf(os.Stderr, "%s: %d bytes is over the %d byte limit\n", it.doc, len(b), maxDocBytes)
+				continue
+			}
+
+			return client.File{Path: it.doc, Content: b}, true, nil
+		}
+
+		return client.File{}, false, nil
+	}
+
+	res, err := c.ImportFilesBatched(ctx, d.ID, next, func(done int) { fmt.Fprintf(os.Stderr, "%d/%d\r", done+tooBig, len(items)) })
+	if err != nil {
+		return err
+	}
+
+	return report(res, tooBig)
+}
+
+// report prints what an import did, and fails if any file did not make it.
+func report(res client.ImportResult, alsoSkipped int) error {
+	fmt.Printf("imported %d documents\n", res.Imported)
+
+	for _, x := range res.Skipped {
+		fmt.Fprintf(os.Stderr, "skipped %s: %s\n", x.Path, x.Reason)
+	}
+
+	for _, x := range res.Failed {
+		fmt.Fprintf(os.Stderr, "failed %s: %s\n", x.Path, x.Reason)
+	}
+
+	if res.Truncated {
+		fmt.Fprintln(os.Stderr, "stopped at the service's limit (5000 files or 128 MiB unpacked): import the rest separately")
+	}
+
+	if n := res.SkippedCount + res.FailedCount + alsoSkipped; n > 0 || res.Truncated {
+		return fmt.Errorf("%d files were not imported", n)
+	}
+
+	return nil
+}
+
+func importCmd(args []string) error {
+	fs := newFlags("import")
+	strip := fs.Int("strip", 0, "drop this many leading directories from every path (a GitHub archive wraps everything in one)")
+
+	prefix := fs.String("prefix", "", "put this in front of every document path")
+	if err := fs.Parse(reorder(args, "strip", "prefix")); err != nil {
+		return err
+	}
+
+	if fs.NArg() != 2 {
+		return errors.New("usage: marquire import [-strip n] [-prefix p/] <db> <archive.zip|archive.tar.gz>")
+	}
+
+	f, err := os.Open(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	if info, err := f.Stat(); err == nil && info.Size() > 32<<20 {
+		return fmt.Errorf("%s is %d MiB; the limit is 32 MiB: split it, or use `marquire upload` on the unpacked folder", fs.Arg(1), info.Size()>>20)
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	res, err := c.Import(ctx, d.ID, f, client.ImportOptions{Strip: *strip, Prefix: *prefix})
+	if err != nil {
+		return err
+	}
+
+	return report(res, 0)
+}
+
+func rmDocCmd(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: marquire rm-doc <db> <path>")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, args[0])
+	if err != nil {
+		return err
+	}
+
+	return c.DeleteDocument(ctx, d.ID, args[1])
+}
+
+func tokenCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: marquire token ls | create -name n -scope db:read[,db:write] [-days 30] [-db a,b] | rm <id>")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	switch args[0] {
+	case "ls":
+		ts, err := c.ListTokens(ctx)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tID\tPREFIX\tSCOPES\tEXPIRES")
+
+		for _, t := range ts {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), t.ExpiresAt)
+		}
+
+		return w.Flush()
+	case "create":
+		fs := newFlags("token create")
+		name := fs.String("name", "", "token name")
+		scope := fs.String("scope", "db:read", "comma-separated: db:read, db:write, db:admin, org:admin")
+		days := fs.Int("days", 0, "expire after this many days (0: never)")
+
+		dbs := fs.String("db", "", "comma-separated databases (names or IDs) the token is limited to")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		if *name == "" {
+			return errors.New("-name is required")
+		}
+		var ids []string
+
+		for _, n := range strings.Split(*dbs, ",") {
+			if n = strings.TrimSpace(n); n != "" {
+				d, err := c.FindDatabase(ctx, n)
+				if err != nil {
+					return err
+				}
+				ids = append(ids, d.ID)
+			}
+		}
+
+		t, err := c.CreateToken(ctx, *name, strings.Split(*scope, ","), *days, ids)
+		if err != nil {
+			return err
+		}
+		fmt.Println(t.Secret)
+		fmt.Fprintln(os.Stderr, "this secret is shown only once")
+
+		return nil
+	case "rm":
+		if len(args) != 2 {
+			return errors.New("usage: marquire token rm <id>")
+		}
+
+		return c.RevokeToken(ctx, args[1])
+	}
+
+	return fmt.Errorf("unknown token command %q", args[0])
+}
+
+func sessionCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: marquire session ls | rm <id> | rm-others")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	switch args[0] {
+	case "ls":
+		ss, err := c.ListSessions(ctx)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tCLIENT\tADDRESS\tSIGNED IN\tLAST USED\t")
+
+		for _, s := range ss {
+			mark := ""
+			if s.Current {
+				mark = "(this session)"
+			}
+
+			addr := s.LastUsedIP
+			if addr == "" {
+				addr = s.IP
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.UserAgent, addr, s.CreatedAt, s.LastUsedAt, mark)
+		}
+
+		return w.Flush()
+	case "rm":
+		if len(args) != 2 {
+			return errors.New("usage: marquire session rm <id>")
+		}
+
+		return c.RevokeSession(ctx, args[1])
+	case "rm-others":
+		n, err := c.RevokeOtherSessions(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("signed out %d session(s)\n", n)
+
+		return nil
+	}
+
+	return fmt.Errorf("unknown session command %q", args[0])
+}
+
+func backupCmd(args []string) error {
+	if len(args) < 2 {
+		return errors.New("usage: marquire backup ls <db> | create <db> | restore <db> <backup-id> <new-name> | download <db> <backup-id> [-o file.tar.gz]")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, args[1])
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "ls":
+		bs, err := c.ListBackups(ctx, d.ID)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tKIND\tSTATE\tBYTES\tCREATED")
+
+		for _, b := range bs {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, b.State, b.Bytes, b.CreateTime)
+		}
+
+		return w.Flush()
+	case "create":
+		return c.CreateBackup(ctx, d.ID)
+	case "download":
+		fs := newFlags("backup download")
+
+		outPath := fs.String("o", "", "write to this file (default: backup-<id>.tar.gz)")
+		if err := fs.Parse(reorder(args[2:], "o")); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: marquire backup download <db> <backup-id> [-o file.tar.gz]")
+		}
+		id := fs.Arg(0)
+
+		name := *outPath
+		if name == "" {
+			name = "backup-" + id + ".tar.gz"
+		}
+		fmt.Fprintln(os.Stderr, "asking the agent for a copy...")
+
+		if _, err := c.ExportBackup(ctx, id); err != nil {
+			return err
+		}
+
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+
+		n, err := c.DownloadBackup(ctx, id, f)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+
+		if err != nil {
+			_ = os.Remove(name)
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "wrote %s (%d bytes). Restore with: mq-db restore --from <unpacked dir> --output store.mq-db\n", name, n)
+
+		return nil
+	case "restore":
+		if len(args) != 4 {
+			return errors.New("usage: marquire backup restore <db> <backup-id> <new-name>")
+		}
+
+		nd, err := c.Restore(ctx, d.ID, args[2], args[3])
+		if err != nil {
+			return err
+		}
+		fmt.Println(nd.ID)
+
+		return nil
+	}
+
+	return fmt.Errorf("unknown backup command %q", args[0])
+}
+
+func usageCmd(args []string) error {
+	fs := newFlags("usage")
+
+	month := fs.String("month", "", "UTC month, YYYY-MM (default: this month)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	out, err := c.Usage(ctx, *month)
+	if err != nil {
+		return err
+	}
+	printJSON(out)
+
+	return nil
+}
+
+func passwordCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: marquire password reset -url U -email E | reset -url U -token T [-mfa code] | change")
+	}
+
+	switch args[0] {
+	case "reset":
+		fs := newFlags("password reset")
+		url := fs.String("url", loadConfig().URL, "service URL")
+		email := fs.String("email", "", "ask for a reset token to be mailed to this address")
+		token := fs.String("token", "", "the mailed token: set a new password with it")
+
+		mfa := fs.String("mfa", "", "TOTP or recovery code, when the account has MFA")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		if *url == "" || (*email == "") == (*token == "") {
+			return errors.New("give -url and exactly one of -email (ask for a token) or -token (use it)")
+		}
+
+		ctx, cancel := ctxTimeout(30 * time.Second)
+		defer cancel()
+
+		c := newClient(*url, "")
+		if *email != "" {
+			if err := c.RequestPasswordReset(ctx, *email); err != nil {
+				return err
+			}
+			fmt.Println("if that address has an account, a reset token is on its way")
+
+			return nil
+		}
+
+		pw, err := readSecret("New password: ", "MARQUIRE_NEW_PASSWORD")
+		if err != nil {
+			return err
+		}
+
+		if err := c.ConfirmPasswordReset(ctx, *token, pw, *mfa); err != nil {
+			return err
+		}
+		fmt.Println("password changed; sign in again with `marquire login`")
+
+		return nil
+	case "change":
+		c, err := api()
+		if err != nil {
+			return err
+		}
+
+		cur, err := readSecret("Current password: ", "MARQUIRE_PASSWORD")
+		if err != nil {
+			return err
+		}
+
+		pw, err := readSecret("New password: ", "MARQUIRE_NEW_PASSWORD")
+		if err != nil {
+			return err
+		}
+
+		ctx, cancel := ctxTimeout(30 * time.Second)
+		defer cancel()
+
+		if err := c.ChangePassword(ctx, cur, pw); err != nil {
+			return err
+		}
+		fmt.Println("password changed; your other sessions were signed out")
+
+		return nil
+	}
+
+	return fmt.Errorf("unknown password command %q", args[0])
+}
+
+// orgID is the organization the saved token acts in.
+func orgID(ctx context.Context, c *client.Client) (string, error) {
+	me, err := c.Me(ctx)
+	return me.Org.ID, err
+}
+
+func memberCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: marquire member ls | rm <user-id>")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	org, err := orgID(ctx, c)
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "ls":
+		ms, err := c.ListMembers(ctx, org)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "EMAIL\tROLE\tUSER ID\tJOINED")
+
+		for _, m := range ms {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", m.Email, m.Role, m.UserID, m.CreateTime)
+		}
+
+		return w.Flush()
+	case "rm":
+		if len(args) != 2 {
+			return errors.New("usage: marquire member rm <user-id>")
+		}
+
+		return c.RemoveMember(ctx, org, args[1])
+	}
+
+	return fmt.Errorf("unknown member command %q", args[0])
+}
+
+func inviteCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: marquire invite create <email> [-role member|admin|owner] | ls | rm <id> | accept <token>")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	if args[0] == "accept" {
+		if len(args) != 2 {
+			return errors.New("usage: marquire invite accept <token>")
+		}
+
+		o, err := c.AcceptInvitation(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("joined %s as %s\n", o.Name, o.Role)
+
+		return nil
+	}
+
+	org, err := orgID(ctx, c)
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "create":
+		fs := newFlags("invite create")
+
+		role := fs.String("role", "member", "member, admin or owner")
+		if err := fs.Parse(reorder(args[1:], "role")); err != nil {
+			return err
+		}
+
+		if fs.NArg() != 1 {
+			return errors.New("usage: marquire invite create <email> [-role member|admin|owner]")
+		}
+
+		inv, err := c.Invite(ctx, org, fs.Arg(0), *role)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("invited %s as %s; the invitation expires %s\n", inv.Email, inv.Role, inv.ExpireTime)
+
+		return nil
+	case "ls":
+		is, err := c.ListInvitations(ctx, org)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "EMAIL\tROLE\tID\tEXPIRES")
+
+		for _, i := range is {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", i.Email, i.Role, i.ID, i.ExpireTime)
+		}
+
+		return w.Flush()
+	case "rm":
+		if len(args) != 2 {
+			return errors.New("usage: marquire invite rm <id>")
+		}
+
+		return c.RevokeInvitation(ctx, org, args[1])
+	}
+
+	return fmt.Errorf("unknown invite command %q", args[0])
+}
+
+func docsCmd(args []string) error {
+	fs := newFlags("docs")
+	n := fs.Int("n", 100, "at most this many documents (up to 1000)")
+
+	after := fs.String("after", "", "only paths after this one, to page through")
+	if err := fs.Parse(reorder(args, "n", "after")); err != nil {
+		return err
+	}
+
+	if fs.NArg() < 1 || fs.NArg() > 2 {
+		return errors.New("usage: marquire docs <db> [prefix] [-n 100] [-after path]")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	prefix := ""
+	if fs.NArg() == 2 {
+		prefix = fs.Arg(1)
+	}
+
+	docs, err := c.ListDocuments(ctx, d.ID, prefix, *after, *n)
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PATH\tTITLE\tTAGS")
+
+	for _, x := range docs {
+		fmt.Fprintf(w, "%s\t%s\t%s\n", x.Path, x.Title, x.Tags)
+	}
+
+	return w.Flush()
+}
+
+func searchCmd(args []string) error {
+	fs := newFlags("search")
+
+	n := fs.Int("n", 20, "at most this many matches (up to 1000)")
+	if err := fs.Parse(reorder(args, "n")); err != nil {
+		return err
+	}
+
+	if fs.NArg() != 2 {
+		return errors.New(`usage: marquire search <db> "words" [-n 20]`)
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	hits, err := c.Search(ctx, d.ID, fs.Arg(1), *n)
+	if err != nil {
+		return err
+	}
+
+	for _, h := range hits {
+		text := strings.Join(strings.Fields(h.Content), " ")
+		if len(text) > 100 {
+			text = text[:100] + "…"
+		}
+		fmt.Printf("%s  [%s]  %s\n", h.Path, h.BlockType, text)
+	}
+
+	if len(hits) == 0 {
+		fmt.Fprintln(os.Stderr, "no matches")
+	}
+
+	return nil
+}
+
+func activityCmd(args []string) error {
+	fs := newFlags("activity")
+	action := fs.String("action", "", "only events whose action starts with this (token., invitation., member., ...)")
+
+	n := fs.Int("n", 50, "at most this many events")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	org, err := orgID(ctx, c)
+	if err != nil {
+		return err
+	}
+
+	evs, err := c.AuditLog(ctx, org, *action, *n)
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "TIME\tACTION\tACTOR\tTARGET\tDETAIL")
+
+	for _, e := range evs {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Time, e.Action, e.Actor, e.Target, e.Detail)
+	}
+
+	return w.Flush()
+}
+
+func webhookCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: marquire webhook ls | create <url> [-events operation.failed,member.joined] [-desc text] | test <id> | log <id> | pause <id> | resume <id> | rm <id>")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	org, err := orgID(ctx, c)
+	if err != nil {
+		return err
+	}
+	need1 := func() (string, error) {
+		if len(args) != 2 {
+			return "", fmt.Errorf("usage: marquire webhook %s <id>", args[0])
+		}
+
+		return args[1], nil
+	}
+
+	switch args[0] {
+	case "ls":
+		ws, err := c.ListWebhooks(ctx, org)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tENABLED\tEVENTS\tURL")
+
+		for _, x := range ws {
+			fmt.Fprintf(w, "%s\t%v\t%s\t%s\n", x.ID, x.Enabled, strings.Join(x.Events, ","), x.URL)
+		}
+
+		return w.Flush()
+	case "create":
+		fs := newFlags("webhook create")
+		events := fs.String("events", "*", "comma-separated: operation.succeeded, operation.failed, member.joined, or *")
+
+		desc := fs.String("desc", "", "a note")
+		if err := fs.Parse(reorder(args[1:], "events", "desc")); err != nil {
+			return err
+		}
+
+		if fs.NArg() != 1 {
+			return errors.New("usage: marquire webhook create <https-url> [-events a,b] [-desc text]")
+		}
+
+		made, err := c.CreateWebhook(ctx, org, fs.Arg(0), strings.Split(*events, ","), *desc)
+		if err != nil {
+			return err
+		}
+		fmt.Println(made.Webhook.ID)
+		fmt.Fprintf(os.Stderr, "signing secret (shown only once): %s\n", made.Secret)
+
+		return nil
+	case "test":
+		id, err := need1()
+		if err != nil {
+			return err
+		}
+
+		_, err = c.TestWebhook(ctx, org, id)
+		if err == nil {
+			fmt.Println("queued; see the result with: marquire webhook log " + id)
+		}
+
+		return err
+	case "log":
+		id, err := need1()
+		if err != nil {
+			return err
+		}
+
+		ds, err := c.WebhookDeliveries(ctx, org, id)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "TIME\tEVENT\tSTATE\tTRIES\tSTATUS\tERROR")
+
+		for _, d := range ds {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\n", d.CreateTime, d.EventType, d.State, d.Attempts, d.LastStatus, d.LastError)
+		}
+
+		return w.Flush()
+	case "pause", "resume":
+		id, err := need1()
+		if err != nil {
+			return err
+		}
+		_, err = c.SetWebhookEnabled(ctx, org, id, args[0] == "resume")
+
+		return err
+	case "rm":
+		id, err := need1()
+		if err != nil {
+			return err
+		}
+
+		return c.DeleteWebhook(ctx, org, id)
+	}
+
+	return fmt.Errorf("unknown webhook command %q", args[0])
+}
+
+// mcpCmd runs an MCP server on stdin/stdout. Nothing but protocol may be printed to stdout.
+func mcpCmd(args []string) error {
+	fs := newFlags("mcp")
+	db := fs.String("db", "", "serve only this database (name or id)")
+
+	write := fs.Bool("write", false, "also allow put_document, delete_document and raw SQL (default: read-only)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	return mcpserver.New(c, mcpserver.Options{Database: *db, Write: *write, Version: version}).Serve(ctx, os.Stdin, os.Stdout)
+}

@@ -1,0 +1,1719 @@
+package app_test
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"github.com/harehare/marquire/internal/auth"
+	"github.com/harehare/marquire/internal/datakey"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/harehare/marquire/client"
+	"github.com/harehare/marquire/internal/app"
+	"github.com/harehare/marquire/internal/auditlog"
+	"github.com/harehare/marquire/internal/store"
+)
+
+func call(t *testing.T, h http.Handler, method, path, token string, body any) (int, []byte) {
+	t.Helper()
+	var rd io.Reader
+
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, "/v1"+path, rd)
+	req.Header.Set("Content-Type", "application/json")
+
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	return rec.Code, rec.Body.Bytes()
+}
+
+func open(t *testing.T, s app.Settings) *app.App {
+	t.Helper()
+
+	a, err := app.Open(context.Background(), s, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return a
+}
+
+// With no configuration at all, one data directory is enough: SQLite, a file mailbox and a
+// generated secret. After a restart the same tokens still work.
+func TestZeroConfigSurvivesRestart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	a := open(t, app.Settings{DataDir: dir})
+
+	code, body := call(t, a.Handler, "POST", "/signup", "", map[string]string{"email": "a@example.com", "password": "a long enough pass"})
+	if code != 201 {
+		t.Fatalf("signup: %d %s", code, body)
+	}
+	var res struct{ Token struct{ Secret string } }
+	_ = json.Unmarshal(body, &res)
+
+	// The verification mail is a file; its token confirms the address.
+	files, _ := filepath.Glob(filepath.Join(dir, "mailbox", "*.txt"))
+	if len(files) != 1 {
+		t.Fatalf("mailbox files = %v", files)
+	}
+	mailText, _ := os.ReadFile(files[0])
+
+	tok := regexp.MustCompile(`(?m)^\s+([a-z2-7]{26})$`).FindSubmatch(mailText)
+	if tok == nil {
+		t.Fatalf("no token in mail: %s", mailText)
+	}
+
+	if code, b := call(t, a.Handler, "POST", "/verify-email", "", map[string]string{"token": string(tok[1])}); code != 204 {
+		t.Fatalf("verify: %d %s", code, b)
+	}
+	a.Close()
+
+	for _, f := range []string{"marquire.db", "pepper"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("missing %s: %v", f, err)
+		}
+	}
+
+	if info, _ := os.Stat(filepath.Join(dir, "pepper")); info.Mode().Perm() != 0o600 {
+		t.Errorf("pepper mode = %v", info.Mode().Perm())
+	}
+
+	b := open(t, app.Settings{DataDir: dir})
+	defer b.Close()
+
+	if code, body := call(t, b.Handler, "GET", "/me", res.Token.Secret, nil); code != 200 {
+		t.Fatalf("token after restart: %d %s", code, body)
+	}
+
+	if code, body := call(t, b.Handler, "POST", "/databases", res.Token.Secret, map[string]string{"name": "docs"}); code != 400 {
+		// No Idempotency-Key header: proves the request reached validation as a verified user.
+		t.Fatalf("create without key: %d %s", code, body)
+	}
+}
+
+func TestMailProviderIsChosenByURL(t *testing.T) {
+	dir := t.TempDir()
+
+	a := open(t, app.Settings{DataDir: dir, MailURL: "discard:"})
+	defer a.Close()
+
+	if code, body := call(t, a.Handler, "POST", "/signup", "", map[string]string{"email": "a@example.com", "password": "a long enough pass"}); code != 201 {
+		t.Fatalf("signup: %d %s", code, body)
+	}
+
+	if files, _ := filepath.Glob(filepath.Join(dir, "mailbox", "*")); len(files) != 0 {
+		t.Fatalf("discard provider wrote files: %v", files)
+	}
+
+	if _, err := app.Open(context.Background(), app.Settings{DataDir: dir, MailURL: "pigeon://coop"}, slog.Default()); err == nil {
+		t.Fatal("unknown mail scheme accepted")
+	}
+
+	if _, err := app.Open(context.Background(), app.Settings{DataDir: dir, DBURL: "mongodb://x"}, slog.Default()); err == nil {
+		t.Fatal("unknown database scheme accepted")
+	}
+}
+
+// signupVerified registers a user, reads the verification mail from the file mailbox and
+// confirms it, returning the API token.
+func signupVerified(t *testing.T, a *app.App, dir string) string {
+	t.Helper()
+
+	code, body := call(t, a.Handler, "POST", "/signup", "", map[string]string{"email": "a@example.com", "password": "a long enough pass"})
+	if code != 201 {
+		t.Fatalf("signup: %d %s", code, body)
+	}
+	var res struct{ Token struct{ Secret string } }
+	_ = json.Unmarshal(body, &res)
+	files, _ := filepath.Glob(filepath.Join(dir, "mailbox", "*.txt"))
+	mailText, _ := os.ReadFile(files[0])
+
+	tok := regexp.MustCompile(`(?m)^\s+([a-z2-7]{26})$`).FindSubmatch(mailText)
+	if code, b := call(t, a.Handler, "POST", "/verify-email", "", map[string]string{"token": string(tok[1])}); code != 204 {
+		t.Fatalf("verify: %d %s", code, b)
+	}
+
+	return res.Token.Secret
+}
+
+func callKey(t *testing.T, a *app.App, method, path, token, key string, body any) (int, map[string]any) {
+	t.Helper()
+	var rd io.Reader
+
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, "/v1"+path, rd)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+
+	if method == "DELETE" || method == "PATCH" {
+		if code, m := callKey(t, a, "GET", path, token, "", nil); code == 200 {
+			req.Header.Set("If-Match", fmt.Sprint(m["etag"]))
+		}
+	}
+	rec := httptest.NewRecorder()
+	a.Handler.ServeHTTP(rec, req)
+	var m map[string]any
+
+	_ = json.Unmarshal(rec.Body.Bytes(), &m)
+	if m == nil {
+		m = map[string]any{}
+	}
+
+	if et := rec.Header().Get("ETag"); et != "" {
+		m["etag"] = et
+	}
+
+	return rec.Code, m
+}
+
+func waitOp(t *testing.T, a *app.App, token string, op map[string]any) map[string]any {
+	t.Helper()
+
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		_, m := callKey(t, a, "GET", "/operations/"+fmt.Sprint(op["id"]), token, "", nil)
+		if s := fmt.Sprint(m["state"]); s == "succeeded" || s == "failed" {
+			return m
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("operation %v did not finish", op["id"])
+
+	return nil
+}
+
+// The whole loop in one process: the API records the request, a worker provisions it, the
+// database turns active, and deleting it frees the name.
+func TestDatabaseLifecycleEndToEnd(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + filepath.Join(dir, "plane")})
+	defer a.Close()
+	tok := signupVerified(t, a, dir)
+
+	// Without workers, nothing moves: the request is only recorded.
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+
+	dbPath := fmt.Sprint(op["resource"])
+	if _, m := callKey(t, a, "GET", "/"+dbPath, tok, "", nil); m["state"] != "creating" {
+		t.Fatalf("before workers: %v", m["state"])
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+
+	go func() { a.RunJobs(ctx); close(done) }()
+
+	defer func() { cancel(); <-done }()
+
+	got := waitOp(t, a, tok, op)
+	if got["state"] != "succeeded" || got["progress"].(float64) != 1 {
+		t.Fatalf("create operation: %v", got)
+	}
+
+	if _, m := callKey(t, a, "GET", "/"+dbPath, tok, "", nil); m["state"] != "active" {
+		t.Fatalf("after create: %v", m["state"])
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "plane", filepath.Base(dbPath), "spec.json")); err != nil {
+		t.Fatalf("nothing provisioned: %v", err)
+	}
+
+	code, del := callKey(t, a, "DELETE", "/"+dbPath, tok, "k-delete-0001", nil)
+	if code != 202 {
+		t.Fatalf("delete: %d %v", code, del)
+	}
+
+	if got := waitOp(t, a, tok, del); got["state"] != "succeeded" {
+		t.Fatalf("delete operation: %v", got)
+	}
+
+	if code, _ := callKey(t, a, "GET", "/"+dbPath, tok, "", nil); code != 404 {
+		t.Fatalf("deleted database: %d", code)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "plane", filepath.Base(dbPath))); !os.IsNotExist(err) {
+		t.Fatalf("data left behind: %v", err)
+	}
+
+	code, again := callKey(t, a, "POST", "/databases", tok, "k-create-0002", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("name not reusable: %d %v", code, again)
+	}
+}
+
+func mqdbBin(t *testing.T) string {
+	t.Helper()
+
+	bin := os.Getenv("MARQUIRE_MQDB_BIN")
+	if bin == "" {
+		bin, _ = exec.LookPath("mq-db")
+	}
+
+	if bin == "" {
+		t.Skip("mq-db is not installed; set MARQUIRE_MQDB_BIN to run this test against the real thing")
+	}
+
+	return bin
+}
+
+func query(t *testing.T, srv string, token, path, body string) (int, string, http.Header) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", srv+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+
+	return res.StatusCode, string(b), res.Header
+}
+
+// The real thing end to end, in one process: API -> job -> agent -> real `mq-db serve`, then a
+// query through the gateway, scale to zero, a cold start, and deletion.
+func TestRealMqdbThroughTheGateway(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, IdleAfter: 600 * time.Millisecond})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("create operation: %v", got)
+	}
+	dbID := filepath.Base(fmt.Sprint(op["resource"]))
+	q := `{"query":"SELECT count(*) AS n FROM documents"}`
+
+	// Through the gateway, with the user's token; the instance key is never shown to the client.
+	code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", q)
+	if code != 200 || !strings.Contains(body, `"n":0`) { // a new database is empty
+		t.Fatalf("query: %d %s", code, body)
+	}
+
+	if code, _, _ := query(t, srv.URL, "", "/v1/databases/"+dbID+"/sql", q); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+	// Query results must not reveal where the host keeps the data.
+	if _, body, _ := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", `{"query":"SELECT path FROM documents"}`); strings.Contains(body, dir) || strings.Contains(body, "/agent/") {
+		t.Fatalf("path in results: %s", body)
+	}
+	// The instance itself is not reachable without its key, and the key is not the user's token.
+	in, err := a.Store.GetInstance(context.Background(), dbID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if code, _, _ := query(t, "http://"+in.Addr, tok, "/sql", q); code != 401 {
+		t.Fatalf("the user's token must not open the instance: %d", code)
+	}
+
+	// Idle: scaled to zero, the process is gone, the data stays.
+	deadline := time.Now().Add(15 * time.Second)
+
+	for {
+		got, _ := a.Store.GetInstance(context.Background(), dbID)
+		if got.Phase == "stopped" {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("never scaled to zero: %+v", got)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if c, err := net.DialTimeout("tcp", in.Addr, 300*time.Millisecond); err == nil {
+		c.Close()
+		t.Fatal("process still listening after scale to zero")
+	}
+	// The next query wakes it (cold start) and still works.
+	code, body, hdr := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", q)
+	if code != 200 || hdr.Get("X-Marquire-Cold-Start") != "true" || !strings.Contains(body, `"n":0`) {
+		t.Fatalf("cold start: %d %v %s", code, hdr, body)
+	}
+
+	// Another tenant cannot see it.
+	if code, _, _ := query(t, srv.URL, otherTenant(t, a, dir), "/v1/databases/"+dbID+"/sql", q); code != 404 {
+		t.Fatalf("other tenant: %d", code)
+	}
+
+	// Everything above is metered: queries that reached the database count, the 401 and the
+	// other tenant's 404 do not.
+	if err := a.FlushUsage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, rep := callKey(t, a, "GET", "/usage", tok, "", nil)
+
+	tot := rep["totals"].(map[string]any)
+	if tot["queries"].(float64) != 3 || tot["errors"].(float64) != 0 || tot["bytes_out"].(float64) <= 0 {
+		t.Fatalf("usage: %v (want the 3 queries that reached the database)", rep)
+	}
+
+	code, del := callKey(t, a, "DELETE", "/databases/"+dbID, tok, "k-delete-0001", nil)
+	if code != 202 {
+		t.Fatalf("delete: %d %v", code, del)
+	}
+
+	if got := waitOp(t, a, tok, del); got["state"] != "succeeded" {
+		t.Fatalf("delete operation: %v", got)
+	}
+
+	if _, err := a.Store.GetInstance(context.Background(), dbID); err == nil {
+		t.Fatal("instance row left behind")
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "agent", dbID)); !os.IsNotExist(err) {
+		t.Fatalf("data left behind: %v", err)
+	}
+
+	if code, _, _ := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", q); code != 404 {
+		t.Fatalf("deleted database: %d", code)
+	}
+}
+
+func otherTenant(t *testing.T, a *app.App, dir string) string {
+	t.Helper()
+
+	code, body := call(t, a.Handler, "POST", "/signup", "", map[string]string{"email": "b@example.com", "password": "a long enough pass"})
+	if code != 201 {
+		t.Fatalf("signup b: %d %s", code, body)
+	}
+	var res struct{ Token struct{ Secret string } }
+	_ = json.Unmarshal(body, &res)
+
+	return res.Token.Secret
+}
+
+func scrapeMetrics(t *testing.T, srv, token string) string {
+	t.Helper()
+	req, _ := http.NewRequest("GET", srv+"/metrics", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 {
+		t.Fatalf("metrics: %d %s", res.StatusCode, b)
+	}
+
+	return string(b)
+}
+
+// Everything a person sees in operations: the audit log fills as users act, the metrics
+// describe what happened (without ids), and /metrics is not public.
+func TestObservabilityEndToEnd(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + filepath.Join(dir, "plane")})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+
+	go func() { a.RunJobs(ctx); close(done) }()
+
+	defer func() { cancel(); <-done }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	waitOp(t, a, tok, op)
+	call(t, a.Handler, "POST", "/login", "", map[string]string{"email": "a@example.com", "password": "wrong wrong wrong"})
+
+	// /metrics needs the token from the data directory.
+	if res, _ := http.Get(srv.URL + "/metrics"); res.StatusCode != 401 {
+		t.Fatalf("anonymous /metrics: %d", res.StatusCode)
+	}
+	mt, _ := os.ReadFile(filepath.Join(dir, "metrics-token"))
+
+	body := scrapeMetrics(t, srv.URL, string(mt))
+	for _, want := range []string{
+		`marquire_http_requests_total{`, `route="/databases"`, `status_class="2xx"`,
+		`marquire_operations_finished_total{`, `result="succeeded"`, `type="create_database"`,
+		`marquire_operation_duration_seconds_bucket{`, `marquire_audit_events_total{`, `marquire_operations{state="succeeded"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+
+	if strings.Contains(body, "a@example.com") || strings.Contains(body, tok) {
+		t.Fatal("metrics contain a secret or personal data")
+	}
+
+	// The audit log recorded who did what, and verifies.
+	st := a.Store
+
+	events, err := st.ListAudit(context.Background(), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var actions []string
+	for _, e := range events {
+		actions = append(actions, string(e.Action))
+		if strings.Contains(e.Detail+e.Target, tok) || strings.Contains(e.Detail+e.Target, "a@example.com") {
+			t.Fatalf("audit entry holds a secret or an address: %+v", e)
+		}
+	}
+
+	got := strings.Join(actions, " ")
+	for _, want := range []string{"user.signup", "token.create", "user.email_verify", "database.create", "auth.login_failed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("audit log lacks %q: %s", want, got)
+		}
+	}
+
+	if _, err := auditlog.Verify(context.Background(), st, ""); err != nil {
+		t.Fatalf("audit log does not verify: %v", err)
+	}
+}
+
+// One trace from the HTTP request through the job to the agent's work: the operation stored the
+// request's trace context, and the job ran under it.
+func TestTraceContextIsStoredWithTheOperation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + filepath.Join(dir, "plane")})
+	defer a.Close()
+	tok := signupVerified(t, a, dir)
+
+	req := httptest.NewRequest("POST", "/v1/databases", strings.NewReader(`{"name":"docs"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "k-trace-0001")
+	req.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+	rec := httptest.NewRecorder()
+	a.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != 202 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var op struct{ ID string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &op)
+
+	ops, _, err := a.Store.ListOperations(context.Background(), orgOf(t, a, tok), "", store.Page{Size: 10})
+	if err != nil || len(ops) != 1 {
+		t.Fatalf("%v %v", ops, err)
+	}
+
+	if !strings.HasPrefix(ops[0].Traceparent, "00-0af7651916cd43dd8448eb211c80319c-") || strings.Contains(ops[0].Traceparent, "b7ad6b7169203331") {
+		t.Fatalf("operation's trace context = %q: it must continue the caller's trace with a new span", ops[0].Traceparent)
+	}
+}
+
+func orgOf(t *testing.T, a *app.App, tok string) string {
+	t.Helper()
+	_, m := callKey(t, a, "GET", "/me", tok, "", nil)
+
+	return fmt.Sprint(m["org"].(map[string]any)["id"])
+}
+
+// A backup is taken, the database is restored from it as a new one, and the backup can be
+// removed afterwards (with its artifact), all through the API and the real job workers.
+func TestBackupAndRestoreEndToEnd(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	plane := filepath.Join(dir, "plane")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + plane})
+	defer a.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+
+	go func() { a.RunJobs(ctx); close(done) }()
+
+	defer func() { cancel(); <-done }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	waitOp(t, a, tok, op)
+	srcID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/backups", tok, "k-backup-0001", nil)
+	if code != 202 {
+		t.Fatalf("backup: %d %v", code, op)
+	}
+	waitOp(t, a, tok, op)
+	_, list := callKey(t, a, "GET", "/databases/"+srcID+"/backups", tok, "", nil)
+	items := list["items"].([]any)
+
+	bk := items[0].(map[string]any)
+	if len(items) != 1 || bk["state"] != "available" {
+		t.Fatalf("backups: %v", list)
+	}
+	bid := fmt.Sprint(bk["id"])
+
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/restore", tok, "k-restore-0001", map[string]string{"backup_id": bid, "name": "docs-copy"})
+	if code != 202 {
+		t.Fatalf("restore: %d %v", code, op)
+	}
+	waitOp(t, a, tok, op)
+	copyID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	_, d := callKey(t, a, "GET", "/databases/"+copyID, tok, "", nil)
+
+	from, _ := d["restored_from"].(map[string]any)
+	if d["state"] != "active" || from["backup_id"] != bid || from["database_id"] != srcID {
+		t.Fatalf("restored database: %v", d)
+	}
+
+	if _, err := os.Stat(filepath.Join(plane, copyID, "restored.json")); err != nil {
+		t.Fatalf("nothing was restored into the new database: %v", err)
+	}
+
+	// Deleting the backup removes what it stored, through a job.
+	artifact := filepath.Join(plane, srcID, "backups", bid+".json")
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("no backup artifact: %v", err)
+	}
+
+	if code, _ := callKey(t, a, "DELETE", "/backups/"+bid, tok, "", nil); code != 204 {
+		t.Fatalf("delete backup: %d", code)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+
+	for {
+		if _, err := os.Stat(artifact); os.IsNotExist(err) {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("the backup's artifact was never removed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// The restored database is independent of its source's backups.
+	if _, d := callKey(t, a, "GET", "/databases/"+copyID, tok, "", nil); d["state"] != "active" {
+		t.Fatalf("%v", d)
+	}
+}
+
+// A backup and a restore with the real mq-db: the data in the copy is the data at the time of
+// the backup, not what was written to the source afterwards.
+func TestRealMqdbBackupAndRestore(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	srcID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	sql := func(id, stmt string) string {
+		t.Helper()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+id+"/sql", fmt.Sprintf(`{"query":%q}`, stmt))
+		if code != 200 {
+			t.Fatalf("%s: %d %s", stmt, code, body)
+		}
+
+		return body
+	}
+	count := func(id string) string { return sql(id, "SELECT count(*) AS n FROM notes") }
+
+	sql(srcID, "CREATE TABLE notes (n INTEGER)")
+	sql(srcID, "INSERT INTO notes VALUES (1)")
+	sql(srcID, "INSERT INTO notes VALUES (2)")
+
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/backups", tok, "k-backup-0001", nil)
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("backup: %d %v", code, op)
+	}
+	_, list := callKey(t, a, "GET", "/databases/"+srcID+"/backups", tok, "", nil)
+
+	bk := list["items"].([]any)[0].(map[string]any)
+	if bk["state"] != "available" || bk["bytes"].(float64) <= 0 {
+		t.Fatalf("backups: %v", list)
+	}
+	bid := fmt.Sprint(bk["id"])
+	sql(srcID, "INSERT INTO notes VALUES (3)") // after the backup
+
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/restore", tok, "k-restore-0001", map[string]string{"backup_id": bid, "name": "docs-copy"})
+	if code != 202 {
+		t.Fatalf("restore: %d %v", code, op)
+	}
+
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("restore operation: %v", got)
+	}
+
+	copyID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	if got := count(copyID); !strings.Contains(got, `"n":2`) {
+		t.Fatalf("the copy has %s, want the 2 rows that existed at the backup", got)
+	}
+
+	if got := count(srcID); !strings.Contains(got, `"n":3`) {
+		t.Fatalf("the source was changed by the restore: %s", got)
+	}
+	// The copy is a database of its own: it can be written without touching the source.
+	sql(copyID, "INSERT INTO notes VALUES (4)")
+
+	if got := count(srcID); !strings.Contains(got, `"n":3`) {
+		t.Fatalf("writing the copy changed the source: %s", got)
+	}
+
+	// Deleting the backup removes it from the host.
+	held := filepath.Join(dir, "agent", "backups", srcID, bid)
+	if _, err := os.Stat(held); err != nil {
+		t.Fatalf("the backup is not on the host: %v", err)
+	}
+
+	if code, _ := callKey(t, a, "DELETE", "/backups/"+bid, tok, "", nil); code != 204 {
+		t.Fatalf("delete backup: %d", code)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+
+	for {
+		if _, err := os.Stat(held); os.IsNotExist(err) {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("the backup was never removed from the host")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if got := count(copyID); !strings.Contains(got, `"n":3`) {
+		t.Fatalf("the copy depends on the backup: %s", got)
+	}
+
+	// Deleting the account removes what is left on the host: here, a backup of a database
+	// that has itself been deleted.
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/backups", tok, "k-backup-0002", nil)
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("second backup: %d %v", code, op)
+	}
+	_, list = callKey(t, a, "GET", "/databases/"+srcID+"/backups", tok, "", nil)
+
+	held = filepath.Join(dir, "agent", "backups", srcID, fmt.Sprint(list["items"].([]any)[0].(map[string]any)["id"]))
+	if _, err := os.Stat(held); err != nil {
+		t.Fatalf("the backup is not on the host: %v", err)
+	}
+
+	for i, id := range []string{srcID, copyID} {
+		code, op = callKey(t, a, "DELETE", "/databases/"+id, tok, fmt.Sprintf("k-drop-000%d", i), nil)
+		if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+			t.Fatalf("delete database: %d %v", code, op)
+		}
+	}
+	_, me := callKey(t, a, "GET", "/me", tok, "", nil)
+	email := fmt.Sprint(me["user"].(map[string]any)["email"])
+	const password = "a long enough pass" // what signupVerified uses
+	_, login := callKey(t, a, "POST", "/login", "", "", map[string]string{"email": email, "password": password})
+
+	session := fmt.Sprint(login["token"].(map[string]any)["secret"])
+	if code, body := callKey(t, a, "POST", "/me/delete", session, "", map[string]string{"confirm_email": email, "password": password}); code != 204 {
+		t.Fatalf("delete account: %d %v", code, body)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+
+	for {
+		if _, err := os.Stat(held); os.IsNotExist(err) {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("the deleted account left its backup on the host")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Restoring to a point in time with the real mq-db: rows written after the backup and before the
+// time are in the copy, rows written after the time are not.
+func TestRealMqdbRestoreToAPointInTime(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	srcID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	sql := func(id, stmt string) string {
+		t.Helper()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+id+"/sql", fmt.Sprintf(`{"query":%q}`, stmt))
+		if code != 200 {
+			t.Fatalf("%s: %d %s", stmt, code, body)
+		}
+
+		return body
+	}
+	rows := func(id string) string { return sql(id, "SELECT count(*) AS n FROM notes") }
+
+	sql(srcID, "CREATE TABLE notes (n INTEGER)")
+	sql(srcID, "INSERT INTO notes VALUES (1)")
+
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/backups", tok, "k-backup-0001", nil)
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("backup: %d %v", code, op)
+	}
+	_, list := callKey(t, a, "GET", "/databases/"+srcID+"/backups", tok, "", nil)
+	bid := fmt.Sprint(list["items"].([]any)[0].(map[string]any)["id"])
+
+	sql(srcID, "INSERT INTO notes VALUES (2)")
+	time.Sleep(50 * time.Millisecond)
+	pointInTime := time.Now().UTC()
+	time.Sleep(50 * time.Millisecond)
+	sql(srcID, "INSERT INTO notes VALUES (3)")
+
+	// Wait until the agent has copied the log past the last commit.
+	archive := filepath.Join(dir, "agent", "backups", srcID, bid)
+	deadline := time.Now().Add(15 * time.Second)
+
+	for {
+		out, _ := exec.Command(bin, "backups", "--from", archive).Output()
+		var info struct {
+			Logs []struct {
+				Commits int `json:"commits"`
+			} `json:"logs"`
+		}
+		_ = json.Unmarshal(out, &info)
+
+		n := 0
+		for _, l := range info.Logs {
+			n += l.Commits
+		}
+
+		if n >= 3 { // the table, and rows 2 and 3 (row 1 is in the base)
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("the log was never archived: %s", out)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	restore := func(name string, at any) map[string]any {
+		body := map[string]any{"backup_id": bid, "name": name}
+		if at != nil {
+			body["to_time"] = at
+		}
+
+		code, op := callKey(t, a, "POST", "/databases/"+srcID+"/restore", tok, "k-restore-"+name, body)
+		if code != 202 {
+			t.Fatalf("restore %s: %d %v", name, code, op)
+		}
+
+		return op
+	}
+
+	op = restore("pitr", pointInTime.Format(time.RFC3339Nano))
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("restore operation: %v", got)
+	}
+
+	pitrID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	if got := rows(pitrID); !strings.Contains(got, `"n":2`) {
+		t.Fatalf("restored to the point in time: %s, want rows 1 and 2", got)
+	}
+
+	op = restore("latest", nil)
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("restore operation: %v", got)
+	}
+
+	if got := rows(strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")); !strings.Contains(got, `"n":3`) {
+		t.Fatalf("restored to the latest: %s, want all three rows", got)
+	}
+}
+
+// A token that may only read must not be able to change data through the gateway, even though
+// the instance behind it is writable for its owner.
+func TestRealMqdbReadOnlyTokenCannotWrite(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	id := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+
+	code, created := callKey(t, a, "POST", "/tokens", tok, "", map[string]any{"name": "reader", "scopes": []string{"db:read"}})
+	if code != 201 {
+		t.Fatalf("token: %d %v", code, created)
+	}
+	reader := fmt.Sprint(created["secret"])
+	sql := func(token, stmt string) (int, string) {
+		code, body, _ := query(t, srv.URL, token, "/v1/databases/"+id+"/sql", fmt.Sprintf(`{"query":%q}`, stmt))
+		return code, body
+	}
+
+	if code, body := sql(tok, "CREATE TABLE notes (n INTEGER)"); code != 200 {
+		t.Fatalf("a writer could not create a table: %d %s", code, body)
+	}
+
+	if code, body := sql(tok, "INSERT INTO notes VALUES (1)"); code != 200 {
+		t.Fatalf("a writer could not insert: %d %s", code, body)
+	}
+
+	if code, body := sql(reader, "SELECT count(*) AS n FROM notes"); code != 200 || !strings.Contains(body, `"n":1`) {
+		t.Fatalf("a reader could not read: %d %s", code, body)
+	}
+
+	for _, stmt := range []string{"INSERT INTO notes VALUES (2)", "DELETE FROM notes", "DROP TABLE notes", "CREATE TABLE sneaky (x INTEGER)"} {
+		if code, body := sql(reader, stmt); code != 403 {
+			t.Errorf("a read-only token ran %q: %d %s", stmt, code, body)
+		}
+	}
+
+	if code, body := sql(tok, "SELECT count(*) AS n FROM notes"); code != 200 || !strings.Contains(body, `"n":1`) {
+		t.Fatalf("the data was changed by a reader: %d %s", code, body)
+	}
+
+	// A token with db:write but not db:admin changes rows and documents, never the schema.
+	code, created = callKey(t, a, "POST", "/tokens", tok, "", map[string]any{"name": "writer", "scopes": []string{"db:read", "db:write"}})
+	if code != 201 {
+		t.Fatalf("token: %d %v", code, created)
+	}
+
+	writer := fmt.Sprint(created["secret"])
+	if code, body := sql(writer, "INSERT INTO notes VALUES (2)"); code != 200 {
+		t.Fatalf("a writer could not insert: %d %s", code, body)
+	}
+
+	if code, body := sql(writer, "DELETE FROM notes WHERE n = 2"); code != 200 {
+		t.Fatalf("a writer could not delete: %d %s", code, body)
+	}
+
+	for _, stmt := range []string{"CREATE TABLE sneaky (x INTEGER)", "DROP TABLE notes", "ALTER TABLE notes ADD COLUMN y INTEGER", "TRUNCATE TABLE notes"} {
+		if code, body := sql(writer, stmt); code != 403 || !strings.Contains(body, "schema") {
+			t.Errorf("a writer ran %q: %d %s", stmt, code, body)
+		}
+	}
+
+	if code, body := sql(tok, "SELECT count(*) AS n FROM notes"); code != 200 || !strings.Contains(body, `"n":1`) {
+		t.Fatalf("a writer changed what it should not: %d %s", code, body)
+	}
+
+	// Documents: written with the write scope, never with a read-only token, and visible to
+	// queries at once.
+	doc := func(method, token, query, body string) int {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+"/v1/databases/"+id+"/documents"+query, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+
+		return res.StatusCode
+	}
+	paths := func() string {
+		code, body := sql(reader, "SELECT path FROM documents ORDER BY path")
+		if code != 200 {
+			t.Fatalf("%d %s", code, body)
+		}
+
+		return body
+	}
+
+	put := `{"path":"notes/a.md","content":"# Alpha\n\nfirst\n"}`
+	if c := doc("PUT", reader, "", put); c != 403 {
+		t.Fatalf("a reader put a document: %d", c)
+	}
+
+	if got := paths(); strings.Contains(got, "notes/a.md") {
+		t.Fatalf("a reader's document was stored: %s", got)
+	}
+
+	if c := doc("PUT", tok, "", put); c != 200 {
+		t.Fatalf("a writer could not put a document: %d", c)
+	}
+
+	if got := paths(); !strings.Contains(got, "notes/a.md") {
+		t.Fatalf("the document is not visible: %s", got)
+	}
+
+	if code, body := sql(reader, "SELECT content FROM blocks WHERE block_type = 'heading'"); code != 200 || !strings.Contains(body, "Alpha") {
+		t.Fatalf("the document's blocks are not searchable: %d %s", code, body)
+	}
+
+	if c := doc("PUT", tok, "", `{"path":"../escape.md","content":"x"}`); c != 400 {
+		t.Fatalf("a path that leaves the database: %d", c)
+	}
+
+	if c := doc("DELETE", reader, "?path=notes/a.md", ""); c != 403 {
+		t.Fatalf("a reader deleted a document: %d", c)
+	}
+
+	if c := doc("DELETE", tok, "?path=notes/a.md", ""); c != 200 {
+		t.Fatalf("a writer could not delete a document: %d", c)
+	}
+
+	if c := doc("DELETE", tok, "?path=notes/a.md", ""); c != 404 {
+		t.Fatalf("deleting it twice: %d", c)
+	}
+
+	if got := paths(); strings.Contains(got, "notes/a.md") {
+		t.Fatalf("the document is still there: %s", got)
+	}
+}
+
+func TestRealMqdbKeyRotationInterruptsNoQuery(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	id := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	sql := "/v1/databases/" + id + "/sql"
+	q := `{"query":"SELECT count(*) AS n FROM documents"}`
+	before, _ := a.Store.GetInstance(ctx, id)
+
+	pid, _ := os.ReadFile(filepath.Join(dir, "agent", id, "pid"))
+	if len(pid) == 0 {
+		t.Fatal("no pid file: the restart check below would prove nothing")
+	}
+	pepper, _ := os.ReadFile(filepath.Join(dir, "pepper"))
+	sealer := auth.NewSealer(pepper)
+
+	oldKey, err := sealer.Open(before.DataKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Queries run the whole time; none may fail.
+	var failures, done atomic.Int64
+	stop := make(chan struct{})
+	var hammer sync.WaitGroup
+
+	hammer.Add(1)
+	go func() {
+		defer hammer.Done()
+
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+
+			if c, body, _ := query(t, srv.URL, tok, sql, q); c != 200 {
+				failures.Add(1)
+				t.Errorf("query during rotation: %d %s", c, body)
+			}
+			done.Add(1)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	code, body := callKey(t, a, "POST", "/databases/"+id+"/rotate-key", tok, "", map[string]any{"revoke_previous": true})
+	if code != 202 {
+		t.Fatalf("rotate: %d %v", code, body)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+
+	var in store.Instance
+	for {
+		in, _ = a.Store.GetInstance(ctx, id)
+		if in.DataKey != before.DataKey && in.NextDataKey == "" && in.PrevDataKey == "" && in.ObservedKeyEpoch >= in.KeyEpoch {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("rotation did not finish: %+v", in)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(stop)
+	hammer.Wait()
+
+	if failures.Load() != 0 || done.Load() < 5 {
+		t.Fatalf("%d of %d queries failed", failures.Load(), done.Load())
+	}
+
+	// The same process, now refusing the old key and accepting the new one.
+	if after, _ := os.ReadFile(filepath.Join(dir, "agent", id, "pid")); string(after) != string(pid) {
+		t.Fatalf("the process was restarted: %q -> %q", pid, after)
+	}
+
+	newKey, err := sealer.Open(in.DataKey)
+	if err != nil || newKey == oldKey {
+		t.Fatalf("key not changed: %v", err)
+	}
+
+	for key, want := range map[string]int{oldKey: 401, newKey: 200, datakey.Derive(oldKey, datakey.Reader): 401, datakey.Derive(newKey, datakey.Reader): 200} {
+		if c, _, _ := query(t, "http://"+in.Addr, key, "/sql", q); c != want {
+			t.Errorf("direct query with a key that should give %d: %d", want, c)
+		}
+	}
+	// A monitor key reads /version and nothing else.
+	mon := datakey.Derive(newKey, datakey.Monitor)
+	req, _ := http.NewRequest("GET", "http://"+in.Addr+"/version", nil)
+	req.Header.Set("Authorization", "Bearer "+mon)
+
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 200 {
+		t.Fatalf("monitor key on /version: %v %v", res, err)
+	}
+
+	if c, _, _ := query(t, "http://"+in.Addr, mon, "/sql", q); c != 403 {
+		t.Fatalf("a monitor key may query: %d", c)
+	}
+	// And the user's token still works unchanged.
+	if c, _, _ := query(t, srv.URL, tok, sql, q); c != 200 {
+		t.Fatalf("after: %d", c)
+	}
+}
+
+func TestHealthzNeedsNoCredentials(t *testing.T) {
+	a := open(t, app.Settings{DataDir: filepath.Join(t.TempDir(), "data")})
+	defer a.Close()
+	rec := httptest.NewRecorder()
+	a.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "ok" {
+		t.Fatalf("healthz = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// A whole folder of Markdown goes in with one archive upload and can be queried right after,
+// with the real mq-db. The Go client does the packing.
+func TestRealMqdbImportArchive(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-import", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("create operation: %v", got)
+	}
+	dbID := filepath.Base(fmt.Sprint(op["resource"]))
+
+	c := client.New(srv.URL, tok)
+
+	res, err := c.ImportFiles(ctx, dbID, []client.File{
+		{Path: "guide/intro.md", Content: []byte("# Intro\n\nWelcome.\n")},
+		{Path: "guide/deep/setup.md", Content: []byte("# Setup\n\n## Install\n\nRun it.\n")},
+		{Path: "../escape.md", Content: []byte("# no")},
+		{Path: "notes.txt", Content: []byte("not markdown")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if res.Imported != 2 || res.SkippedCount != 1 || res.Ignored != 1 || res.FailedCount != 0 {
+		t.Fatalf("%+v", res)
+	}
+
+	code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", `{"query":"SELECT path FROM documents ORDER BY path"}`)
+	if code != 200 || !strings.Contains(body, "guide/intro.md") || !strings.Contains(body, "guide/deep/setup.md") || strings.Contains(body, "escape") {
+		t.Fatalf("documents: %d %s", code, body)
+	}
+
+	code, body, _ = query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", `{"query":"SELECT content FROM blocks WHERE block_type = 'heading' ORDER BY content"}`)
+	if code != 200 || !strings.Contains(body, "Install") {
+		t.Fatalf("blocks: %d %s", code, body)
+	}
+	// Listing and searching, with awkward characters that must not break the query.
+	docs, err := c.ListDocuments(ctx, dbID, "guide/", "", 10)
+	if err != nil || len(docs) != 2 || docs[0].Path != "guide/deep/setup.md" || docs[1].Path != "guide/intro.md" {
+		t.Fatalf("list: %+v %v", docs, err)
+	}
+
+	if docs, err := c.ListDocuments(ctx, dbID, "", "guide/deep/setup.md", 10); err != nil || len(docs) != 1 || docs[0].Path != "guide/intro.md" {
+		t.Fatalf("list after: %+v %v", docs, err)
+	}
+
+	for _, p := range []string{"x' OR '1'='1", `guide\`, "guide_", "%"} {
+		if docs, err := c.ListDocuments(ctx, dbID, p, "", 10); err != nil || len(docs) != 0 {
+			t.Fatalf("prefix %q matched %+v (%v)", p, docs, err)
+		}
+	}
+
+	hits, err := c.Search(ctx, dbID, "welcome", 10)
+	if err != nil || len(hits) != 1 || hits[0].Path != "guide/intro.md" || !strings.Contains(hits[0].Content, "Welcome") {
+		t.Fatalf("search: %+v %v", hits, err)
+	}
+
+	if hits, err := c.Search(ctx, dbID, "it's \"quoted\"; DROP TABLE documents", 10); err != nil || len(hits) != 0 {
+		t.Fatalf("hostile search: %+v %v", hits, err)
+	}
+	// Importing the same files again replaces them: the count stays.
+	if _, err := c.ImportFiles(ctx, dbID, []client.File{{Path: "guide/intro.md", Content: []byte("# Intro\n\nChanged.\n")}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, body, _ := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", `{"query":"SELECT count(*) AS n FROM documents"}`); !strings.Contains(body, `"n":2`) {
+		t.Fatalf("after re-import: %s", body)
+	}
+}
+
+// Creating a database finishes an operation, and a subscribed endpoint is told, with a signature
+// it can verify and a body that names the operation.
+func TestWebhookReceivesOperationEvents(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + filepath.Join(dir, "plane"), WebhookAllowPrivate: true})
+	defer a.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(1)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	type hit struct {
+		sig, event string
+		body       []byte
+	}
+	hits := make(chan hit, 8)
+
+	rcv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		hits <- hit{r.Header.Get("Marquire-Signature"), r.Header.Get("Marquire-Event"), b}
+	}))
+	defer rcv.Close()
+
+	tok := signupVerified(t, a, dir)
+	_, me := callKey(t, a, "GET", "/me", tok, "", nil)
+	orgID := fmt.Sprint(me["org"].(map[string]any)["id"])
+
+	code, made := callKey(t, a, "POST", "/orgs/"+orgID+"/webhooks", tok, "", map[string]any{"url": rcv.URL, "events": []string{"operation.succeeded"}})
+	if code != 201 {
+		t.Fatalf("create webhook: %d %v", code, made)
+	}
+	secret := fmt.Sprint(made["secret"])
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-hook-0001", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+
+	var h hit
+	select {
+	case h = <-hits:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no webhook delivery")
+	}
+
+	if h.event != "operation.succeeded" {
+		t.Fatalf("event = %q", h.event)
+	}
+	// Verify as a receiver would: HMAC-SHA256 over "<t>.<body>" with the secret.
+	parts := strings.Split(h.sig, ",")
+	if len(parts) != 2 || !strings.HasPrefix(parts[0], "t=") || !strings.HasPrefix(parts[1], "v1=") {
+		t.Fatalf("signature header %q", h.sig)
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strings.TrimPrefix(parts[0], "t=") + "." + string(h.body)))
+
+	if strings.TrimPrefix(parts[1], "v1=") != hex.EncodeToString(mac.Sum(nil)) {
+		t.Fatalf("signature does not verify: %s", h.sig)
+	}
+
+	var env struct {
+		Type  string
+		OrgID string `json:"org_id"`
+		Data  struct {
+			Operation struct{ ID, Type, State, Resource string }
+		}
+	}
+	if err := json.Unmarshal(h.body, &env); err != nil {
+		t.Fatal(err)
+	}
+
+	if env.Type != "operation.succeeded" || env.OrgID != orgID || env.Data.Operation.Type != "create_database" || env.Data.Operation.State != "succeeded" || env.Data.Operation.ID != fmt.Sprint(op["id"]) {
+		t.Fatalf("%s", h.body)
+	}
+	// The delivery is recorded as succeeded.
+	deadline := time.Now().Add(5 * time.Second)
+
+	for {
+		_, dl := callKey(t, a, "GET", "/orgs/"+orgID+"/webhooks/"+fmt.Sprint(made["webhook"].(map[string]any)["id"])+"/deliveries", tok, "", nil)
+
+		items, _ := dl["items"].([]any)
+		if len(items) == 1 && items[0].(map[string]any)["state"] == "succeeded" {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("delivery never recorded as succeeded: %v", dl)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A backup can be exported: the agent uploads it, the control plane serves it, and what comes out
+// is a real mq-db backup that `mq-db restore` accepts.
+func TestRealMqdbExportBackup(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-exp-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	dbID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	c := client.New(srv.URL, tok)
+
+	c.PollInterval = 50 * time.Millisecond
+	if _, err := c.SQL(ctx, dbID, "CREATE TABLE notes (n INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.SQL(ctx, dbID, "INSERT INTO notes VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.CreateBackup(ctx, dbID); err != nil {
+		t.Fatal(err)
+	}
+	bks, _ := c.ListBackups(ctx, dbID)
+	bid := bks[0].ID
+
+	// Nothing to download before an export is asked for.
+	if _, err := c.DownloadBackup(ctx, bid, io.Discard); err == nil {
+		t.Fatal("download without an export")
+	}
+
+	ex, err := c.ExportBackup(ctx, bid)
+	if err != nil || ex.State != "ready" || ex.Bytes <= 0 || ex.ExpireTime == "" {
+		t.Fatalf("%+v %v", ex, err)
+	}
+
+	again, err := c.ExportBackup(ctx, bid)
+	if err != nil || again.State != "ready" {
+		t.Fatalf("a second request should return the ready export: %+v %v", again, err)
+	}
+	var buf bytes.Buffer
+
+	n, err := c.DownloadBackup(ctx, bid, &buf)
+	if err != nil || n != ex.Bytes {
+		t.Fatalf("%d %v (want %d)", n, err, ex.Bytes)
+	}
+	// Unpack and restore with mq-db itself: the file is the backup, not a description of it.
+	out := t.TempDir()
+
+	gz, err := gzip.NewReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	files := 0
+
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if strings.Contains(h.Name, "..") || filepath.IsAbs(h.Name) {
+			t.Fatalf("unsafe path %q", h.Name)
+		}
+
+		dst := filepath.Join(out, "backup", filepath.FromSlash(h.Name))
+		if h.Typeflag == tar.TypeDir {
+			_ = os.MkdirAll(dst, 0o755)
+			continue
+		}
+		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+
+		f, err := os.Create(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(f, tr)
+		f.Close()
+		files++
+	}
+
+	if files == 0 {
+		t.Fatal("the archive is empty")
+	}
+
+	restored := filepath.Join(out, "restored.mq-db")
+	if o, err := exec.Command(bin, "restore", "--from", filepath.Join(out, "backup"), "--output", restored).CombinedOutput(); err != nil {
+		t.Fatalf("mq-db restore: %v\n%s", err, o)
+	}
+
+	if _, err := os.Stat(restored); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another organization cannot see or download it.
+	rival := client.New(srv.URL, "")
+	if _, err := rival.DownloadBackup(ctx, bid, io.Discard); err == nil {
+		t.Fatal("anonymous download")
+	}
+}
+
+// A pepper can be rotated without logging anyone out: start with the new one and list the old
+// one as previous, then rewrap what is sealed.
+func TestPepperRotation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	a := open(t, app.Settings{DataDir: dir, Pepper: "first-pepper-first-pepper-first-pepper"})
+
+	tok := signupVerified(t, a, dir)
+	if code, b := call(t, a.Handler, "POST", "/mfa/totp/setup", tok, nil); code != 200 {
+		t.Fatalf("totp setup: %d %s", code, b)
+	}
+	a.Close()
+
+	rotated := app.Settings{DataDir: dir, Pepper: "second-pepper-second-pepper-second-pep", PepperPrevious: "first-pepper-first-pepper-first-pepper"}
+
+	ctx := context.Background()
+	if _, err := app.RewrapSecrets(ctx, app.Settings{DataDir: dir, PepperPrevious: "x"}); err == nil {
+		t.Fatal("rewrap without the new pepper must fail")
+	}
+
+	if _, err := app.RewrapSecrets(ctx, app.Settings{DataDir: dir, Pepper: "same", PepperPrevious: "same"}); err == nil {
+		t.Fatal("a previous pepper equal to the current one must fail")
+	}
+
+	st, err := app.RewrapSecrets(ctx, rotated)
+	if err != nil || st.Seen != 1 || st.Rewritten != 1 {
+		t.Fatalf("rewrap: %+v %v", st, err)
+	}
+
+	if st, err := app.RewrapSecrets(ctx, rotated); err != nil || st.Seen != 1 || st.Rewritten != 0 {
+		t.Fatalf("second rewrap: %+v %v", st, err)
+	}
+
+	// The token was issued under the first pepper: it works while that one is listed...
+	b := open(t, rotated)
+	if code, body := call(t, b.Handler, "GET", "/me", tok, nil); code != 200 {
+		t.Fatalf("token with the old pepper listed: %d %s", code, body)
+	}
+	b.Close()
+	// ...and once used it no longer needs it. (An unused one would stop working.)
+	c := open(t, app.Settings{DataDir: dir, Pepper: rotated.Pepper})
+	defer c.Close()
+
+	if code, body := call(t, c.Handler, "GET", "/me", tok, nil); code != 200 {
+		t.Fatalf("token after the old pepper is retired: %d %s", code, body)
+	}
+}
+
+// A half-configured provider stops the service from starting, instead of quietly turning sign-in off.
+func TestProviderSettingsAreChecked(t *testing.T) {
+	for name, s := range map[string]app.Settings{
+		"an id without a secret":             {GitHubClientID: "id", PublicURL: "https://m.example.com"},
+		"a secret without an id":             {GoogleClientSecret: "s", PublicURL: "https://m.example.com"},
+		"no public address":                  {GitHubClientID: "id", GitHubClientSecret: "s"},
+		"a public address with a path":       {GitHubClientID: "id", GitHubClientSecret: "s", PublicURL: "https://m.example.com/app"},
+		"a public address that is not a URL": {GitHubClientID: "id", GitHubClientSecret: "s", PublicURL: "marquire.example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s.DataDir = filepath.Join(t.TempDir(), "data")
+			if a, err := app.Open(context.Background(), s, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+				a.Close()
+				t.Fatal("expected an error")
+			}
+		})
+	}
+
+	a := open(t, app.Settings{DataDir: filepath.Join(t.TempDir(), "data"), GitHubClientID: "id", GitHubClientSecret: "s", GoogleClientID: "g", GoogleClientSecret: "s", PublicURL: "https://m.example.com/"})
+	defer a.Close()
+
+	code, body := call(t, a.Handler, "GET", "/oauth/providers", "", nil)
+	if code != 200 || !strings.Contains(string(body), `"github"`) || !strings.Contains(string(body), `"google"`) {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+// The API reference and the document it is made from are served by the service itself, with no sign-in.
+func TestServesTheAPIReference(t *testing.T) {
+	a := open(t, app.Settings{DataDir: filepath.Join(t.TempDir(), "data")})
+	defer a.Close()
+
+	for path, want := range map[string]string{"/api": "createDatabase", "/api/style.css": "font", "/v1/openapi.yaml": "openapi: 3.0.3"} {
+		rec := httptest.NewRecorder()
+		a.Handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+	// The rest of /v1 still needs a token.
+	if code, _ := call(t, a.Handler, "GET", "/databases", "", nil); code != 401 {
+		t.Fatalf("/v1/databases without a token: %d", code)
+	}
+}
+
+// With a backup destination set, a host that has lost its backups still restores them, to the
+// same point in time, from the copy.
+func TestRealMqdbRestoreAfterTheHostLostItsBackups(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+	remote := filepath.Join(t.TempDir(), "remote")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, BackupURL: "file:" + remote, ArchiveEvery: 100 * time.Millisecond})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	srcID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	sql := func(id, stmt string) string {
+		t.Helper()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+id+"/sql", fmt.Sprintf(`{"query":%q}`, stmt))
+		if code != 200 {
+			t.Fatalf("%s: %d %s", stmt, code, body)
+		}
+
+		return body
+	}
+	sql(srcID, "CREATE TABLE notes (n INT)")
+	sql(srcID, "INSERT INTO notes VALUES (1)")
+
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/backups", tok, "k-backup-0001", nil)
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("backup: %d %v", code, op)
+	}
+	_, list := callKey(t, a, "GET", "/databases/"+srcID+"/backups", tok, "", nil)
+	bid := fmt.Sprint(list["items"].([]any)[0].(map[string]any)["id"])
+	copied := filepath.Join(remote, srcID, bid)
+	size := func(root string) (n int64) {
+		files, _ := filepath.Glob(filepath.Join(root, "wal", "*.wal"))
+		for _, f := range files {
+			if i, err := os.Stat(f); err == nil {
+				n += i.Size()
+			}
+		}
+
+		return n
+	}
+	local := filepath.Join(dir, "agent", "backups", srcID, bid)
+	before := size(local)
+	sql(srcID, "INSERT INTO notes VALUES (2)") // only in the log, which is copied afterwards
+	eventually(t, "the second row to reach the remote copy", func() bool {
+		_, err := os.Stat(filepath.Join(copied, "_complete"))
+		return err == nil && size(local) > before && size(copied) == size(local)
+	})
+
+	// Moved away rather than removed, since the agent may be writing into it: one atomic step.
+	if err := os.Rename(filepath.Join(dir, "agent", "backups"), filepath.Join(t.TempDir(), "lost")); err != nil {
+		t.Fatal(err)
+	}
+
+	code, op = callKey(t, a, "POST", "/databases/"+srcID+"/restore", tok, "k-restore-0001", map[string]string{"backup_id": bid, "name": "docs-copy"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("restore: %d %v", code, op)
+	}
+
+	copyID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	if got := sql(copyID, "SELECT count(*) AS n FROM notes"); !strings.Contains(got, "2") {
+		t.Fatalf("restored rows: %s", got)
+	}
+
+	if code, _ := callKey(t, a, "DELETE", "/backups/"+bid, tok, "", nil); code != 204 {
+		t.Fatalf("delete backup: %d", code)
+	}
+	eventually(t, "the remote copy to be removed", func() bool {
+		_, err := os.Stat(copied)
+		return os.IsNotExist(err)
+	})
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+
+	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for " + what)
+		}
+	}
+}

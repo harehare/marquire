@@ -1,0 +1,1318 @@
+openapi: 3.0.3
+info:
+  title: Marquire control plane
+  version: 0.3.0
+  description: Marquire control plane API.
+servers:
+  - url: /v1
+security:
+  - BearerAuth: []
+tags:
+  - {name: identity}
+  - {name: orgs}
+  - {name: mfa}
+  - {name: tokens}
+  - {name: sessions}
+  - {name: oauth}
+  - {name: databases}
+  - {name: backups}
+  - {name: operations}
+  - {name: webhooks}
+  - {name: status}
+  - {name: admin}
+paths:
+  /signup:
+    post:
+      operationId: signup
+      tags: [identity]
+      security: []
+      summary: Create a user and a first organization, and return a token. Sends a verification mail
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SignupRequest'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/AuthResult'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /login:
+    post:
+      operationId: login
+      tags: [identity]
+      security: []
+      summary: Issue a token for an organization with an email and password. Repeated failures return 429
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoginRequest'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AuthResult'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /verify-email:
+    post:
+      operationId: verifyEmail
+      tags: [identity]
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VerifyEmailRequest'}}}}
+      responses:
+        '204': {description: Verified}
+        default: {$ref: '#/components/responses/Problem'}
+  /verify-email/resend:
+    post:
+      operationId: resendVerification
+      tags: [identity]
+      responses:
+        '204': {description: Sent}
+        default: {$ref: '#/components/responses/Problem'}
+  /password-reset:
+    post:
+      operationId: requestPasswordReset
+      tags: [identity]
+      security: []
+      summary: Mail a password reset token. The answer is the same whether or not the address has an account
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PasswordResetRequest'}}}}
+      responses:
+        '202': {description: "Accepted. If the address has an account, a mail is on its way"}
+        default: {$ref: '#/components/responses/Problem'}
+  /password-reset/confirm:
+    post:
+      operationId: confirmPasswordReset
+      tags: [identity]
+      security: []
+      summary: Set a new password with the mailed token. Every token of the user is revoked, so each client must sign in again
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PasswordResetConfirm'}}}}
+      responses:
+        '204': {description: Password changed}
+        default: {$ref: '#/components/responses/Problem'}
+  /me/password:
+    post:
+      operationId: changePassword
+      tags: [identity]
+      summary: Change the caller's password. The caller's other tokens are revoked; this one stays valid
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PasswordChange'}}}}
+      responses:
+        '204': {description: Password changed}
+        default: {$ref: '#/components/responses/Problem'}
+  /me:
+    get:
+      operationId: getMe
+      tags: [identity]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Me'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /me/delete:
+    post:
+      operationId: deleteAccount
+      tags: [identity]
+      summary: Delete the account, and the organizations only it belongs to. This cannot be undone
+      description: >-
+        Needs a session (not an API token). Organizations with other members stay; the account is
+        removed from them. Fails with 409 while an organization only this account belongs to still
+        has databases, or while this account is the only owner of an organization with members.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AccountDelete'}}}}
+      responses:
+        '204': {description: Deleted. Every token of the account has stopped working}
+        default: {$ref: '#/components/responses/Problem'}
+  /mfa/totp/setup:
+    post:
+      operationId: setupTotp
+      tags: [mfa]
+      summary: Create a TOTP secret. It is not active until confirmed
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/TotpSetup'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /mfa/totp/confirm:
+    post:
+      operationId: confirmTotp
+      tags: [mfa]
+      summary: Confirm the 6-digit code from the authenticator app and enable MFA. Returns recovery codes once
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TotpCode'}}}}
+      responses:
+        '200': {description: Enabled, content: {application/json: {schema: {$ref: '#/components/schemas/RecoveryCodes'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /mfa/totp/disable:
+    post:
+      operationId: disableTotp
+      tags: [mfa]
+      summary: Disable MFA with the password and a TOTP (or recovery) code
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MfaDisable'}}}}
+      responses:
+        '204': {description: Disabled}
+        default: {$ref: '#/components/responses/Problem'}
+  /mfa/recovery-codes/regenerate:
+    post:
+      operationId: regenerateRecoveryCodes
+      tags: [mfa]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TotpCode'}}}}
+      responses:
+        '200': {description: New recovery codes. The old ones stop working, content: {application/json: {schema: {$ref: '#/components/schemas/RecoveryCodes'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs:
+    get:
+      operationId: listOrgs
+      tags: [orgs]
+      summary: Organizations the caller belongs to
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/OrgList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createOrg
+      tags: [orgs]
+      summary: Create an organization. The creator is the owner. Needs a verified email
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OrgCreate'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Org'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getOrg
+      tags: [orgs]
+      summary: Includes the organization's limits and usage. Only the token's own organization is visible
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Org'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/members:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listMembers
+      tags: [orgs]
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/MemberList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/audit-log:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listAuditLog
+      tags: [orgs]
+      summary: The organization's audit log, newest first. Needs org:admin
+      parameters:
+        - {$ref: '#/components/parameters/PageSize'}
+        - {$ref: '#/components/parameters/PageToken'}
+        - {name: action, in: query, required: false, schema: {type: string, pattern: '^[a-z_.]{1,40}$'}, description: 'Keep events whose action starts with this, such as token. or invitation.'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AuditEventList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /status:
+    get:
+      operationId: getStatus
+      tags: [status]
+      security: []
+      summary: Public service status. It holds no tenant data and is cached for a few seconds
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/ServiceStatus'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /admin/overview:
+    get:
+      operationId: getAdminOverview
+      tags: [admin]
+      summary: Counts across the whole service. Platform administrators with MFA only
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOverview'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /admin/orgs:
+    get:
+      operationId: listAdminOrgs
+      tags: [admin]
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrgList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /admin/orgs/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    patch:
+      operationId: updateAdminOrg
+      tags: [admin]
+      summary: Change an organization's plan. Recorded in that organization's audit log
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrgPatch'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrg'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /admin/operations:
+    get:
+      operationId: listAdminOperations
+      tags: [admin]
+      summary: Operations of every organization in one state, oldest first
+      parameters:
+        - {name: state, in: query, required: true, schema: {type: string, enum: [pending, running, failed]}}
+        - {$ref: '#/components/parameters/PageSize'}
+        - {$ref: '#/components/parameters/PageToken'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOperationList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/webhooks:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listWebhooks
+      tags: [webhooks]
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createWebhook
+      tags: [webhooks]
+      summary: Register an endpoint. The signing secret is returned only in this response
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookCreate'}}}}
+      responses:
+        '201': {description: "Created. The secret is shown once", content: {application/json: {schema: {$ref: '#/components/schemas/WebhookCreated'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/webhooks/{webhook_id}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: webhook_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: getWebhook
+      tags: [webhooks]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Webhook'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updateWebhook
+      tags: [webhooks]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookPatch'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Webhook'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteWebhook
+      tags: [webhooks]
+      summary: Delete the webhook and its delivery history
+      responses:
+        '204': {description: Deleted}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/webhooks/{webhook_id}/deliveries:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: webhook_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: listWebhookDeliveries
+      tags: [webhooks]
+      summary: Recent deliveries to the webhook, newest first
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookDeliveryList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/webhooks/{webhook_id}/test:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: webhook_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    post:
+      operationId: testWebhook
+      tags: [webhooks]
+      summary: Queue a webhook.test event to this webhook, whatever it subscribed to
+      responses:
+        '202': {description: "Queued. Read the deliveries to see the result", content: {application/json: {schema: {$ref: '#/components/schemas/WebhookDelivery'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/invitations:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listInvitations
+      tags: [orgs]
+      summary: Pending invitations of the organization
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/InvitationList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createInvitation
+      tags: [orgs]
+      summary: Invite an address by mail. A pending invitation to the same address is replaced
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/InvitationCreate'}}}}
+      responses:
+        '201': {description: "Created. The secret is only in the mail", content: {application/json: {schema: {$ref: '#/components/schemas/Invitation'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/invitations/{invitation_id}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: invitation_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    delete:
+      operationId: revokeInvitation
+      tags: [orgs]
+      responses:
+        '204': {description: Revoked}
+        default: {$ref: '#/components/responses/Problem'}
+  /invitations/accept:
+    post:
+      operationId: acceptInvitation
+      tags: [orgs]
+      summary: Join the organization of a mailed invitation. The caller's verified address must be the invited one
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/InvitationAccept'}}}}
+      responses:
+        '200': {description: Joined, content: {application/json: {schema: {$ref: '#/components/schemas/Org'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/members/{user_id}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: user_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    delete:
+      operationId: removeMember
+      tags: [orgs]
+      responses:
+        '204': {description: Removed}
+        default: {$ref: '#/components/responses/Problem'}
+  /tokens:
+    get:
+      operationId: listTokens
+      tags: [tokens]
+      summary: The caller's tokens in this token's organization
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/TokenList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createToken
+      tags: [tokens]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TokenCreate'}}}}
+      responses:
+        '201': {description: Created. The secret is returned only in this response, content: {application/json: {schema: {$ref: '#/components/schemas/TokenCreated'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /tokens/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    delete:
+      operationId: revokeToken
+      tags: [tokens]
+      responses:
+        '204': {description: Revoked}
+        default: {$ref: '#/components/responses/Problem'}
+  /oauth/providers:
+    get:
+      operationId: listOAuthProviders
+      tags: [oauth]
+      security: []
+      summary: The identity providers this service lets people sign in with. Empty when none is configured
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/OAuthProviderList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /oauth/{provider}/start:
+    parameters: [{$ref: '#/components/parameters/Provider'}]
+    get:
+      operationId: startOAuth
+      tags: [oauth]
+      security: []
+      summary: Send the browser to the provider to sign in or sign up. Open this address as a page, not with fetch
+      responses:
+        '302':
+          description: To the provider. A short-lived cookie ties the answer to this browser
+          headers:
+            Location: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}}
+        default: {$ref: '#/components/responses/Problem'}
+  /oauth/{provider}/callback:
+    parameters: [{$ref: '#/components/parameters/Provider'}]
+    get:
+      operationId: finishOAuth
+      tags: [oauth]
+      security: []
+      summary: Where the provider sends the browser back. Redirects to the console with a one-time code (/login?sso=CODE) or an error (/login?sso_error=CODE)
+      parameters:
+        - {name: code, in: query, schema: {type: string, maxLength: 2048}}
+        - {name: state, in: query, schema: {type: string, maxLength: 512}}
+        - {name: error, in: query, schema: {type: string, maxLength: 256}}
+        - {name: marquire_oauth, in: cookie, description: 'Set by /start. Ties this answer to the browser that began signing in', schema: {type: string, maxLength: 2048}}
+      responses:
+        '302':
+          description: Back to the console
+          headers:
+            Location: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}}
+        default: {$ref: '#/components/responses/Problem'}
+  /oauth/exchange:
+    post:
+      operationId: exchangeOAuthCode
+      tags: [oauth]
+      security: []
+      summary: Trade the one-time code from the redirect for a session. The code works once, for five minutes
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OAuthCode'}}}}
+      responses:
+        '200': {description: Signed in, content: {application/json: {schema: {$ref: '#/components/schemas/AuthResult'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /oauth/identities:
+    get:
+      operationId: listIdentities
+      tags: [oauth]
+      summary: The providers linked to the caller's account
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/IdentityList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /oauth/{provider}/link:
+    parameters: [{$ref: '#/components/parameters/Provider'}]
+    post:
+      operationId: linkOAuthProvider
+      tags: [oauth]
+      summary: Start linking a provider to the caller's account. Send the browser to the returned address
+      responses:
+        '200':
+          description: Where to send the browser. A short-lived cookie ties the answer to this browser
+          headers:
+            Set-Cookie: {schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/OAuthRedirect'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: unlinkOAuthProvider
+      tags: [oauth]
+      summary: Unlink a provider. Refused (409) if it is the only way left to sign in
+      responses:
+        '204': {description: Unlinked}
+        default: {$ref: '#/components/responses/Problem'}
+  /sessions:
+    get:
+      operationId: listSessions
+      tags: [sessions]
+      summary: The caller's signed-in sessions in every organization, newest first. The one making this request has current set
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/SessionList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /sessions/revoke-others:
+    post:
+      operationId: revokeOtherSessions
+      tags: [sessions]
+      summary: Sign out every other session of the caller. API tokens are not touched
+      responses:
+        '200': {description: How many sessions ended, content: {application/json: {schema: {$ref: '#/components/schemas/SessionsRevoked'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /sessions/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    delete:
+      operationId: revokeSession
+      tags: [sessions]
+      summary: Sign out one session. Revoking the current session is a log out
+      responses:
+        '204': {description: Revoked}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases:
+    get:
+      operationId: listDatabases
+      tags: [databases]
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/DatabaseList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createDatabase
+      tags: [databases]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DatabaseCreate'}}}}
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getDatabase
+      tags: [databases]
+      responses:
+        '200':
+          description: ok
+          headers: {ETag: {$ref: '#/components/headers/ETag'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Database'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updateDatabase
+      tags: [databases]
+      parameters: [{$ref: '#/components/parameters/IfMatch'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DatabasePatch'}}}}
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteDatabase
+      tags: [databases]
+      parameters: [{$ref: '#/components/parameters/IfMatch'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/backups:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listBackups
+      tags: [backups]
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/BackupList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createBackup
+      tags: [backups]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/backup-policy:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getBackupPolicy
+      tags: [backups]
+      summary: The scheduled backup policy. Returns a disabled default if none is set
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/BackupPolicy'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: putBackupPolicy
+      tags: [backups]
+      summary: Set the scheduled backup policy. If a maintenance window exists, backups run only inside it. Manual backups are never deleted
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BackupPolicyPut'}}}}
+      responses:
+        '200': {description: Set, content: {application/json: {schema: {$ref: '#/components/schemas/BackupPolicy'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/rotate-key:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: rotateDatabaseKey
+      tags: [databases]
+      summary: Rotate the database's internal key without downtime. The new key is accepted first, and the switch happens after the change is confirmed
+      description: |
+        Users' tokens do not change (the gateway swaps the internal key). After the switch the old key is still accepted for a grace period (default 15 minutes).
+        `revoke_previous: true` revokes the old key as soon as the switch completes, for when a key has leaked.
+      requestBody: {required: false, content: {application/json: {schema: {$ref: '#/components/schemas/RotateKeyRequest'}}}}
+      responses:
+        '202': {description: Rotation started. It completes in seconds to tens of seconds, content: {application/json: {schema: {$ref: '#/components/schemas/KeyRotation'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/restore:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: restoreDatabase
+      tags: [backups]
+      summary: Create a new database from a backup. The source database is not changed
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RestoreRequest'}}}}
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/maintenance-window:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getMaintenanceWindow
+      tags: [orgs]
+      summary: The maintenance window (UTC, weekly). If none is set the response is 404 and scheduled work runs at any time
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/MaintenanceWindow'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: putMaintenanceWindow
+      tags: [orgs]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MaintenanceWindow'}}}}
+      responses:
+        '200': {description: Set, content: {application/json: {schema: {$ref: '#/components/schemas/MaintenanceWindow'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteMaintenanceWindow
+      tags: [orgs]
+      responses:
+        '204': {description: Deleted}
+        default: {$ref: '#/components/responses/Problem'}
+  /backups/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getBackup
+      tags: [backups]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Backup'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteBackup
+      tags: [backups]
+      responses:
+        '204': {description: Deleted}
+        default: {$ref: '#/components/responses/Problem'}
+  /backups/{id}/export:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getBackupExport
+      tags: [backups]
+      summary: Progress of the export of this backup
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/BackupExport'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createBackupExport
+      tags: [backups]
+      summary: Ask the agent that holds the backup to send a downloadable copy (a gzipped tar that mq-db restore reads). Kept for 24 hours
+      responses:
+        '202': {description: "Started, or already available", content: {application/json: {schema: {$ref: '#/components/schemas/BackupExport'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /backups/{id}/download:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: downloadBackup
+      tags: [backups]
+      summary: Download the exported backup. Needs the export to be ready
+      responses:
+        '200':
+          description: A gzipped tar of the backup directory
+          content: {application/gzip: {schema: {type: string, format: binary}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /usage:
+    get:
+      operationId: getUsage
+      tags: [orgs]
+      summary: Monthly usage (queries, errors, bytes sent, running seconds). It lags by tens of seconds
+      parameters:
+        - {name: month, in: query, required: false, schema: {type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'}, description: 'UTC year and month. Defaults to this month'}
+        - {name: database_id, in: query, required: false, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/UsageReport'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /operations:
+    get:
+      operationId: listOperations
+      tags: [operations]
+      parameters:
+        - {$ref: '#/components/parameters/PageSize'}
+        - {$ref: '#/components/parameters/PageToken'}
+        - {name: target, in: query, description: 'Filter by target, for example databases/{id}', schema: {type: string, maxLength: 100}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/OperationList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /operations/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getOperation
+      tags: [operations]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /operations/{id}/cancel:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: cancelOperation
+      tags: [operations]
+      responses:
+        '200': {description: Cancelled, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    BearerAuth: {type: http, scheme: bearer}
+  headers:
+    ETag: {description: 'The resource version. Use it in If-Match for PATCH and DELETE', schema: {type: string}}
+  parameters:
+    Id: {name: id, in: path, required: true, description: The resource ID (UUIDv7), schema: {$ref: '#/components/schemas/Uuid'}}
+    PageSize: {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    PageToken: {name: page_token, in: query, schema: {type: string, maxLength: 512}}
+    Provider: {name: provider, in: path, required: true, description: An identity provider, schema: {type: string, enum: [github, google]}}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: The same key with the same body is processed once and returns the same response. A different body gives 422. Kept for 24 hours
+      schema: {type: string, minLength: 8, maxLength: 128}
+    IfMatch:
+      name: If-Match
+      in: header
+      description: The ETag from a GET. Missing gives 428, stale gives 412
+      schema: {type: string, maxLength: 64}
+  responses:
+    Problem:
+      description: Error (RFC 9457)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    OperationAccepted:
+      description: Accepted. Poll the operation for completion
+      headers:
+        Location: {description: URL of the operation, schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Operation'}
+  schemas:
+    Uuid:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      example: 0192f3b0-7c1e-7a4b-9d3e-5f6a7b8c9d0e
+    Slug:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{1,61}[a-z0-9]$'
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+        retry_after_seconds: {type: integer}
+        errors:
+          type: array
+          items: {$ref: '#/components/schemas/FieldError'}
+    FieldError:
+      type: object
+      required: [field, message]
+      properties: {field: {type: string}, message: {type: string}}
+    SignupRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 12, maxLength: 128}
+        org_name: {allOf: [{$ref: '#/components/schemas/Slug'}], description: 'Chosen automatically if omitted'}
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 1, maxLength: 128}
+        mfa_code: {type: string, minLength: 6, maxLength: 32, description: 'Required when MFA is enabled. The 6-digit TOTP code or a recovery code'}
+        org_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The first organization if omitted'}
+    TotpSetup:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret: {type: string, description: 'The base32 secret, for manual entry'}
+        otpauth_uri: {type: string, description: 'The URI to turn into a QR code'}
+    TotpCode:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string, minLength: 6, maxLength: 32}
+    MfaDisable:
+      type: object
+      required: [password, code]
+      properties:
+        password: {type: string, maxLength: 128}
+        code: {type: string, minLength: 6, maxLength: 32}
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes: {type: array, items: {type: string}}
+    VerifyEmailRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, minLength: 8, maxLength: 128}
+    User:
+      type: object
+      required: [id, email, email_verified, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string}
+        email_verified: {type: boolean}
+        create_time: {type: string, format: date-time}
+    Role:
+      type: string
+      enum: [owner, admin, member]
+    Plan:
+      type: string
+      enum: [free, pro]
+    Limits:
+      type: object
+      required: [max_databases, max_backups_per_database, max_tokens, max_members, max_queries_per_month]
+      properties:
+        max_databases: {type: integer}
+        max_backups_per_database: {type: integer}
+        max_tokens: {type: integer}
+        max_members: {type: integer}
+        max_queries_per_month: {type: integer, format: int64}
+    UsageAmounts:
+      type: object
+      required: [queries, errors, bytes_out, running_seconds]
+      properties:
+        queries: {type: integer, format: int64}
+        errors: {type: integer, format: int64, description: 'Queries that got a 5xx or did not reach mq-db'}
+        bytes_out: {type: integer, format: int64}
+        running_seconds: {type: integer, format: int64, description: 'Seconds the database was running (sampled, up to one minute at a time)'}
+    UsageReport:
+      type: object
+      required: [month, from, to, queries_limit, totals, databases, days]
+      properties:
+        month: {type: string}
+        from: {type: string, description: 'YYYY-MM-DD'}
+        to: {type: string, description: 'YYYY-MM-DD'}
+        queries_limit: {type: integer, format: int64, description: 'The plan''s monthly query limit'}
+        totals: {$ref: '#/components/schemas/UsageAmounts'}
+        databases: {type: array, items: {$ref: '#/components/schemas/UsageByDatabase'}}
+        days: {type: array, items: {$ref: '#/components/schemas/UsageByDay'}}
+    UsageByDatabase:
+      type: object
+      required: [database_id, queries, errors, bytes_out, running_seconds]
+      properties:
+        database_id: {$ref: '#/components/schemas/Uuid'}
+        queries: {type: integer, format: int64}
+        errors: {type: integer, format: int64}
+        bytes_out: {type: integer, format: int64}
+        running_seconds: {type: integer, format: int64}
+        size_bytes: {type: integer, format: int64, description: 'Store size from the last measurement while running. Absent if never measured'}
+        document_count: {type: integer, format: int64}
+        measured_time: {type: string, format: date-time}
+    UsageByDay:
+      type: object
+      required: [day, queries, errors, bytes_out, running_seconds]
+      properties:
+        day: {type: string, description: 'YYYY-MM-DD'}
+        queries: {type: integer, format: int64}
+        errors: {type: integer, format: int64}
+        bytes_out: {type: integer, format: int64}
+        running_seconds: {type: integer, format: int64}
+    Usage:
+      type: object
+      required: [databases, tokens, members, queries_this_month]
+      properties:
+        databases: {type: integer}
+        tokens: {type: integer}
+        members: {type: integer}
+        queries_this_month: {type: integer, format: int64}
+    Org:
+      type: object
+      required: [id, name, plan, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {$ref: '#/components/schemas/Slug'}
+        plan: {$ref: '#/components/schemas/Plan'}
+        role: {$ref: '#/components/schemas/Role'}
+        limits: {$ref: '#/components/schemas/Limits'}
+        usage: {$ref: '#/components/schemas/Usage'}
+        create_time: {type: string, format: date-time}
+    OrgCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {$ref: '#/components/schemas/Slug'}
+    OrgList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Org'}}
+        next_page_token: {type: string}
+    Me:
+      type: object
+      required: [user, org, role, mfa_enabled]
+      properties:
+        mfa_enabled: {type: boolean}
+        platform_admin: {type: boolean, description: 'Whether the user operates the service and may use /admin'}
+        user: {$ref: '#/components/schemas/User'}
+        org: {$ref: '#/components/schemas/Org'}
+        role: {$ref: '#/components/schemas/Role'}
+    Member:
+      type: object
+      required: [user_id, email, role, create_time]
+      properties:
+        user_id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        create_time: {type: string, format: date-time}
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+    PasswordResetConfirm:
+      type: object
+      required: [token, new_password]
+      properties:
+        token: {type: string, minLength: 1, maxLength: 128}
+        new_password: {type: string, minLength: 12, maxLength: 128}
+        mfa_code: {type: string, minLength: 6, maxLength: 32, description: 'Required when MFA is enabled: a TOTP code or a recovery code. A reset does not bypass MFA'}
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, minLength: 1, maxLength: 128}
+        new_password: {type: string, minLength: 12, maxLength: 128}
+    ServiceStatus:
+      type: object
+      required: [status, update_time, components]
+      properties:
+        status: {type: string, enum: [operational, degraded, outage]}
+        update_time: {type: string, format: date-time}
+        components:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name: {type: string}
+              status: {type: string, enum: [operational, degraded, outage]}
+              detail: {type: string}
+    AdminOverview:
+      type: object
+      required: [users, orgs, databases, operations, running_instances, deliveries_waiting, deliveries_failed]
+      properties:
+        users: {type: integer, format: int64}
+        orgs: {type: integer, format: int64}
+        databases: {type: object, additionalProperties: {type: integer, format: int64}, description: By state}
+        operations: {type: object, additionalProperties: {type: integer, format: int64}, description: By state}
+        running_instances: {type: integer, format: int64}
+        deliveries_waiting: {type: integer, format: int64}
+        deliveries_failed: {type: integer, format: int64}
+    AdminOrg:
+      type: object
+      required: [id, name, plan, databases, members, queries_this_month, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string}
+        plan: {type: string}
+        databases: {type: integer, format: int64}
+        members: {type: integer}
+        queries_this_month: {type: integer, format: int64}
+        create_time: {type: string, format: date-time}
+    AdminOrgPatch:
+      type: object
+      required: [plan]
+      properties:
+        plan: {type: string, enum: [free, pro]}
+    AdminOrgList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminOrg'}}
+        next_page_token: {type: string}
+    AdminOperation:
+      type: object
+      required: [org_id, operation]
+      properties:
+        org_id: {$ref: '#/components/schemas/Uuid'}
+        operation: {$ref: '#/components/schemas/Operation'}
+    AdminOperationList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminOperation'}}
+        next_page_token: {type: string}
+    WebhookEvent:
+      type: string
+      enum: ['*', operation.succeeded, operation.failed, member.joined, webhook.test]
+    Webhook:
+      type: object
+      required: [id, org_id, url, description, events, enabled, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        org_id: {$ref: '#/components/schemas/Uuid'}
+        url: {type: string}
+        description: {type: string}
+        events: {type: array, items: {$ref: '#/components/schemas/WebhookEvent'}}
+        enabled: {type: boolean}
+        create_time: {type: string, format: date-time}
+    WebhookCreate:
+      type: object
+      required: [url, events]
+      properties:
+        url: {type: string, maxLength: 500, description: 'https only, and a public host'}
+        events: {type: array, minItems: 1, maxItems: 10, items: {$ref: '#/components/schemas/WebhookEvent'}}
+        description: {type: string, maxLength: 200}
+    WebhookCreated:
+      type: object
+      required: [webhook, secret]
+      properties:
+        webhook: {$ref: '#/components/schemas/Webhook'}
+        secret: {type: string, description: 'Signs every delivery (Marquire-Signature). Shown only now'}
+    WebhookPatch:
+      type: object
+      properties:
+        url: {type: string, maxLength: 500}
+        events: {type: array, minItems: 1, maxItems: 10, items: {$ref: '#/components/schemas/WebhookEvent'}}
+        description: {type: string, maxLength: 200}
+        enabled: {type: boolean}
+    WebhookList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Webhook'}}
+        next_page_token: {type: string}
+    WebhookDelivery:
+      type: object
+      required: [id, webhook_id, event_id, event_type, state, attempts, last_status, last_error, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        webhook_id: {$ref: '#/components/schemas/Uuid'}
+        event_id: {$ref: '#/components/schemas/Uuid'}
+        event_type: {type: string}
+        state: {type: string, enum: [pending, succeeded, failed]}
+        attempts: {type: integer}
+        last_status: {type: integer, description: 'HTTP status of the last attempt; 0 if none was received'}
+        last_error: {type: string}
+        create_time: {type: string, format: date-time}
+        next_attempt_time: {type: string, format: date-time}
+        deliver_time: {type: string, format: date-time}
+    WebhookDeliveryList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/WebhookDelivery'}}
+        next_page_token: {type: string}
+    AuditEvent:
+      type: object
+      required: [seq, time, actor, action, target, detail]
+      properties:
+        seq: {type: integer, format: int64, description: 'Position in the hash-chained log'}
+        time: {type: string, format: date-time}
+        actor: {type: string, description: 'A user id, or system'}
+        action: {type: string, example: token.create}
+        target: {type: string, example: 'tokens/0192f3b0-7c1e-7a4b-9d3e-5f6a7b8c9d0e'}
+        detail: {type: string, description: 'A short note; never a secret'}
+    AuditEventList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}}
+        next_page_token: {type: string}
+    AccountDelete:
+      type: object
+      required: [confirm_email]
+      additionalProperties: false
+      properties:
+        confirm_email: {type: string, maxLength: 254, description: 'The email address of the account, typed again'}
+        password: {type: string, maxLength: 128, description: 'Required unless the account has no password (signs in with a provider only)'}
+        code: {type: string, maxLength: 64, description: 'Authentication or recovery code. Required when MFA is on'}
+    InvitationCreate:
+      type: object
+      required: [email, role]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        role: {$ref: '#/components/schemas/Role'}
+    InvitationAccept:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, minLength: 1, maxLength: 128}
+    Invitation:
+      type: object
+      required: [id, org_id, email, role, invited_by, create_time, expire_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        org_id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        invited_by: {$ref: '#/components/schemas/Uuid'}
+        create_time: {type: string, format: date-time}
+        expire_time: {type: string, format: date-time}
+    InvitationList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Invitation'}}
+        next_page_token: {type: string}
+    MemberList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Member'}}
+        next_page_token: {type: string}
+    AuthResult:
+      type: object
+      required: [user, org, token]
+      properties:
+        user: {$ref: '#/components/schemas/User'}
+        org: {$ref: '#/components/schemas/Org'}
+        token: {$ref: '#/components/schemas/TokenCreated'}
+    Scope:
+      type: string
+      enum: [db:read, db:write, db:admin, org:admin]
+    Token:
+      type: object
+      required: [id, org_id, name, prefix, scopes, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        org_id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string}
+        prefix: {type: string}
+        scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
+        database_ids: {type: array, items: {$ref: '#/components/schemas/Uuid'}, description: 'If not empty, the databases this token may use. Empty means all of the organization''s'}
+        create_time: {type: string, format: date-time}
+        expire_time: {type: string, format: date-time}
+        last_used_time: {type: string, format: date-time}
+    TokenCreate:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 64}
+        scopes: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Scope'}}
+        expires_in_days: {type: integer, minimum: 1, maximum: 365}
+        kind: {type: string, enum: [api, session], default: api, description: 'A session is a sign-in, such as the console moving to another organization: it is listed under /sessions, not here, and does not count toward the token limit. It needs expires_in_days'}
+        database_ids: {type: array, maxItems: 20, uniqueItems: true, items: {$ref: '#/components/schemas/Uuid'}, description: 'Limit to these databases. Cannot be combined with org:admin'}
+        org_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The current organization if omitted. Only organizations the caller belongs to are allowed'}
+    TokenCreated:
+      type: object
+      required: [token, secret]
+      properties:
+        token: {$ref: '#/components/schemas/Token'}
+        secret: {type: string, description: 'Returned only in this response'}
+    TokenList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Token'}}
+        next_page_token: {type: string}
+    OAuthProvider:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, enum: [github, google]}
+        name: {type: string}
+    OAuthProviderList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OAuthProvider'}}
+    OAuthCode:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string, minLength: 1, maxLength: 128}
+        mfa_code: {type: string, maxLength: 32, description: 'Needed when the account has multi-factor authentication on: the exchange answers 401 mfa-required without using up the code, and succeeds when repeated with a valid one'}
+    OAuthRedirect:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+    Identity:
+      type: object
+      required: [provider, email, create_time]
+      properties:
+        provider: {type: string, enum: [github, google]}
+        email: {type: string, description: 'The address the provider gave when it was linked'}
+        create_time: {type: string, format: date-time}
+    IdentityList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Identity'}}
+    Session:
+      type: object
+      required: [id, org_id, user_agent, ip, last_used_ip, create_time, current]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        org_id: {$ref: '#/components/schemas/Uuid'}
+        user_agent: {type: string, description: 'The client that signed in, as it described itself. Empty if it sent none'}
+        ip: {type: string, description: 'Where the session was created from'}
+        last_used_ip: {type: string, description: 'Where it was last seen from. Empty until first used'}
+        create_time: {type: string, format: date-time}
+        last_used_time: {type: string, format: date-time}
+        expire_time: {type: string, format: date-time}
+        current: {type: boolean, description: 'This is the session that made the request'}
+    SessionList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Session'}}
+    SessionsRevoked:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: {type: integer}
+    DatabaseConfig:
+      type: object
+      properties:
+        timeout_s: {type: integer, minimum: 1, maximum: 300}
+        rate_limit_rps: {type: integer, minimum: 1, maximum: 10000}
+        access_log: {type: boolean}
+    DatabaseCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {$ref: '#/components/schemas/Slug'}
+        mqdb_version: {type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'}
+        config: {$ref: '#/components/schemas/DatabaseConfig'}
+    DatabasePatch:
+      type: object
+      properties:
+        name: {allOf: [{$ref: '#/components/schemas/Slug'}], description: 'Unique within the organization. Can be changed'}
+        mqdb_version: {type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'}
+        config: {$ref: '#/components/schemas/DatabaseConfig'}
+    Database:
+      type: object
+      required: [id, name, state, mqdb_version, config, version, generation, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {$ref: '#/components/schemas/Slug'}
+        state: {type: string, enum: [creating, active, deleting, failed]}
+        mqdb_version: {type: string}
+        config: {$ref: '#/components/schemas/DatabaseConfig'}
+        version: {type: integer, format: int64, description: 'Source of the ETag'}
+        generation: {type: integer, format: int64, description: 'Generation of the desired state'}
+        restored_from:
+          type: object
+          description: The source, when created by restoring a backup
+          required: [database_id, backup_id]
+          properties:
+            database_id: {$ref: '#/components/schemas/Uuid'}
+            backup_id: {$ref: '#/components/schemas/Uuid'}
+            to_time: {type: string, format: date-time, description: 'The time, when restored to a point in time'}
+        create_time: {type: string, format: date-time}
+    DatabaseList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Database'}}
+        next_page_token: {type: string}
+    Backup:
+      type: object
+      required: [id, database_id, kind, state, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        database_id: {$ref: '#/components/schemas/Uuid'}
+        kind: {type: string, enum: [manual, scheduled]}
+        state: {type: string, enum: [pending, available, failed]}
+        bytes: {type: integer, format: int64}
+        create_time: {type: string, format: date-time}
+    BackupExport:
+      type: object
+      required: [backup_id, state]
+      properties:
+        backup_id: {$ref: '#/components/schemas/Uuid'}
+        state: {type: string, enum: [pending, ready, failed]}
+        bytes: {type: integer, format: int64}
+        expire_time: {type: string, format: date-time, description: 'When the download is removed. Only when ready'}
+        message: {type: string, description: 'Why it failed'}
+    BackupPolicyPut:
+      type: object
+      required: [enabled, interval_seconds, retain]
+      properties:
+        enabled: {type: boolean}
+        interval_seconds: {type: integer, format: int64, minimum: 3600, maximum: 2592000, description: 'Interval, from 1 hour to 30 days'}
+        retain: {type: integer, minimum: 1, description: 'How many scheduled backups to keep. Must be below the plan''s backup limit'}
+    RotateKeyRequest:
+      type: object
+      properties:
+        revoke_previous: {type: boolean, default: false, description: 'Revoke the old key right after the switch (no grace period)'}
+    KeyRotation:
+      type: object
+      required: [state, revoke_previous]
+      properties:
+        state: {type: string, enum: [rotating]}
+        revoke_previous: {type: boolean}
+    BackupPolicy:
+      type: object
+      required: [enabled, interval_seconds, retain]
+      properties:
+        enabled: {type: boolean}
+        interval_seconds: {type: integer, format: int64}
+        retain: {type: integer}
+        update_time: {type: string, format: date-time}
+    RestoreRequest:
+      type: object
+      required: [backup_id, name]
+      properties:
+        backup_id: {$ref: '#/components/schemas/Uuid'}
+        name: {allOf: [{$ref: '#/components/schemas/Slug'}], description: 'Name of the new database'}
+        to_time: {type: string, format: date-time, description: 'Restore the state at this time. If omitted, up to the latest time the latest point the backup log reaches. A time before the backup was taken is not allowed'}
+    MaintenanceWindow:
+      type: object
+      required: [days, start, duration_minutes]
+      properties:
+        days: {type: array, minItems: 1, uniqueItems: true, items: {type: string, enum: [sun, mon, tue, wed, thu, fri, sat]}}
+        start: {type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Start time HH:MM (UTC)'}
+        duration_minutes: {type: integer, minimum: 15, maximum: 1440, description: 'May cross midnight'}
+    BackupList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Backup'}}
+        next_page_token: {type: string}
+    Operation:
+      type: object
+      required: [id, type, target, state, attempt, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        type: {type: string, enum: [create_database, update_database, delete_database, create_backup, restore_database, delete_backup]}
+        target: {type: string, description: 'What the operation acts on: databases/{id}'}
+        resource: {type: string, description: 'What the operation creates: databases/{id} or backups/{id}'}
+        state: {type: string, enum: [pending, running, succeeded, failed, cancelled]}
+        step: {type: string}
+        progress: {type: number, minimum: 0, maximum: 1}
+        attempt: {type: integer}
+        error: {$ref: '#/components/schemas/Problem'}
+        create_time: {type: string, format: date-time}
+        update_time: {type: string, format: date-time}
+        finish_time: {type: string, format: date-time}
+    OperationList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Operation'}}
+        next_page_token: {type: string}

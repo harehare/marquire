@@ -1,0 +1,557 @@
+package gateway_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/datakey"
+	"github.com/harehare/marquire/internal/gateway"
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/problem"
+	"github.com/harehare/marquire/internal/store"
+	_ "github.com/harehare/marquire/internal/store/sqlstore"
+)
+
+var ctx = context.Background()
+
+// auth treats "Bearer <org>:<scopes>" as a token, which is enough to test the gateway alone.
+type auth struct{}
+
+// authDown makes the fake authenticator behave as if the token store were unreachable.
+var authDown atomic.Bool
+
+func (auth) Authenticate(w http.ResponseWriter, r *http.Request) (gateway.Caller, gateway.Outcome) {
+	if authDown.Load() {
+		return gateway.Caller{}, gateway.Unavailable
+	}
+
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || !strings.Contains(tok, ":") {
+		auth{}.Problem(w, r, 401, "unauthorized", "Unauthorized", "no", 0)
+		return gateway.Caller{}, gateway.Denied
+	}
+	org, scopes, _ := strings.Cut(tok, ":")
+	scopes, only, limited := strings.Cut(scopes, "@") // "<org>:<scopes>@<database id>" is limited to that database
+
+	c := gateway.Caller{OrgID: org, Can: func(s gen.Scope) bool { return strings.Contains(scopes, string(s)) }}
+	if limited {
+		c.CanUseDatabase = func(id string) bool { return id == only }
+	}
+
+	return c, gateway.Authenticated
+}
+
+func (auth) Problem(w http.ResponseWriter, r *http.Request, status int, code problem.Code, title, detail string, retry time.Duration) {
+	w.Header().Set("Content-Type", "application/problem+json")
+
+	if retry > 0 {
+		w.Header().Set("Retry-After", "2")
+	}
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "type": "urn:marquire:problem:" + code, "detail": detail})
+}
+
+type rig struct {
+	t      *testing.T
+	st     store.Store
+	gw     *gateway.Gateway
+	srv    *httptest.Server
+	org    string
+	db     store.Database
+	up     *httptest.Server
+	mu     sync.Mutex
+	seen   []http.Header
+	bodies []string
+	// peers are the distinct client addresses the upstream has seen: one per connection.
+	peers map[string]bool
+	// delay, when set, makes every upstream request take that long, so requests overlap.
+	delay time.Duration
+	// block, when set, holds every upstream request until it is closed.
+	block chan struct{}
+}
+
+func newRig(t *testing.T, state, run, phase string) *rig {
+	t.Helper()
+
+	st, err := store.Open(ctx, "sqlite:"+filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	r := &rig{t: t, st: st, org: ids.New()}
+	r.up = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		b, _ := io.ReadAll(q.Body)
+		r.mu.Lock()
+
+		r.seen, r.bodies = append(r.seen, q.Header.Clone()), append(r.bodies, string(b))
+		if r.peers == nil {
+			r.peers = map[string]bool{}
+		}
+		r.peers[q.RemoteAddr] = true
+		hold, delay := r.block, r.delay
+		r.mu.Unlock()
+		time.Sleep(delay)
+
+		if hold != nil {
+			<-hold
+		}
+		w.Header().Set("X-Upstream-Path", q.URL.Path+"?"+q.URL.RawQuery)
+		_, _ = io.WriteString(w, `{"rows":[]}`)
+	}))
+	t.Cleanup(r.up.Close)
+
+	now := time.Now()
+	if err := st.CreateOrg(ctx, store.Org{ID: r.org, Name: "acme", Plan: "free", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	r.db = store.Database{ID: ids.New(), OrgID: r.org, Name: "docs", MqdbVersion: "0.4.2", State: store.DatabaseState(state), Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateDatabase(ctx, r.db); err != nil {
+		t.Fatal(err)
+	}
+
+	in := store.Instance{DatabaseID: r.db.ID, OrgID: r.org, MqdbVersion: "0.4.2", Generation: 1, DataKey: "sealed:instance-key", Run: store.RunState(run), CreatedAt: now, UpdatedAt: now}
+	if err := st.PutInstance(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.ClaimInstance(ctx, r.db.ID, "a"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: store.InstancePhase(phase), Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1}, now); err != nil {
+		t.Fatal(err)
+	}
+	r.gw = &gateway.Gateway{Store: st, Auth: auth{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Unseal:           func(s string) (string, error) { return strings.TrimPrefix(s, "sealed:"), nil },
+		ColdStartTimeout: 400 * time.Millisecond, Poll: 10 * time.Millisecond, IdleAfter: time.Minute}
+	r.srv = httptest.NewServer(r.gw.Handler())
+	t.Cleanup(r.srv.Close)
+
+	return r
+}
+
+func (r *rig) post(path, token, body string, hdr ...string) (int, string, http.Header) {
+	r.t.Helper()
+	return r.do("POST", path, token, body, hdr...)
+}
+
+func (r *rig) do(method, path, token, body string, hdr ...string) (int, string, http.Header) {
+	r.t.Helper()
+
+	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+
+	return res.StatusCode, string(b), res.Header
+}
+
+func (r *rig) seenCopy() ([]http.Header, []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return append([]http.Header(nil), r.seen...), append([]string(nil), r.bodies...)
+}
+
+func (r *rig) tok(scopes ...gen.Scope) string {
+	return r.org + ":" + strings.Join(slices.Collect(func(yield func(string) bool) {
+		for _, s := range scopes {
+			if !yield(string(s)) {
+				return
+			}
+		}
+	}), " ")
+}
+func (r *rig) path(kind string) string { return "/v1/databases/" + r.db.ID + "/" + kind }
+
+func TestProxiesWithThePlatformKeyAndNothingOfTheCaller(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+
+	code, body, hdr := r.post(r.path("sql")+"?x=1", r.tok(gen.DbRead), `{"query":"select 1"}`,
+		"Api-Key", "caller-api-key", "Cookie", "session=1", "X-Forwarded-For", "9.9.9.9")
+	if code != 200 || body != `{"rows":[]}` {
+		t.Fatalf("%d %s", code, body)
+	}
+
+	if hdr.Get("X-Upstream-Path") != "/sql?" {
+		t.Fatalf("upstream path = %q", hdr.Get("X-Upstream-Path"))
+	}
+
+	if hdr.Get("X-Marquire-Cold-Start") != "" {
+		t.Fatal("warm request marked cold")
+	}
+	seen, bodies := r.seenCopy()
+	h := seen[0]
+	// A caller who may only read is given the instance's read-only key, not its key.
+	if h.Get("Authorization") != "Bearer "+datakey.Derive("instance-key", datakey.Reader) || h.Get("Api-Key") != "" || h.Get("Cookie") != "" || h.Get("X-Forwarded-For") != "" {
+		t.Fatalf("headers sent upstream: %v", h)
+	}
+
+	if bodies[0] != `{"query":"select 1"}` {
+		t.Fatalf("body = %q", bodies[0])
+	}
+	// mq-db releases still have /mq, which reads files; it is deliberately not exposed.
+	if code, _, _ := r.post(r.path("mq"), r.tok(gen.DbRead), `{}`); code != 404 {
+		t.Fatalf("mq: %d", code)
+	}
+}
+
+func TestAccessRules(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+
+	cases := []struct {
+		name, path, token string
+		want              int
+	}{
+		{"no token", r.path("sql"), "", 401},
+		{"no read scope", r.path("sql"), r.tok(gen.DbWrite), 403},
+		{"another org", r.path("sql"), ids.New() + ":db:read", 404},
+		{"unknown database", "/v1/databases/" + ids.New() + "/sql", r.tok(gen.DbRead), 404},
+		{"not a uuid", "/v1/databases/docs/sql", r.tok(gen.DbRead), 404},
+	}
+	for _, c := range cases {
+		if code, _, _ := r.post(c.path, c.token, `{}`); code != c.want {
+			t.Errorf("%s: %d, want %d", c.name, code, c.want)
+		}
+	}
+
+	if seen, _ := r.seenCopy(); len(seen) != 0 {
+		t.Fatalf("%d requests reached the instance", len(seen))
+	}
+}
+
+// A token limited to one database reaches it and nothing else; another database answers as if it
+// did not exist, and nothing of the refused request reaches an instance.
+func TestALimitedTokenReachesOnlyItsDatabases(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	if code, _, _ := r.post(r.path("sql"), r.org+":db:read@"+r.db.ID, `{}`); code != 200 {
+		t.Fatalf("its own database: %d", code)
+	}
+
+	seen, _ := r.seenCopy()
+	if code, _, _ := r.post(r.path("sql"), r.org+":db:read@"+ids.New(), `{}`); code != 404 {
+		t.Fatalf("another database: %d", code)
+	}
+
+	if after, _ := r.seenCopy(); len(after) != len(seen) {
+		t.Fatal("a refused request reached the instance")
+	}
+}
+
+func TestOnlyActiveDatabasesAreQueryable(t *testing.T) {
+	for _, state := range []string{"creating", "deleting", "failed"} {
+		r := newRig(t, state, "running", "running")
+
+		code, body, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+		if code != 409 || !strings.Contains(body, state) {
+			t.Errorf("%s: %d %s", state, code, body)
+		}
+	}
+}
+
+func TestColdStartWaitsForTheAgent(t *testing.T) {
+	r := newRig(t, "active", "stopped", "stopped")
+
+	go func() { // the agent: starts the instance a little later
+		for {
+			in, _ := r.st.GetInstance(ctx, r.db.ID)
+			if in.Run == "running" {
+				time.Sleep(80 * time.Millisecond)
+				_ = r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: "running", Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1}, time.Now())
+
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	start := time.Now()
+
+	code, _, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+	if code != 200 || hdr.Get("X-Marquire-Cold-Start") != "true" || time.Since(start) < 80*time.Millisecond {
+		t.Fatalf("cold start: %d %v after %v", code, hdr, time.Since(start))
+	}
+
+	if in, _ := r.st.GetInstance(ctx, r.db.ID); in.Run != "running" {
+		t.Fatalf("run = %s", in.Run)
+	}
+}
+
+func TestColdStartTimeoutAsksTheClientToRetry(t *testing.T) {
+	r := newRig(t, "active", "stopped", "stopped") // no agent will answer
+	start := time.Now()
+
+	code, body, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+	if code != 503 || hdr.Get("Retry-After") == "" || !strings.Contains(body, "cold-start-timeout") {
+		t.Fatalf("%d %v %s", code, hdr, body)
+	}
+
+	if d := time.Since(start); d < 350*time.Millisecond || d > 3*time.Second {
+		t.Fatalf("waited %v", d)
+	}
+
+	if seen, _ := r.seenCopy(); len(seen) != 0 {
+		t.Fatal("proxied to an instance that is not running")
+	}
+}
+
+func TestADeadInstanceIsAnErrorTheClientCanRetry(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	r.up.Close() // the process died; the store still says running
+
+	code, body, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+	if code != 503 || hdr.Get("Retry-After") == "" || !strings.Contains(body, "upstream-unavailable") {
+		t.Fatalf("%d %v %s", code, hdr, body)
+	}
+}
+
+func TestRequestBodyIsLimited(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+
+	code, _, _ := r.post(r.path("sql"), r.tok(gen.DbRead), strings.Repeat("x", 2<<20))
+	if code == 200 {
+		t.Fatal("a 2 MiB body was accepted")
+	}
+
+	_, bodies := r.seenCopy()
+	for _, b := range bodies {
+		if len(b) > 1<<20 {
+			t.Fatalf("%d bytes reached the instance", len(b))
+		}
+	}
+}
+
+func TestIdleDatabasesScaleToZeroUnlessBusy(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	clock := time.Now()
+
+	r.gw.Now = func() time.Time { return clock }
+	if n := r.gw.ReapOnce(ctx); n != 0 {
+		t.Fatalf("a fresh instance was stopped: %d", n)
+	}
+	clock = clock.Add(2 * time.Minute)
+
+	if n := r.gw.ReapOnce(ctx); n != 1 {
+		t.Fatalf("reaped %d", n)
+	}
+
+	if in, _ := r.st.GetInstance(ctx, r.db.ID); in.Run != "stopped" {
+		t.Fatalf("run = %s", in.Run)
+	}
+	// A request after the reaper's decision wakes it again.
+	_ = r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: "stopped", ObservedGeneration: 1}, clock)
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: "running", Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1}, time.Now())
+	}()
+
+	if code, _, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 200 || hdr.Get("X-Marquire-Cold-Start") != "true" {
+		t.Fatalf("wake: %d %v", code, hdr)
+	}
+}
+
+func TestTheKeyIsTheNarrowestOneTheCallersScopesNeed(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	for _, c := range []struct {
+		scopes []gen.Scope
+		want   string
+	}{
+		{[]gen.Scope{gen.DbRead}, "Bearer " + datakey.Derive("instance-key", datakey.Reader)},
+		{[]gen.Scope{gen.DbRead, gen.DbWrite}, "Bearer " + datakey.Derive("instance-key", datakey.Writer)},
+		{[]gen.Scope{gen.DbRead, gen.DbWrite, gen.DbAdmin}, "Bearer instance-key"},
+		{[]gen.Scope{gen.DbRead, gen.DbAdmin}, "Bearer instance-key"},
+		{[]gen.Scope{gen.DbWrite}, ""}, // may not even read: refused before anything is sent
+	} {
+		before, _ := r.seenCopy()
+		code, _, _ := r.post(r.path("sql"), r.tok(c.scopes...), `{"query":"select 1"}`)
+
+		after, _ := r.seenCopy()
+		if c.want == "" {
+			if code != 403 || len(after) != len(before) {
+				t.Errorf("%q: %d, %d requests reached the instance", c.scopes, code, len(after)-len(before))
+			}
+			continue
+		}
+
+		if code != 200 || len(after) != len(before)+1 || after[len(after)-1].Get("Authorization") != c.want {
+			t.Errorf("%q: %d, authorization %q, want %q", c.scopes, code, after[len(after)-1].Get("Authorization"), c.want)
+		}
+	}
+}
+
+func TestDocumentsCanBeWrittenWithTheWriteScopeAndTheFullKey(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	body := `{"path":"notes/a.md","content":"# A"}`
+
+	// A reader may not, and nothing reaches the instance.
+	if code, _, _ := r.do("PUT", r.path("documents"), r.tok(gen.DbRead), body); code != 403 {
+		t.Fatalf("a reader put a document: %d", code)
+	}
+
+	if code, _, _ := r.do("DELETE", r.path("documents")+"?path=notes/a.md", r.tok(gen.DbRead), ""); code != 403 {
+		t.Fatalf("a reader deleted a document: %d", code)
+	}
+
+	if code, _, _ := r.do("PUT", r.path("documents"), "", body); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+
+	if code, _, _ := r.do("PUT", "/v1/databases/"+ids.New()+"/documents", r.tok(gen.DbWrite), body); code != 404 {
+		t.Fatalf("unknown database: %d", code)
+	}
+
+	if code, _, _ := r.do("PUT", r.path("documents"), ids.New()+":db:write", body); code != 404 {
+		t.Fatalf("another org: %d", code)
+	}
+
+	if seen, _ := r.seenCopy(); len(seen) != 0 {
+		t.Fatalf("%d requests reached the instance", len(seen))
+	}
+
+	code, _, hdr := r.do("PUT", r.path("documents")+"?evil=1", r.tok(gen.DbWrite), body, "Api-Key", "caller")
+	if code != 200 || hdr.Get("X-Upstream-Path") != "/documents?" {
+		t.Fatalf("put: %d %v", code, hdr)
+	}
+
+	code, _, hdr = r.do("DELETE", r.path("documents")+"?path=notes%2Fa%20b.md&evil=1", r.tok(gen.DbWrite), "")
+	if code != 200 || hdr.Get("X-Upstream-Path") != "/documents?path=notes%2Fa+b.md" {
+		t.Fatalf("delete forwards only the path: %d %q", code, hdr.Get("X-Upstream-Path"))
+	}
+
+	seen, bodies := r.seenCopy()
+	if len(seen) != 2 || bodies[0] != body {
+		t.Fatalf("%d requests, bodies %q", len(seen), bodies)
+	}
+
+	for _, h := range seen {
+		// db:write without db:admin gets the writer key, which cannot change schema.
+		if h.Get("Authorization") != "Bearer "+datakey.Derive("instance-key", datakey.Writer) || h.Get("Api-Key") != "" {
+			t.Fatalf("headers sent upstream: %v", h)
+		}
+	}
+	// Other methods are not routes.
+	if code, _, _ := r.do("GET", r.path("documents"), r.tok(gen.DbWrite), ""); code != 405 && code != 404 {
+		t.Fatalf("GET: %d", code)
+	}
+}
+
+func TestTheGatewaySwitchesToTheNewKeyOnlyOnceTheAgentHasApplied(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	r.gw.KeyGrace = time.Minute
+	auth := func() string {
+		before, _ := r.seenCopy()
+		if code, _, _ := r.post(r.path("sql"), r.tok(gen.DbRead, gen.DbWrite, gen.DbAdmin), `{"query":"select 1"}`); code != 200 {
+			t.Fatalf("query: %d", code)
+		}
+
+		after, _ := r.seenCopy()
+		if len(after) != len(before)+1 {
+			t.Fatal("the request did not reach the instance")
+		}
+
+		return after[len(after)-1].Get("Authorization")
+	}
+	report := func(epoch int64) {
+		if err := r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: "running", Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1, ObservedKeyEpoch: epoch}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if auth() != "Bearer instance-key" {
+		t.Fatal("before rotating")
+	}
+
+	staged, err := r.st.BeginKeyRotation(ctx, r.db.ID, "sealed:next-key", false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The agent has not applied the staged key: the instance would refuse it, so keep the old one.
+	r.gw.SweepKeys(ctx)
+
+	if auth() != "Bearer instance-key" {
+		t.Fatal("the gateway switched before the instance accepted the new key")
+	}
+	report(staged.KeyEpoch)
+	r.gw.SweepKeys(ctx)
+
+	if auth() != "Bearer next-key" {
+		t.Fatal("the gateway did not switch once the key was applied")
+	}
+	// A reader gets a key derived from the new one.
+	before, _ := r.seenCopy()
+	r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+
+	after, _ := r.seenCopy()
+	if after[len(before)].Get("Authorization") != "Bearer "+datakey.Derive("next-key", datakey.Reader) {
+		t.Fatal("a reader's key does not follow the rotation")
+	}
+	// The previous key is dropped only after the grace period.
+	r.gw.SweepKeys(ctx)
+
+	if in, _ := r.st.GetInstance(ctx, r.db.ID); in.PrevDataKey == "" {
+		t.Fatal("the previous key was dropped before the grace period")
+	}
+	r.gw.KeyGrace = -time.Minute
+	r.gw.SweepKeys(ctx)
+
+	if in, _ := r.st.GetInstance(ctx, r.db.ID); in.PrevDataKey != "" {
+		t.Fatal("the previous key outlived the grace period")
+	}
+}
+
+// Under load the gateway reuses its connections to a database. If it kept only a few idle ones,
+// every burst would open and close dozens of sockets, and a busy service would run out of local
+// ports ("can't assign requested address") and answer 503. The load test found this at about
+// 5,000 queries a second.
+func TestReusesConnectionsToTheDatabaseUnderConcurrency(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	r.mu.Lock()
+	r.delay = 25 * time.Millisecond // long enough that the 32 requests of a round overlap
+	r.mu.Unlock()
+
+	const workers, rounds = 32, 8
+	for round := 0; round < rounds; round++ {
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+
+				if code, _, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{"query":"SELECT 1"}`); code != 200 {
+					t.Errorf("status %d", code)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// 32 at a time can need 32 connections, once. Eight rounds must not need 8 times that.
+	if n := len(r.peers); n > workers+8 {
+		t.Fatalf("%d connections for %d requests: they are not being reused", n, workers*rounds)
+	}
+}

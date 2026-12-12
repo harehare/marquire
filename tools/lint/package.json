@@ -1,0 +1,9 @@
+{
+  "name": "marquire-lint",
+  "private": true,
+  "description": "Tools for make lint-js. Nothing here is part of Marquire.",
+  "devDependencies": {
+    "@stylistic/eslint-plugin": "6.1.0",
+    "oxlint": "1.97.0"
+  }
+}

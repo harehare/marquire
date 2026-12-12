@@ -1,0 +1,224 @@
+// Package handler implements the control plane API generated from api/openapi.yaml.
+//
+// Infrastructure is reached only through interfaces (store.Store, mail.Mailer, RateLimiter,
+// Clock), so each can be replaced from Config without touching the handlers.
+package handler
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"github.com/getkin/kin-openapi/routers"
+	"github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/auth"
+	"github.com/harehare/marquire/internal/mail"
+	"github.com/harehare/marquire/internal/oauth"
+	"github.com/harehare/marquire/internal/problem"
+	"github.com/harehare/marquire/internal/provision"
+	"github.com/harehare/marquire/internal/ratelimit"
+	"github.com/harehare/marquire/internal/store"
+	"github.com/harehare/marquire/internal/telemetry"
+)
+
+// RateLimiter counts failures per key. The in-memory ratelimit.Limiter satisfies it; a shared
+// implementation (for several control plane processes) can replace it.
+type RateLimiter interface {
+	Allow(key string) (ok bool, retryAfter time.Duration)
+	Fail(key string)
+	Reset(key string)
+}
+
+// Config holds the Server's dependencies. Only Store, Mailer and Hasher are required.
+type Config struct {
+	Store  store.Store
+	Mailer mail.Mailer
+	Hasher *auth.Hasher
+	Sealer *auth.Sealer
+	// Now is the clock; tests inject their own.
+	Now func() time.Time
+	// NewLimiter builds a RateLimiter for max failures per window.
+	NewLimiter         func(max int, window time.Duration) RateLimiter
+	DefaultMqdbVersion string
+	// Issuer is the name authenticator apps show for the TOTP entry.
+	Issuer string
+	Logger *slog.Logger
+	// ExportDir is where backup exports uploaded by agents are kept. Empty disables exports.
+	ExportDir string
+	// AllowPrivateWebhooks lets webhooks use http and local addresses. For development only.
+	AllowPrivateWebhooks bool
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header is believed. Empty
+	// means no header is trusted and the peer address is the client.
+	TrustedProxies []netip.Prefix
+	// Telemetry records metrics and traces; nil means none.
+	Telemetry *telemetry.Telemetry
+	// OAuth lists the identity providers people may sign in with. Signing in with one also needs
+	// PublicURL, this service's address as browsers see it (https://marquire.example.com): the
+	// provider sends the browser back to it, and the console is reached through it.
+	OAuth     []oauth.Provider
+	PublicURL string
+}
+
+type limiters struct {
+	loginEmail, loginIP, signupIP, verifyIP, mfaUser, resendUser RateLimiter
+	// Password reset and change, and invitations.
+	resetIP, resetEmail, confirmIP, pwUser, inviteOrg RateLimiter
+	// Sign-in with a provider: starts and callbacks, and wrong or reused one-time codes.
+	oauthIP, oauthExchangeIP RateLimiter
+}
+
+// Server implements gen.StrictServerInterface.
+type Server struct {
+	cfg    Config
+	router routers.Router
+	lim    limiters
+	status statusCache
+}
+
+// New returns the API's http.Handler.
+func New(cfg Config) (http.Handler, error) {
+	h, _, err := NewWithAuth(cfg)
+	return h, err
+}
+
+// NewWithAuth also returns the Authenticator, so other front doors (the gateway) check tokens
+// exactly as the API does.
+func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
+	if cfg.Store == nil || cfg.Mailer == nil || cfg.Hasher == nil {
+		return nil, nil, errors.New("handler: Store, Mailer and Hasher are required")
+	}
+
+	if cfg.Now == nil {
+		cfg.Now = func() time.Time { return time.Now().UTC() }
+	}
+
+	if cfg.Telemetry == nil {
+		cfg.Telemetry = telemetry.Noop()
+	}
+
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+
+	if cfg.DefaultMqdbVersion == "" {
+		cfg.DefaultMqdbVersion = provision.MinMqdbVersion
+	}
+
+	if cfg.Issuer == "" {
+		cfg.Issuer = "Marquire"
+	}
+
+	if cfg.NewLimiter == nil {
+		now := cfg.Now
+		cfg.NewLimiter = func(max int, window time.Duration) RateLimiter { return ratelimit.New(max, window, now) }
+	}
+
+	if cfg.Sealer == nil {
+		return nil, nil, errors.New("handler: Sealer is required")
+	}
+
+	spec, err := gen.GetSwagger()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	router, err := legacy.NewRouter(spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	s := &Server{cfg: cfg, router: router, lim: limiters{
+		loginEmail: cfg.NewLimiter(5, 15*time.Minute),
+		loginIP:    cfg.NewLimiter(30, 15*time.Minute),
+		signupIP:   cfg.NewLimiter(10, time.Hour),
+		verifyIP:   cfg.NewLimiter(10, 15*time.Minute),
+		mfaUser:    cfg.NewLimiter(5, 15*time.Minute),
+		resendUser: cfg.NewLimiter(3, time.Hour),
+		resetIP:    cfg.NewLimiter(10, time.Hour),
+		resetEmail: cfg.NewLimiter(3, time.Hour),
+		confirmIP:  cfg.NewLimiter(10, 15*time.Minute),
+		pwUser:     cfg.NewLimiter(5, 15*time.Minute),
+		inviteOrg:  cfg.NewLimiter(20, time.Hour),
+
+		oauthIP:         cfg.NewLimiter(40, 15*time.Minute),
+		oauthExchangeIP: cfg.NewLimiter(10, 15*time.Minute),
+	}}
+	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  requestError,
+		ResponseErrorHandlerFunc: responseError(cfg.Logger),
+	})
+	mux := gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{
+		BaseURL:          "/v1",
+		ErrorHandlerFunc: requestError,
+	})
+	routeOf := func(r *http.Request) string {
+		if route, _, err := s.router.FindRoute(r); err == nil {
+			return route.Path
+		}
+
+		return "unmatched"
+	}
+
+	return cfg.Telemetry.HTTPServer(routeOf, s.accessLog(s.secure(mux))), &Authenticator{s: s}, nil
+}
+
+var _ gen.StrictServerInterface = (*Server)(nil)
+
+// Authenticator resolves bearer tokens to callers outside the generated API.
+type Authenticator struct{ s *Server }
+
+// Caller is an authenticated user acting in one org.
+type Caller struct {
+	UserID, OrgID string
+	Role          store.Role
+	Verified      bool
+	p             *principal
+}
+
+// Can reports whether the caller holds scope (token scopes within the role's limit).
+func (c Caller) Can(scope gen.Scope) bool { return c.p.has(scope) }
+
+// CanUseDatabase reports whether the caller's token reaches database id (a limited token does not reach others).
+func (c Caller) CanUseDatabase(id string) bool { return c.p.mayUse(id) }
+
+// Authenticate checks the Authorization header. On failure it has already written the
+// problem+json response and returns false.
+func (a *Authenticator) Authenticate(w http.ResponseWriter, r *http.Request) (Caller, bool) {
+	c, res := a.Resolve(w, r)
+	return c, res == AuthOK
+}
+
+// AuthResult is the outcome of Resolve.
+type AuthResult int
+
+const (
+	AuthOK AuthResult = iota
+	// AuthDenied: the credential is missing or wrong; the response has been written.
+	AuthDenied
+	// AuthUnavailable: the credential could not be checked because the store failed. Nothing
+	// was written, so the caller may fall back to what it remembers, or answer 503 itself.
+	AuthUnavailable
+)
+
+// Resolve is Authenticate that tells a rejected credential from an unreachable store.
+func (a *Authenticator) Resolve(w http.ResponseWriter, r *http.Request) (Caller, AuthResult) {
+	p, e := a.s.authenticate(r)
+	switch {
+	case e == nil:
+		return Caller{UserID: p.UserID, OrgID: p.OrgID, Role: p.Role, Verified: p.Verified, p: p}, AuthOK
+	case e.Status == http.StatusServiceUnavailable:
+		return Caller{}, AuthUnavailable
+	}
+	writeProblem(w, r, e)
+
+	return Caller{}, AuthDenied
+}
+
+// Problem writes an RFC 9457 error in the API's shape.
+func (a *Authenticator) Problem(w http.ResponseWriter, r *http.Request, status int, code problem.Code, title, detail string, retryAfter time.Duration) {
+	e := newError(status, code, title, detail)
+	e.RetryAfter = retryAfter
+	writeProblem(w, r, e)
+}

@@ -1,0 +1,293 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/store"
+	"github.com/harehare/marquire/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// worker converges one instance. It handles one desired state at a time, newest wins.
+type worker struct {
+	a  *Agent
+	id string
+	in chan agentapi.Instance
+
+	claimed bool
+	proc    *proc
+	// epoch is the last key epoch applied: what the instance accepts now, or will at next start.
+	epoch   int64
+	backoff time.Duration
+}
+
+func newWorker(a *Agent, id string) *worker {
+	return &worker{a: a, id: id, in: make(chan agentapi.Instance, 1), backoff: a.RestartBackoff}
+}
+
+// set replaces any desired state not yet picked up.
+func (w *worker) set(it agentapi.Instance) {
+	for {
+		select {
+		case w.in <- it:
+			return
+		default:
+			select {
+			case <-w.in:
+			default:
+			}
+		}
+	}
+}
+
+func (w *worker) log() interface {
+	Info(string, ...any)
+	Warn(string, ...any)
+	Error(string, ...any)
+} {
+	return w.a.Log.With("instance", w.id)
+}
+
+func (w *worker) loop(ctx context.Context) {
+	defer w.stop()
+	var cur agentapi.Instance
+	var retry <-chan time.Time
+
+	tick := time.NewTicker(w.a.measureEvery())
+	defer tick.Stop()
+
+	for {
+		var exited <-chan struct{}
+		if w.proc != nil {
+			exited = w.proc.done
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case it := <-w.in:
+			cur, retry = it, nil
+			if cur.Run == "forgotten" {
+				return
+			}
+
+			var done bool
+			if retry, done = w.converge(ctx, cur); done {
+				return
+			}
+		case <-exited:
+			// The process died while we wanted it running (or stopped it ourselves: then proc is nil).
+			p := w.proc
+			w.proc = nil
+			w.a.Tel.M.AgentProcessRestarts.Add(ctx, 1)
+			msg := fmt.Sprintf("mq-db exited: %v; %s", p.exitErr(), p.tail.String())
+			w.log().Warn("process exited", "message", msg)
+			w.report(ctx, cur, store.PhaseFailed, "", msg)
+
+			if time.Since(p.started) > 30*time.Second {
+				w.backoff = w.a.RestartBackoff
+			}
+			retry = time.After(w.backoff)
+			w.backoff = min(w.backoff*2, 30*time.Second)
+		case <-tick.C:
+			// Only while a process runs for the spec we last converged to.
+			if w.proc != nil && cur.Run == store.RunRunning {
+				if b, d, err := w.proc.measure(); err != nil {
+					w.log().Info("cannot measure", "error", err)
+				} else {
+					w.report(ctx, cur, store.PhaseRunning, w.proc.addr, "", func(r *agentapi.Report) { r.StoreBytes, r.Documents = &b, &d })
+				}
+			}
+		case <-retry:
+			var done bool
+			if retry, done = w.converge(ctx, cur); done {
+				return
+			}
+		}
+	}
+}
+
+func (w *worker) report(ctx context.Context, in agentapi.Instance, phase store.InstancePhase, addr, msg string, extra ...func(*agentapi.Report)) bool {
+	rep := agentapi.Report{Agent: w.a.ID, ObservedGeneration: in.Generation, ObservedKeyEpoch: w.epoch, Phase: phase, Addr: addr, Message: msg}
+	for _, f := range extra {
+		f(&rep)
+	}
+
+	err := w.a.Control.Report(ctx, w.id, rep)
+	if err != nil && ctx.Err() == nil {
+		w.log().Warn("report failed", "phase", phase, "error", err)
+	}
+
+	return err == nil
+}
+
+// converge makes reality match in. It returns a retry channel when it should be tried again
+// later, and done when the worker has nothing left to do.
+func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-chan time.Time, done bool) {
+	// Continue the trace of the job that wrote this spec.
+	ctx, span := w.a.Tel.Tracer.Start(telemetry.WithTraceparent(ctx, in.Traceparent), "agent converge",
+		trace.WithAttributes(attribute.String("instance.run", string(in.Run))))
+	defer span.End()
+	later := func(d time.Duration) <-chan time.Time { return time.After(d) }
+
+	if in.Run == store.RunAbsent {
+		w.stop()
+
+		if err := os.RemoveAll(w.a.instDir(w.id)); err != nil {
+			w.log().Error("cannot remove data", "error", err)
+			return later(5 * time.Second), false
+		}
+		w.a.release(w.id)
+
+		if !w.report(ctx, in, store.PhaseAbsent, "", "") {
+			return later(5 * time.Second), false
+		}
+
+		return nil, true
+	}
+
+	if !w.claimed {
+		if !w.a.reserve(w.id) {
+			w.log().Info("at capacity, leaving it for another agent", "max_databases", w.a.MaxDatabases)
+			return later(10 * time.Second), false
+		}
+
+		switch err := w.a.Control.Claim(ctx, w.a.ID, w.id); {
+		case err == nil:
+			w.claimed = true
+		case errors.Is(err, agentapi.ErrConflict), errors.Is(err, agentapi.ErrGone):
+			w.a.release(w.id)
+			w.log().Info("not ours", "reason", err)
+
+			return nil, true
+		default:
+			w.a.release(w.id)
+			return later(2 * time.Second), false
+		}
+	}
+
+	bin, ok := w.a.Binaries[in.MqdbVersion]
+	if !ok {
+		w.report(ctx, in, store.PhaseFailed, "", fmt.Sprintf("mq-db %s is not installed on agent %s", in.MqdbVersion, w.a.ID))
+		return later(30 * time.Second), false
+	}
+
+	if err := w.a.initStore(ctx, bin, w.a.instDir(w.id)); err != nil {
+		w.report(ctx, in, store.PhaseFailed, "", "cannot create the store: "+err.Error())
+		return later(30 * time.Second), false
+	}
+
+	if in.Run == store.RunStopped {
+		w.epoch = in.KeyEpoch // no process: the keys file is written at the next start
+		w.stop()
+		w.report(ctx, in, store.PhaseStopped, "", "")
+
+		return nil, false
+	}
+
+	spec := specKey(in)
+	if w.proc != nil && w.proc.spec == spec {
+		if keysFingerprint(in) != w.proc.fp {
+			// Only the keys changed: reload them in place, so rotating a key interrupts no query.
+			if err := w.proc.reloadKeys(w.a.instDir(w.id), in, w.a.KeyReloadTimeout); err != nil {
+				w.log().Warn("cannot reload keys in place; restarting", "error", err)
+				w.stop()
+			} else {
+				w.epoch = in.KeyEpoch
+			}
+		} else {
+			w.epoch = in.KeyEpoch
+		}
+
+		if w.proc != nil {
+			w.report(ctx, in, store.PhaseRunning, w.proc.addr, "") // same spec: only the generation moved
+			return nil, false
+		}
+	}
+	w.stop()
+	w.report(ctx, in, store.PhaseStarting, "", "")
+	var last error
+
+	for attempt := 1; attempt <= 3 && ctx.Err() == nil; attempt++ {
+		p, err := start(ctx, w.a, bin, in)
+		if err == nil {
+			w.proc = p
+			w.epoch = in.KeyEpoch
+			w.backoff = w.a.RestartBackoff
+			w.report(ctx, in, store.PhaseRunning, p.addr, "")
+
+			return nil, false
+		}
+		last = err
+		w.log().Warn("start failed", "attempt", attempt, "error", err)
+	}
+	w.report(ctx, in, store.PhaseFailed, "", "cannot start mq-db: "+fmt.Sprint(last))
+	d := w.backoff
+	w.backoff = min(w.backoff*2, 30*time.Second)
+
+	return later(d), false
+}
+
+// specKey identifies what the running process was started with; a change means a restart.
+func specKey(in agentapi.Instance) string {
+	b, _ := json.Marshal(struct {
+		V string
+		C any
+	}{in.MqdbVersion, in.Config})
+
+	return string(b)
+}
+
+func (w *worker) stop() {
+	if w.proc == nil {
+		return
+	}
+	p := w.proc
+	w.proc = nil
+	p.terminate(w.a.StopTimeout)
+	_ = os.Remove(filepath.Join(w.a.instDir(w.id), "pid"))
+}
+
+// initStore creates the instance's store if it does not exist yet: an empty one, from an empty
+// directory, with its write-ahead log on so backups can be restored to a point in time.
+func (a *Agent) initStore(ctx context.Context, bin, dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	storePath := filepath.Join(dir, "store.mq-db")
+	if _, err := os.Stat(storePath); err == nil {
+		return nil
+	}
+
+	empty := filepath.Join(dir, "empty")
+	if err := os.MkdirAll(empty, 0o700); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "index", "-o", storePath, "empty")
+	cmd.Dir = dir
+
+	cmd.Env = minimalEnv(dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		_ = os.Remove(storePath)
+		return fmt.Errorf("%w: %s", err, out)
+	}
+
+	if err := a.enableWAL(ctx, bin, dir); err != nil {
+		a.Log.Warn("new store has no write-ahead log", "dir", dir, "error", err)
+	}
+
+	return nil
+}

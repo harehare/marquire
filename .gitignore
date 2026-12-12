@@ -1,0 +1,13 @@
+/bin/
+/marquire-data/
+*.db
+*.db-wal
+*.db-shm
+.env
+/docs/book/
+.DS_Store
+
+# The console: build output (embedded by the Go binary) and Node dependencies.
+/internal/console/web/*
+!/internal/console/web/.gitkeep
+node_modules/

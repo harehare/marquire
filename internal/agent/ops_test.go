@@ -1,0 +1,260 @@
+package agent_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/store"
+)
+
+func (r *rig) op(kind store.InstanceOpKind, db, src, backup string) store.InstanceOp {
+	r.t.Helper()
+
+	op, err := r.st.PutOp(context.Background(), store.InstanceOp{ID: ids.New(), Kind: kind, AgentID: "a1", DatabaseID: db,
+		SourceDatabaseID: src, BackupID: backup, MqdbVersion: "0.4.2", CreatedAt: time.Now()})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	return op
+}
+
+func (r *rig) untilOp(kind store.InstanceOpKind, db, backup string, states ...store.InstanceOpState) store.InstanceOp {
+	r.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+
+	var op store.InstanceOp
+	for time.Now().Before(deadline) {
+		op, _ = r.st.GetOp(context.Background(), kind, db, backup)
+		for _, s := range states {
+			if op.State == s {
+				return op
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	r.t.Fatalf("timed out waiting for %s %v; op is %+v", kind, states, op)
+
+	return op
+}
+
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+func TestABackupIsTakenOnTheHostAndReported(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("running", 1, store.DatabaseConfig{})
+	r.until(in.DatabaseID, "running", phase("running"))
+
+	r.op("backup", in.DatabaseID, "", "b1")
+
+	op := r.untilOp("backup", in.DatabaseID, "b1", "succeeded", "failed", "rejected")
+	if op.State != "succeeded" || op.Bytes <= 0 {
+		t.Fatalf("%+v", op)
+	}
+
+	dir := filepath.Join(r.dir, "backups", in.DatabaseID, "b1")
+	if !exists(filepath.Join(dir, "base-1-g1.mq-db")) || !exists(dir+".done") {
+		t.Fatalf("backup directory is incomplete: %v", dir)
+	}
+	// The store of a new instance has its write-ahead log on, so backups can be restored to a time.
+	if !exists(filepath.Join(r.dir, in.DatabaseID, "store.mq-db.wal")) {
+		t.Fatal("the write-ahead log was not enabled")
+	}
+}
+
+func TestABackupOfAStoreThisHostLacksIsRejectedAndAFailureIsRetried(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	r.op("backup", "no-such-database", "", "b1")
+
+	if op := r.untilOp("backup", "no-such-database", "b1", "rejected", "succeeded"); op.State != "rejected" || !strings.Contains(op.Message, "no store") {
+		t.Fatalf("%+v", op)
+	}
+
+	in := r.put("running", 1, store.DatabaseConfig{})
+	r.until(in.DatabaseID, "running", phase("running"))
+
+	fail := filepath.Join(r.dir, in.DatabaseID, "backup-fails")
+	if err := os.WriteFile(fail, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.op("backup", in.DatabaseID, "", "b2")
+
+	op := r.untilOp("backup", in.DatabaseID, "b2", "failed", "succeeded")
+	if op.State != "failed" || !strings.Contains(op.Message, "simulated backup failure") {
+		t.Fatalf("%+v", op)
+	}
+
+	if exists(filepath.Join(r.dir, "backups", in.DatabaseID, "b2")) {
+		t.Fatal("a failed backup left a directory that could be mistaken for one")
+	}
+	// Asking again after the cause is gone makes it run again.
+	_ = os.Remove(fail)
+	r.op("backup", in.DatabaseID, "", "b2")
+
+	if op := r.untilOp("backup", in.DatabaseID, "b2", "succeeded"); op.Bytes <= 0 {
+		t.Fatalf("%+v", op)
+	}
+}
+
+func TestARestoreBuildsTheNewStoreAndTheInstanceThenOpensIt(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	src := r.put("running", 1, store.DatabaseConfig{})
+	r.until(src.DatabaseID, "running", phase("running"))
+
+	srcStore := filepath.Join(r.dir, src.DatabaseID, "store.mq-db")
+	if err := os.WriteFile(srcStore, []byte("the data of the source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.op("backup", src.DatabaseID, "", "b1")
+	r.untilOp("backup", src.DatabaseID, "b1", "succeeded")
+	// Changes after the backup are not in the restored database.
+	if err := os.WriteFile(srcStore, []byte("changed later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := ids.New()
+	r.op("restore", dst, src.DatabaseID, "b1")
+
+	if op := r.untilOp("restore", dst, "b1", "succeeded", "failed", "rejected"); op.State != "succeeded" {
+		t.Fatalf("%+v", op)
+	}
+
+	dstStore := filepath.Join(r.dir, dst, "store.mq-db")
+	if b, _ := os.ReadFile(dstStore); string(b) != "the data of the source" {
+		t.Fatalf("restored store: %q", b)
+	}
+
+	if !exists(dstStore + ".wal") {
+		t.Fatal("the restored store has no write-ahead log")
+	}
+
+	// The instance, created afterwards, runs on that store and does not replace it.
+	now := time.Now()
+	if err := r.st.PutInstance(context.Background(), store.Instance{DatabaseID: dst, OrgID: ids.New(), MqdbVersion: "0.4.2", Generation: 1,
+		DataKey: "key-" + ids.Random(8), Run: "running", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	r.until(dst, "running", phase("running"))
+
+	if b, _ := os.ReadFile(dstStore); string(b) != "the data of the source" {
+		t.Fatalf("the instance replaced the restored store: %q", b)
+	}
+}
+
+func TestARestoreOfABackupThisHostLacksIsRejectedAndLeavesNothing(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	dst := ids.New()
+	r.op("restore", dst, "some-database", "missing")
+
+	if op := r.untilOp("restore", dst, "missing", "rejected", "succeeded"); op.State != "rejected" || !strings.Contains(op.Message, "no such backup") {
+		t.Fatalf("%+v", op)
+	}
+
+	if exists(filepath.Join(r.dir, dst)) {
+		t.Fatal("a rejected restore created the database's directory")
+	}
+}
+
+func TestDeletingABackupRemovesItFromTheHost(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("running", 1, store.DatabaseConfig{})
+	r.until(in.DatabaseID, "running", phase("running"))
+	r.op("backup", in.DatabaseID, "", "b1")
+	r.untilOp("backup", in.DatabaseID, "b1", "succeeded")
+	dir := filepath.Join(r.dir, "backups", in.DatabaseID, "b1")
+
+	r.op("delete_backup", in.DatabaseID, "", "b1")
+	r.untilOp("delete_backup", in.DatabaseID, "b1", "succeeded")
+
+	if exists(dir) || exists(dir+".done") {
+		t.Fatal("the backup is still on the host")
+	}
+}
+
+func TestAnOpIsRunOnceWhileItIsPendingAndSurvivesTheAgentRestarting(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("running", 1, store.DatabaseConfig{})
+	r.until(in.DatabaseID, "running", phase("running"))
+	r.shutdown() // the agent is down when the op is asked for
+
+	op := r.op("backup", in.DatabaseID, "", "b1")
+	if got, _ := r.st.GetOp(context.Background(), "backup", in.DatabaseID, "b1"); got.State != "pending" {
+		t.Fatalf("%+v", got)
+	}
+	r.start("a1", bins(t))
+
+	if got := r.untilOp("backup", in.DatabaseID, "b1", "succeeded"); got.ID != op.ID {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestTheLogIsArchivedIntoEachBackupOfARunningDatabaseUntilItIsDeleted(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("running", 1, store.DatabaseConfig{})
+	r.until(in.DatabaseID, "running", phase("running"))
+	r.op("backup", in.DatabaseID, "", "b1")
+	r.untilOp("backup", in.DatabaseID, "b1", "succeeded")
+	dir := filepath.Join(r.dir, "backups", in.DatabaseID, "b1")
+	archived := func() int {
+		b, _ := os.ReadFile(filepath.Join(dir, "archived"))
+		return strings.Count(string(b), "x")
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for archived() < 3 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	if archived() < 3 {
+		t.Fatalf("the log was archived %d times", archived())
+	}
+
+	r.op("delete_backup", in.DatabaseID, "", "b1")
+	r.untilOp("delete_backup", in.DatabaseID, "b1", "succeeded")
+	time.Sleep(300 * time.Millisecond) // several archive passes
+
+	if exists(dir) {
+		t.Fatal("archiving brought a deleted backup back")
+	}
+}
+
+func TestARestoreToATimeIsPassedOnAndATimeBeforeTheBackupIsRejected(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	src := r.put("running", 1, store.DatabaseConfig{})
+	r.until(src.DatabaseID, "running", phase("running"))
+	r.op("backup", src.DatabaseID, "", "b1")
+	r.untilOp("backup", src.DatabaseID, "b1", "succeeded")
+
+	at := "2026-12-06T09:05:03.250Z"
+	dst := ids.New()
+	r.op("restore", dst, src.DatabaseID, "b1")
+	r.untilOp("restore", dst, "b1", "succeeded")
+	// ToTime is part of the op, so ask with it set.
+	timed, err := r.st.PutOp(context.Background(), store.InstanceOp{ID: ids.New(), Kind: "restore", AgentID: "a1", DatabaseID: ids.New(),
+		SourceDatabaseID: src.DatabaseID, BackupID: "b1", ToTime: at, MqdbVersion: "0.4.2", CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.untilOp("restore", timed.DatabaseID, "b1", "succeeded")
+
+	if b, _ := os.ReadFile(filepath.Join(r.dir, timed.DatabaseID, "store.mq-db.to-time")); string(b) != at {
+		t.Fatalf("mq-db restore was not given the time: %q", b)
+	}
+
+	if exists(filepath.Join(r.dir, dst, "store.mq-db.to-time")) {
+		t.Fatal("a restore without a time was given one")
+	}
+
+	early, _ := r.st.PutOp(context.Background(), store.InstanceOp{ID: ids.New(), Kind: "restore", AgentID: "a1", DatabaseID: ids.New(),
+		SourceDatabaseID: src.DatabaseID, BackupID: "b1", ToTime: "2000-01-01T00:00:00.000Z", MqdbVersion: "0.4.2", CreatedAt: time.Now()})
+
+	got := r.untilOp("restore", early.DatabaseID, "b1", "rejected", "failed", "succeeded")
+	if got.State != "rejected" || !strings.Contains(got.Message, "before the backup was taken") {
+		t.Fatalf("%+v", got)
+	}
+}

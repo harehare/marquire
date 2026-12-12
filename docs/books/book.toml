@@ -1,0 +1,19 @@
+[book]
+authors = ["Takahiro Sato"]
+description = "Marquire documentation: serverless mq-db, managed. Create a database, upload Markdown and query it with SQL."
+language = "en"
+src = "src"
+title = "Marquire - serverless mq-db, managed"
+
+[output.html]
+additional-css = ["theme/custom.css"]
+default-theme = "coal"
+git-repository-url = "https://github.com/harehare/marquire"
+no-section-label = true
+preferred-dark-theme = "coal"
+site-url = "/book"
+smart-punctuation = true
+
+[output.html.fold]
+enable = true
+level = 1

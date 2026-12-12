@@ -1,0 +1,94 @@
+// Package provision is the infrastructure layer the job executor drives: whatever actually
+// creates a database's compute and storage. The control plane knows only this interface.
+package provision
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"github.com/harehare/marquire/internal/store"
+)
+
+// MinMqdbVersion is the oldest mq-db Marquire can run, and the version a new database gets when
+// the control plane has no mq-db of its own to ask. 0.5 is the first release whose `serve` takes
+// --writable and --keys-file (how the data keys reach a database without appearing on a command
+// line) and that has the backup and restore commands.
+const MinMqdbVersion = "0.5.0"
+
+// ErrPermanent marks an error that retrying cannot fix (bad spec, quota at the provider).
+// Wrap it with %w; the executor then stops retrying and compensates.
+var ErrPermanent = errors.New("permanent failure")
+
+// Spec is the desired state of one database as the provisioner needs it.
+type Spec struct {
+	ID          string
+	OrgID       string
+	MqdbVersion string
+	Config      store.DatabaseConfig
+	Generation  int64
+}
+
+// Provisioner creates and removes the data plane. Every method must be idempotent: the
+// executor re-runs a step after a crash, a lost lease or a retry.
+type Provisioner interface {
+	// Ensure makes the database exist and match the spec (create or converge).
+	Ensure(ctx context.Context, s Spec) error
+	// Ready waits (briefly) until the database has accepted a spec at least as new as generation
+	// and is serving or intentionally stopped, then returns the generation it reports as applied
+	// (what an agent reports as observedGeneration). It returns an error if that does not happen.
+	Ready(ctx context.Context, id string, generation int64) (int64, error)
+	// Destroy removes the database and its data. Destroying a missing database succeeds.
+	Destroy(ctx context.Context, id string) error
+	// Backup takes a backup and returns its size in bytes.
+	Backup(ctx context.Context, dbID, backupID string) (int64, error)
+	// Restore makes the database s exist with the contents of a backup of srcDB. It never
+	// changes srcDB. A missing backup is a permanent error. A non-empty toTime (RFC 3339) is the
+	// point in time to restore to; otherwise the latest the backup's log reaches.
+	Restore(ctx context.Context, s Spec, srcDB, backupID, toTime string) error
+	// DeleteBackup removes a backup; a missing backup succeeds.
+	DeleteBackup(ctx context.Context, dbID, backupID string) error
+}
+
+// Deps are what a provisioner may need from the control plane. Local ones ignore them.
+type Deps struct {
+	Store store.Store
+	// Seal and Unseal protect secrets (instance keys) at rest.
+	Seal, Unseal func(string) (string, error)
+	Log          *slog.Logger
+}
+
+// Opener builds a Provisioner from the part of the URL after the scheme.
+type Opener func(rest string, d Deps) (Provisioner, error)
+
+var (
+	mu      sync.RWMutex
+	openers = map[string]Opener{}
+)
+
+// Register makes a provisioner selectable by URL scheme. Call it from init.
+func Register(scheme string, o Opener) {
+	mu.Lock()
+	defer mu.Unlock()
+	openers[scheme] = o
+}
+
+// Open builds the provisioner named by a URL such as fake:/var/lib/marquire/plane.
+func Open(url string, d Deps) (Provisioner, error) {
+	scheme, rest, ok := strings.Cut(url, ":")
+	if !ok {
+		return nil, fmt.Errorf("provisioner url %q has no scheme", url)
+	}
+	mu.RLock()
+	o := openers[scheme]
+	mu.RUnlock()
+
+	if o == nil {
+		return nil, fmt.Errorf("unknown provisioner scheme %q", scheme)
+	}
+
+	return o(rest, d)
+}

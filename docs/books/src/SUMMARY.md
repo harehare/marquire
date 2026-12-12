@@ -1,0 +1,17 @@
+# Summary
+
+- [Introduction](index.md)
+- [Getting Started](start/index.md)
+  - [Install](start/install.md)
+  - [Quick Start](start/quick-start.md)
+  - [Command Line](start/cli.md)
+- [Guides](guides/index.md)
+  - [Tokens and Scopes](guides/tokens.md)
+  - [Web console](guides/console.md)
+  - [HTTP API and Clients](guides/api.md)
+  - [MCP Server](guides/mcp.md)
+  - [Webhooks](guides/webhooks.md)
+- [Reference](reference/index.md)
+  - [Configuration](reference/configuration.md)
+  - [Plan Limits](reference/limits.md)
+  - [Operating](reference/operating.md)

@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <title>Marquire – serverless mq-db, managed</title>
+    <meta
+      name="description"
+      content="Query your Markdown with SQL. Marquire is serverless mq-db: use the hosted service or run it yourself. Idle databases scale to zero."
+    />
+    <!-- Set canonical, og:url and absolute image URLs once the site has a domain. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Marquire" />
+    <meta property="og:title" content="Marquire – serverless mq-db, managed" />
+    <meta property="og:description" content="Upload Markdown, query it with SQL. Hosted or self-hosted." />
+    <meta property="og:image" content="./assets/ogp.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0d1220" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      const c = (v) => `rgb(var(${v}) / <alpha-value>)`;
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              base: c("--c-base"), surface: c("--c-surface"), raised: c("--c-raised"), line: c("--c-line"),
+              ink: c("--c-ink"), "ink-dim": c("--c-ink-dim"), "ink-faint": c("--c-ink-faint"),
+              accent: c("--c-accent"), "accent-hover": c("--c-accent-hover"),
+            },
+            fontFamily: {
+              headline: ["Space Grotesk", "sans-serif"],
+              body: ["Inter", "sans-serif"],
+              mono: ["JetBrains Mono", "monospace"],
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      :root {
+        --c-base: 13 18 32; --c-surface: 20 27 45; --c-raised: 26 35 56; --c-line: 39 49 74;
+        --c-ink: 244 244 245; --c-ink-dim: 165 173 194; --c-ink-faint: 115 124 148;
+        --c-accent: 249 115 22; --c-accent-hover: 251 146 60;
+        color-scheme: dark;
+      }
+      html { scroll-behavior: smooth; }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+      ::selection { background: rgb(var(--c-accent)); color: #0d1220; }
+      :focus-visible { outline: 2px solid rgb(var(--c-accent)); outline-offset: 2px; }
+      pre { overflow-x: auto; }
+      .s { color: #86d6aa; }
+      .c { color: rgb(var(--c-ink-faint)); }
+      .p { color: rgb(var(--c-accent)); user-select: none; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body class="bg-base text-ink font-body antialiased">
+    <nav class="sticky top-0 z-50 border-b border-line bg-base/90 backdrop-blur-md">
+      <div class="max-w-[1200px] mx-auto px-6 h-14 flex items-center justify-between">
+        <a href="#" class="flex items-center gap-2.5">
+          <img src="./assets/logo.svg" alt="" class="h-7 w-7" />
+          <span class="text-lg font-bold tracking-tight font-headline">Marquire</span>
+        </a>
+        <div class="hidden md:flex gap-7 text-sm text-ink-dim">
+          <a class="hover:text-ink" href="#uses">What you can ask</a>
+          <a class="hover:text-ink" href="#connect">Connect</a>
+          <a class="hover:text-ink" href="#plans">Hosted or self-hosted</a>
+          <a class="hover:text-ink" href="#faq">FAQ</a>
+        </div>
+        <div class="flex items-center gap-5 text-sm">
+          <a href="./book/" class="text-ink-dim hover:text-ink">Docs</a>
+          <a href="https://github.com/harehare/marquire" class="px-3 py-1.5 border border-line hover:border-accent hover:text-accent">GitHub</a>
+        </div>
+      </div>
+    </nav>
+
+    <main>
+      <section class="border-b border-line">
+        <div class="max-w-[1200px] mx-auto px-6 pt-16 pb-20 lg:pt-24 grid lg:grid-cols-[1fr_1.1fr] gap-14 items-center">
+          <div class="min-w-0">
+            <h1 class="text-5xl sm:text-6xl font-headline font-bold tracking-tight leading-[1.05] mb-6 text-balance">Query your Markdown with SQL.</h1>
+            <p class="text-lg text-ink-dim max-w-xl mb-9 leading-relaxed">
+              Marquire is serverless <a href="https://github.com/harehare/mq-db" class="text-accent hover:underline">mq-db</a>, managed.
+              Upload your notes, docs or runbooks and ask them questions. Use the hosted service, or
+              run the same open source code yourself.
+            </p>
+            <div class="flex flex-wrap gap-3 text-sm font-semibold">
+              <a data-app hidden class="px-7 py-3 bg-accent text-[#0d1220] border border-accent hover:bg-accent-hover hover:border-accent-hover">Start free</a>
+              <a href="./book/start/quick-start.html" class="px-7 py-3 bg-surface border border-line hover:border-accent hover:text-accent">Run it yourself</a>
+              <a href="https://github.com/harehare/marquire" class="px-7 py-3 bg-surface border border-line hover:border-accent hover:text-accent">View on GitHub</a>
+            </div>
+            <p class="text-sm text-ink-faint mt-6"><span data-no-app>The hosted service is not open yet. </span>Under active development, so the API may change.</p>
+          </div>
+
+          <div class="min-w-0 border border-line bg-surface">
+            <pre class="p-5 text-xs sm:text-[13px] font-mono leading-relaxed" aria-label="Terminal session: create a database, upload Markdown and query it"><span class="p">$ </span>marquire db create docs
+<span class="p">$ </span>marquire upload docs ./notes
+imported 2 documents
+<span class="p">$ </span>marquire query docs <span class="s">"SELECT d.path, b.content
+    FROM blocks b JOIN documents d ON d.id = b.document_id
+    WHERE b.block_type = 'heading' AND b.depth = 2
+    ORDER BY d.path, b.pre"</span>
+[
+  { "content": "Rollback",  "path": "deploy.md" },
+  { "content": "Checks",    "path": "deploy.md" },
+  { "content": "First day", "path": "onboarding.md" }
+]
+<span class="p">$ </span>marquire search docs rollback
+deploy.md  [heading]  Rollback</pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="uses" class="scroll-mt-14 border-b border-line py-20">
+        <div class="max-w-[1200px] mx-auto px-6">
+          <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Ask your documents real questions</h2>
+          <p class="text-ink-dim max-w-2xl mb-10 leading-relaxed">
+            Every file is a row, and so is every heading, paragraph and code block in it.
+          </p>
+          <div class="grid lg:grid-cols-3 gap-5">
+            <div class="min-w-0 border border-line bg-surface">
+              <div class="p-5 border-b border-line">
+                <h3 class="font-headline font-semibold text-lg mb-1.5">Which runbooks lack a rollback?</h3>
+                <p class="text-sm text-ink-dim">Find the gaps before an incident does.</p>
+              </div>
+              <pre class="p-5 text-xs font-mono leading-relaxed">SELECT path FROM documents
+WHERE path LIKE <span class="s">'%runbooks/%'</span>
+  AND id NOT IN (
+    SELECT document_id FROM blocks
+    WHERE block_type = <span class="s">'heading'</span>
+      AND content = <span class="s">'Rollback'</span>)</pre>
+            </div>
+            <div class="min-w-0 border border-line bg-surface">
+              <div class="p-5 border-b border-line">
+                <h3 class="font-headline font-semibold text-lg mb-1.5">What code is in these docs?</h3>
+                <p class="text-sm text-ink-dim">Count code blocks by language.</p>
+              </div>
+              <pre class="p-5 text-xs font-mono leading-relaxed">SELECT lang, count(*) AS n
+FROM blocks
+WHERE block_type = <span class="s">'code'</span>
+GROUP BY lang
+ORDER BY n DESC</pre>
+            </div>
+            <div class="min-w-0 border border-line bg-surface">
+              <div class="p-5 border-b border-line">
+                <h3 class="font-headline font-semibold text-lg mb-1.5">Where do we mention on-call?</h3>
+                <p class="text-sm text-ink-dim">Full-text search, best match first.</p>
+              </div>
+              <pre class="p-5 text-xs font-mono leading-relaxed">SELECT d.path, b.content,
+  bm25(b.content, <span class="s">'on-call'</span>) AS score
+FROM blocks b
+JOIN documents d ON d.id = b.document_id
+WHERE match(b.content, <span class="s">'on-call'</span>)
+ORDER BY score DESC LIMIT 5</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="sleep" class="scroll-mt-14 border-b border-line py-20">
+        <div class="max-w-[1200px] mx-auto px-6">
+          <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Asleep until you ask</h2>
+          <p class="text-ink-dim max-w-2xl mb-12 leading-relaxed">
+            An idle database has no running process. The next query starts it, waits and answers,
+            so your code does not change.
+          </p>
+          <ol class="grid md:grid-cols-4 gap-px bg-line border border-line">
+            <li class="bg-base p-6">
+              <div class="h-1 bg-line mb-5"></div>
+              <h3 class="font-headline font-semibold text-lg mb-2">Stopped</h3>
+              <p class="text-sm text-ink-dim leading-relaxed">The store stays on disk. No process is running.</p>
+            </li>
+            <li class="bg-base p-6">
+              <div class="h-1 bg-accent/45 mb-5"></div>
+              <h3 class="font-headline font-semibold text-lg mb-2">A query arrives</h3>
+              <p class="text-sm text-ink-dim leading-relaxed">Marquire starts the database and holds the request, for up to 30 seconds.</p>
+            </li>
+            <li class="bg-base p-6">
+              <div class="h-1 bg-accent mb-5"></div>
+              <h3 class="font-headline font-semibold text-lg mb-2">Ready</h3>
+              <p class="text-sm text-ink-dim leading-relaxed">You get the rows. This first response says it was a cold start.</p>
+            </li>
+            <li class="bg-base p-6">
+              <div class="h-1 bg-line mb-5"></div>
+              <h3 class="font-headline font-semibold text-lg mb-2">Quiet again</h3>
+              <p class="text-sm text-ink-dim leading-relaxed">After five minutes without queries (configurable) it stops.</p>
+            </li>
+          </ol>
+          <pre class="mt-6 border border-line bg-surface p-5 text-xs sm:text-[13px] font-mono leading-relaxed"><span class="p">$ </span>curl -si -X POST $URL/v1/databases/$DB_ID/sql -H "authorization: Bearer $TOKEN" \
+    -H 'content-type: application/json' -d <span class="s">'{"query":"SELECT path FROM documents ORDER BY path"}'</span>
+HTTP/1.1 200 OK
+Content-Type: application/json
+<span class="text-accent font-bold">X-Marquire-Cold-Start: true</span>
+
+[{"path":"deploy.md"},{"path":"onboarding.md"}]</pre>
+        </div>
+      </section>
+
+      <section id="connect" class="scroll-mt-14 border-b border-line py-20 bg-surface/40">
+        <div class="max-w-[1200px] mx-auto px-6 grid lg:grid-cols-[1fr_1.4fr] gap-12">
+          <div>
+            <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Use it from your code, or your assistant</h2>
+            <p class="text-ink-dim leading-relaxed">
+              A REST API with an OpenAPI document, clients for TypeScript and Go, and an MCP server
+              that is read-only unless you say otherwise.
+            </p>
+          </div>
+          <div class="min-w-0 border border-line bg-base" data-tabs>
+            <div class="flex border-b border-line text-sm" role="tablist">
+              <button role="tab" aria-selected="true" aria-controls="ts" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">TypeScript</button>
+              <button role="tab" aria-selected="false" aria-controls="go" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">Go</button>
+              <button role="tab" aria-selected="false" aria-controls="mcp" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">MCP</button>
+            </div>
+            <pre id="ts" role="tabpanel" class="p-5 text-xs sm:text-[13px] font-mono leading-relaxed">import { Marquire } from <span class="s">"@marquire/client"</span>;
+
+const c = new Marquire({ baseUrl: <span class="s">"https://marquire.example.com"</span>, token });
+const db = await c.createDatabase(<span class="s">"notes"</span>);
+await c.putDocument(db.id, <span class="s">"hello.md"</span>, <span class="s">"# Hello"</span>);
+console.log(await c.sql(db.id, <span class="s">"SELECT path FROM documents"</span>));</pre>
+            <pre id="go" role="tabpanel" hidden class="p-5 text-xs sm:text-[13px] font-mono leading-relaxed">import <span class="s">"github.com/harehare/marquire/client"</span>
+
+c := client.New(<span class="s">"https://marquire.example.com"</span>, token)
+db, err := c.CreateDatabase(ctx, <span class="s">"notes"</span>)
+<span class="c">// handle err</span>
+err = c.PutDocument(ctx, db.ID, <span class="s">"hello.md"</span>, <span class="s">"# Hello"</span>)
+rows, err := c.SQL(ctx, db.ID, <span class="s">"SELECT path FROM documents"</span>)</pre>
+            <pre id="mcp" role="tabpanel" hidden class="p-5 text-xs sm:text-[13px] font-mono leading-relaxed"><span class="c"># Claude Code: search and read the "notes" database</span>
+claude mcp add marquire -- marquire mcp -db notes</pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="scroll-mt-14 border-b border-line py-20">
+        <div class="max-w-[1200px] mx-auto px-6">
+          <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-10">Ready to share with a team</h2>
+          <dl class="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-10">
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Organizations</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">Invitations by email, roles, TOTP, and sign-in with GitHub or Google.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Scoped tokens</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">Read, write or admin, optionally limited to chosen databases, with an expiry.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Web console</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">See what your documents hold, browse and preview them, and run SQL with completion and sortable results.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Backups</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">Restore into a new database, or download a copy that mq-db can read.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Usage and quotas</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">Monthly query counts and sizes, with email warnings at 80% and 100%.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Webhooks</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">Signed, retried events when an operation finishes or a member joins.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Audit log</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">A tamper-evident hash chain you can verify.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Status page</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">A public page that shows whether the service is working.</dd>
+            </div>
+            <div class="border-t border-line py-6">
+              <dt class="font-headline font-semibold mb-1.5">Isolation</dt>
+              <dd class="text-sm text-ink-dim leading-relaxed">Another organization's database answers 404. Each database has its own key.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section id="plans" class="scroll-mt-14 border-b border-line py-20 bg-surface/40">
+        <div class="max-w-[1200px] mx-auto px-6">
+          <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-10">Hosted or self-hosted</h2>
+          <div class="grid lg:grid-cols-2 gap-5">
+            <div class="border border-line bg-base p-6 flex flex-col">
+              <h3 class="font-headline font-semibold text-xl mb-1.5">Hosted, free plan</h3>
+              <p class="text-sm text-ink-dim mb-5">We run it. You sign up and create a database.</p>
+              <ul class="text-sm mb-6">
+                <li class="border-t border-line py-2.5">3 databases</li>
+                <li class="border-t border-line py-2.5">10,000 queries a month</li>
+                <li class="border-t border-line py-2.5">3 organization members</li>
+                <li class="border-t border-line py-2.5">20 API tokens</li>
+                <li class="border-t border-line py-2.5">5 backups per database</li>
+              </ul>
+              <div class="mt-auto text-sm">
+                <a data-app hidden class="self-start px-7 py-3 font-semibold bg-accent text-[#0d1220] border border-accent hover:bg-accent-hover">Start free</a>
+                <p data-no-app>Not open yet.</p>
+                <p class="text-ink-faint mt-5">A Pro plan with higher limits is in preparation.</p>
+              </div>
+            </div>
+            <div class="min-w-0 border border-line bg-base p-6">
+              <h3 class="font-headline font-semibold text-xl mb-1.5">Self-hosted, MIT license</h3>
+              <p class="text-sm text-ink-dim mb-5">
+                One Go binary with no required configuration: SQLite and a file mailbox to try it,
+                PostgreSQL and SMTP for real users. Metrics, alerts and runbooks are included. New organizations start on the free plan's limits; as the operator, you can move them to Pro.
+              </p>
+          <div class="border border-line bg-surface" data-tabs>
+            <div class="flex border-b border-line text-sm" role="tablist">
+              <button role="tab" aria-selected="true" aria-controls="source" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">From source</button>
+              <button role="tab" aria-selected="false" aria-controls="compose" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">Docker Compose</button>
+              <button type="button" id="copy" class="ml-auto px-5 text-ink-dim hover:text-accent">Copy</button>
+            </div>
+            <pre id="source" role="tabpanel" class="p-5 text-[13px] font-mono leading-relaxed">cargo install mq-db
+git clone https://github.com/harehare/marquire.git
+cd marquire
+make build
+./bin/marquire serve</pre>
+            <pre id="compose" role="tabpanel" hidden class="p-5 text-[13px] font-mono leading-relaxed">git clone https://github.com/harehare/marquire.git
+cd marquire/deploy/compose
+cp .env.example .env   <span class="c"># fill in domain, secrets and SMTP</span>
+docker compose up -d --build</pre>
+          </div>
+          <p class="text-sm text-ink-faint mt-4">
+            Before inviting users, work through the
+            <a class="text-accent hover:underline" href="https://github.com/harehare/marquire/blob/main/docs/deployment.md">deployment guide and checklist</a>.
+          </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" class="scroll-mt-14 py-20">
+        <div class="max-w-3xl mx-auto px-6">
+          <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-8">Questions</h2>
+          <details class="border-t border-line py-4">
+            <summary class="cursor-pointer font-headline font-semibold">What is mq-db?</summary>
+            <p class="text-sm text-ink-dim leading-relaxed mt-3">An embedded database for Markdown that you query with SQL. Marquire runs it for you and adds accounts, tokens, an API and a console. The <a class="text-accent hover:underline" href="https://github.com/harehare/mq-db">mq-db repository</a> describes the SQL it understands.</p>
+          </details>
+          <details class="border-t border-line py-4">
+            <summary class="cursor-pointer font-headline font-semibold">Can I get my data out?</summary>
+            <p class="text-sm text-ink-dim leading-relaxed mt-3">Yes. Download a backup as a gzipped copy that <code class="font-mono">mq-db restore</code> reads, and use it without Marquire.</p>
+          </details>
+          <details class="border-t border-line py-4">
+            <summary class="cursor-pointer font-headline font-semibold">Who can read my databases?</summary>
+            <p class="text-sm text-ink-dim leading-relaxed mt-3">Members of your organization, and the API tokens they create. Other organizations get a 404. Whoever runs the service has access to the machine the files are on.</p>
+          </details>
+          <details class="border-t border-line py-4">
+            <summary class="cursor-pointer font-headline font-semibold">Can my assistant use it?</summary>
+            <p class="text-sm text-ink-dim leading-relaxed mt-3">Yes, through the <a class="text-accent hover:underline" href="./book/guides/mcp.html">MCP server</a>. It is read-only unless you allow writing.</p>
+          </details>
+          <details class="border-t border-line py-4">
+            <summary class="cursor-pointer font-headline font-semibold">Is the first query slow?</summary>
+            <p class="text-sm text-ink-dim leading-relaxed mt-3">After a quiet period the database has to start, so that one query takes longer. The response says so with a header.</p>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <footer class="border-t border-line py-10">
+      <div class="max-w-[1200px] mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-ink-faint">
+        <div class="flex items-center gap-2.5">
+          <img src="./assets/logo.svg" alt="" class="h-5 w-5" />
+          <span>Marquire, MIT licensed</span>
+        </div>
+        <div class="flex gap-8 text-ink-dim">
+          <a class="hover:text-accent" href="./book/">Docs</a>
+          <a class="hover:text-accent" href="https://github.com/harehare/marquire">GitHub</a>
+          <a class="hover:text-accent" href="https://github.com/harehare/mq-db">mq-db</a>
+          <a class="hover:text-accent" href="https://github.com/harehare/marquire/blob/main/LICENSE">License</a>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      // The hosted service's address, such as "https://app.example.com". While it is empty the page
+      // says the hosted service is not open. Once set, the "Start free" buttons appear.
+      const APP_URL = "";
+      if (APP_URL) {
+        for (const a of document.querySelectorAll("[data-app]")) { a.href = APP_URL; a.hidden = false; }
+        for (const e of document.querySelectorAll("[data-no-app]")) e.hidden = true;
+      }
+
+      for (const group of document.querySelectorAll("[data-tabs]")) {
+        const tabs = group.querySelectorAll('[role="tab"]');
+        for (const tab of tabs) {
+          tab.addEventListener("click", () => {
+            for (const t of tabs) {
+              t.setAttribute("aria-selected", String(t === tab));
+              document.getElementById(t.getAttribute("aria-controls")).hidden = t !== tab;
+            }
+          });
+        }
+      }
+      const copy = document.getElementById("copy");
+      copy.addEventListener("click", async () => {
+        const panel = copy.closest("[data-tabs]").querySelector('[role="tabpanel"]:not([hidden])');
+        await navigator.clipboard.writeText(panel.textContent.replace(/ *#.*$/gm, ""));
+        copy.textContent = "Copied";
+        setTimeout(() => (copy.textContent = "Copy"), 1500);
+      });
+    </script>
+  </body>
+</html>

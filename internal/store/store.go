@@ -1,0 +1,770 @@
+// Package store defines the control plane's persistence interface.
+// Implementations live in sub-packages; storetest holds the shared contract tests.
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+var (
+	ErrNotFound      = errors.New("not found")
+	ErrAlreadyExists = errors.New("already exists")
+	// ErrConflict means an optimistic-lock version did not match.
+	ErrConflict = errors.New("version conflict")
+	// ErrLeaseLost means the worker no longer owns the operation: its lease expired and another worker took it.
+	ErrLeaseLost = errors.New("lease lost")
+)
+
+type User struct {
+	ID              string
+	Email           string
+	PasswordHash    string
+	EmailVerifiedAt *time.Time
+	// MFASecret is the sealed TOTP secret. It is set while setup is pending and after enabling.
+	MFASecret    string
+	MFAEnabledAt *time.Time
+	// MFALastStep is the last accepted TOTP time step, to reject replays.
+	MFALastStep int64
+	CreatedAt   time.Time
+	// NoPassword is true for a user who signed up with an identity provider and has not set a
+	// password. PasswordHash then holds a hash nobody can match.
+	NoPassword bool
+}
+
+// Identity links a user to a person at an identity provider.
+type Identity struct {
+	Provider  string
+	Subject   string
+	UserID    string
+	Email     string
+	CreatedAt time.Time
+}
+
+type Org struct {
+	ID        string
+	Name      string
+	Plan      string
+	CreatedAt time.Time
+}
+
+type Membership struct {
+	OrgID     string
+	UserID    string
+	Role      Role
+	CreatedAt time.Time
+}
+
+// OrgMembership is an org together with the caller's role in it.
+type OrgMembership struct {
+	Org
+	Role     Role
+	JoinedAt time.Time
+}
+
+// Member is a user's membership in an org.
+type Member struct {
+	UserID    string
+	Email     string
+	Role      Role
+	CreatedAt time.Time
+}
+
+type EmailToken struct {
+	Hash      string
+	UserID    string
+	Purpose   string
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+// Invitation asks an address to join an org. It is pending until accepted, revoked or expired.
+type Invitation struct {
+	ID        string
+	OrgID     string
+	Email     string
+	Role      Role
+	InvitedBy string
+	// Hash is the hash of the secret that was mailed.
+	Hash       string
+	ExpiresAt  time.Time
+	CreatedAt  time.Time
+	AcceptedAt *time.Time
+	RevokedAt  *time.Time
+}
+
+// Webhook is an endpoint of an org that receives events.
+type Webhook struct {
+	ID          string
+	OrgID       string
+	URL         string
+	Description string
+	// Events are the event types it receives; "*" means all.
+	Events []string
+	// Secret is the sealed signing secret.
+	Secret    string
+	Enabled   bool
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+// Delivery is one event on its way to one webhook.
+type Delivery struct {
+	ID        string
+	WebhookID string
+	OrgID     string
+	EventID   string
+	EventType string
+	// Payload is the JSON body that is sent, kept so every retry sends the same bytes.
+	Payload string
+	// State is pending, succeeded or failed (given up).
+	State         DeliveryState
+	Attempts      int
+	NextAttemptAt time.Time
+	LastStatus    int
+	LastError     string
+	CreatedAt     time.Time
+	DeliveredAt   *time.Time
+}
+
+type Token struct {
+	ID     string
+	UserID string
+	OrgID  string
+	Name   string
+	Prefix string
+	Hash   string
+	Scopes []string
+	// DatabaseIDs limits the token to these databases; empty means every database of the org.
+	DatabaseIDs []string
+	CreatedAt   time.Time
+	ExpiresAt   *time.Time
+	RevokedAt   *time.Time
+	LastUsedAt  *time.Time
+	// Kind is TokenAPI (made by a person for code) or TokenSession (a sign-in).
+	Kind string
+	// UserAgent and IP describe where a session was created; LastUsedIP where it was last seen.
+	UserAgent, IP, LastUsedIP string
+}
+
+// Role is what a member may do in an org.
+type Role string
+
+const (
+	RoleOwner  Role = "owner"
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// DatabaseState is where a database is in its life.
+type DatabaseState string
+
+const (
+	DatabaseCreating DatabaseState = "creating"
+	DatabaseActive   DatabaseState = "active"
+	DatabaseDeleting DatabaseState = "deleting"
+	DatabaseFailed   DatabaseState = "failed"
+)
+
+// OperationState is where a user-visible operation is in its run.
+type OperationState string
+
+const (
+	OperationPending   OperationState = "pending"
+	OperationRunning   OperationState = "running"
+	OperationSucceeded OperationState = "succeeded"
+	OperationFailed    OperationState = "failed"
+	OperationCancelled OperationState = "cancelled"
+)
+
+// OperationType is what an operation does; each has a plan in package jobs.
+type OperationType string
+
+const (
+	OpCreateDatabase  OperationType = "create_database"
+	OpUpdateDatabase  OperationType = "update_database"
+	OpDeleteDatabase  OperationType = "delete_database"
+	OpRestoreDatabase OperationType = "restore_database"
+	OpCreateBackup    OperationType = "create_backup"
+	OpDeleteBackup    OperationType = "delete_backup"
+)
+
+// SagaPhase is whether an operation is running its steps or undoing them.
+type SagaPhase string
+
+const (
+	SagaForward    SagaPhase = "forward"
+	SagaCompensate SagaPhase = "compensate"
+)
+
+// BackupKind says who asked for a backup.
+type BackupKind string
+
+const (
+	BackupManual    BackupKind = "manual"
+	BackupScheduled BackupKind = "scheduled"
+)
+
+// BackupState is where a backup is in its life.
+type BackupState string
+
+const (
+	BackupPending   BackupState = "pending"
+	BackupAvailable BackupState = "available"
+	BackupFailed    BackupState = "failed"
+)
+
+// RunState is what the control plane wants an instance to be doing.
+type RunState string
+
+const (
+	RunRunning RunState = "running"
+	RunStopped RunState = "stopped"
+	RunAbsent  RunState = "absent"
+)
+
+// InstancePhase is what an agent reports an instance is doing.
+type InstancePhase string
+
+const (
+	PhaseStarting InstancePhase = "starting"
+	PhaseRunning  InstancePhase = "running"
+	PhaseStopped  InstancePhase = "stopped"
+	PhaseFailed   InstancePhase = "failed"
+	PhaseAbsent   InstancePhase = "absent"
+)
+
+// InstanceOpKind is a thing an agent is asked to do on its host.
+type InstanceOpKind string
+
+const (
+	InstanceBackup       InstanceOpKind = "backup"
+	InstanceRestore      InstanceOpKind = "restore"
+	InstanceDeleteBackup InstanceOpKind = "delete_backup"
+	InstanceExport       InstanceOpKind = "export"
+)
+
+// InstanceOpState is where an agent's task stands; rejected means it cannot succeed.
+type InstanceOpState string
+
+const (
+	InstanceOpPending   InstanceOpState = "pending"
+	InstanceOpSucceeded InstanceOpState = "succeeded"
+	InstanceOpFailed    InstanceOpState = "failed"
+	InstanceOpRejected  InstanceOpState = "rejected"
+)
+
+// DeliveryState is where a webhook delivery stands; failed means it was given up.
+type DeliveryState string
+
+const (
+	DeliveryPending   DeliveryState = "pending"
+	DeliverySucceeded DeliveryState = "succeeded"
+	DeliveryFailed    DeliveryState = "failed"
+)
+
+// Token kinds.
+const (
+	TokenAPI     = "api"
+	TokenSession = "session"
+)
+
+type DatabaseConfig struct {
+	TimeoutS     *int  `json:"timeout_s,omitempty"`
+	RateLimitRPS *int  `json:"rate_limit_rps,omitempty"`
+	AccessLog    *bool `json:"access_log,omitempty"`
+}
+
+type Database struct {
+	ID          string
+	OrgID       string
+	Name        string
+	MqdbVersion string
+	State       DatabaseState
+	Config      DatabaseConfig
+	// Version is the ETag of the desired spec; it changes only when a user changes the spec.
+	Version    int64
+	Generation int64
+	// ObservedGeneration is the generation the data plane has applied. Generation > Observed is drift.
+	ObservedGeneration int64
+	// RestoredFromDatabase and RestoredFromBackup name the backup this database was restored from.
+	RestoredFromDatabase string
+	RestoredFromBackup   string
+	// RestoredToTime is the point in time asked for (RFC 3339, UTC); empty means the latest.
+	RestoredToTime string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	DeletedAt      *time.Time
+}
+
+type Operation struct {
+	ID       string
+	OrgID    string
+	Type     OperationType
+	Target   string
+	Resource string
+	State    OperationState
+	Step     string
+	Progress float64
+	Attempt  int
+	// Traceparent is the W3C trace context of the request that created the operation.
+	Traceparent string
+	// Error is the last error: it explains a retry while pending and the failure once failed.
+	Error json.RawMessage
+	// Phase is "forward" while running the steps and "compensate" while undoing them.
+	Phase SagaPhase
+	// StepIndex is the next step to run (forward) or the next step to undo (compensate; -1 = done).
+	StepIndex int
+	// NextRunAt is the earliest time a pending operation may be claimed (retry backoff).
+	NextRunAt      time.Time
+	LeaseOwner     string
+	LeaseExpiresAt *time.Time
+	// LeaseEpoch increases on every claim and fences writes from a worker that lost its lease.
+	LeaseEpoch int64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	FinishedAt *time.Time
+}
+
+type Backup struct {
+	ID         string
+	OrgID      string
+	DatabaseID string
+	Kind       BackupKind
+	State      BackupState
+	Bytes      int64
+	CreatedAt  time.Time
+}
+
+// BackupPolicy says how often a database is backed up on a schedule and how many scheduled
+// backups to keep. Manual backups are never removed by it.
+type BackupPolicy struct {
+	DatabaseID      string
+	OrgID           string
+	Enabled         bool
+	IntervalSeconds int64
+	Retain          int
+	UpdatedAt       time.Time
+}
+
+// MaintenanceWindow is an organization's weekly slot for scheduled work (see package maint).
+type MaintenanceWindow struct {
+	OrgID           string
+	Days            int
+	StartMinute     int
+	DurationMinutes int
+	UpdatedAt       time.Time
+}
+
+// UsageRow is one day of one database's metered use. Day is "YYYY-MM-DD" in UTC.
+type UsageRow struct {
+	OrgID, DatabaseID, Day string
+	Queries, Errors        int64
+	BytesOut               int64
+	RunningSeconds         int64
+}
+
+// OrgQueries is an organization's plan and its query count over a range of days.
+type OrgQueries struct {
+	OrgID, Plan string
+	Queries     int64
+}
+
+// Overview counts what the service holds, for operators. It contains no tenant content.
+type Overview struct {
+	Users, Orgs      int64
+	Databases        map[string]int64 // by state
+	Operations       map[string]int64 // by state
+	RunningInstances int64
+	DeliveriesDue    int64 // webhook deliveries waiting to be sent
+	DeliveriesFailed int64 // given up
+}
+
+// Health is what a status page needs, read in one pass.
+type Health struct {
+	// OldestDueOperation is when the longest-waiting claimable operation became due; nil if none waits.
+	OldestDueOperation *time.Time
+	// RunningInstances wanted running and claimed by an agent; StaleInstances of those have not
+	// been reported on by their agent since the cutoff.
+	RunningInstances, StaleInstances int64
+	// OldestDueDelivery is the oldest webhook delivery that is overdue; nil if none.
+	OldestDueDelivery *time.Time
+}
+
+// Instance is the mq-db process behind one database: what the control plane wants, what the
+// agent last reported, and when the gateway last served a request.
+type Instance struct {
+	DatabaseID  string
+	OrgID       string
+	MqdbVersion string
+	Config      DatabaseConfig
+	Generation  int64
+	// DataKey is the API key the gateway presents to the instance, sealed at rest.
+	DataKey string
+	// NextDataKey and PrevDataKey are sealed keys the instance also accepts: the one a rotation
+	// is moving to, and the one it moved from. KeyEpoch counts changes to the set of accepted
+	// keys; ObservedKeyEpoch is the last epoch the agent has applied. RevokeOld drops the
+	// previous key as soon as the rotation completes instead of after the grace period.
+	NextDataKey, PrevDataKey string
+	RevokeOld                bool
+	KeyEpoch                 int64
+	ObservedKeyEpoch         int64
+	KeysRotatedAt            *time.Time
+	// StoreBytes, Documents and MeasuredAt are the size the agent last measured; nil before the first time.
+	StoreBytes, Documents *int64
+	MeasuredAt            *time.Time
+	// Run is the desired state: "running", "stopped" (scaled to zero) or "absent" (delete it).
+	Run     RunState
+	AgentID string
+
+	ObservedGeneration int64
+	// Phase is what the agent reports: starting, running, stopped, failed or absent.
+	Phase      InstancePhase
+	Addr       string
+	Message    string
+	ReportedAt *time.Time
+
+	// Traceparent is the trace context of the job that last wrote the spec.
+	Traceparent   string
+	LastRequestAt *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// Measure is the size of a database's store.
+type Measure struct{ StoreBytes, Documents int64 }
+
+// InstanceReport is an agent's observation of one instance.
+type InstanceReport struct {
+	// Measure, when set, is a fresh size reading; a report without one leaves the last reading alone.
+	Measure            *Measure
+	ObservedGeneration int64
+	ObservedKeyEpoch   int64
+	Phase              InstancePhase
+	Addr               string
+	Message            string
+}
+
+// InstanceOp is one thing an agent is asked to do on its host. Kind is "backup" (of DatabaseID),
+// "restore" (into DatabaseID, from backup BackupID of SourceDatabaseID) or "delete_backup" or "export" (upload backup BackupID of DatabaseID to the control plane).
+// State is pending, succeeded, failed (try again) or rejected (it cannot succeed).
+type InstanceOp struct {
+	ID               string
+	Kind             InstanceOpKind
+	AgentID          string
+	DatabaseID       string
+	SourceDatabaseID string
+	BackupID         string
+	// ToTime is for a restore: the point in time to restore to (RFC 3339, UTC); empty means the latest.
+	ToTime      string
+	MqdbVersion string
+	State       InstanceOpState
+	Bytes       int64
+	Message     string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// Checkpoint is the progress a worker saves after each step.
+type Checkpoint struct {
+	Phase     SagaPhase
+	StepIndex int
+	Step      string
+	Progress  float64
+	At        time.Time
+	// Error, if set, replaces the stored last error (the reason compensation began).
+	Error json.RawMessage
+}
+
+// Cursor is a keyset position in (created_at, id) order.
+type Cursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+// Page asks for up to Size items after After (nil = from the start).
+type Page struct {
+	Size  int
+	After *Cursor
+}
+
+// Idempotency is a saved response for an Idempotency-Key.
+type Idempotency struct {
+	OrgID       string
+	Key         string
+	RequestHash string
+	Response    []byte
+	CreatedAt   time.Time
+}
+
+// ResealStats counts the sealed values ResealSecrets looked at and rewrote.
+type ResealStats struct{ Seen, Rewritten int }
+
+// Store is the control plane's persistence. Every org resource method takes the org id and
+// matches on it, so one tenant can never read or change another's rows.
+type Store interface {
+	// Tx runs fn atomically. The Store passed to fn must be used for all work inside it.
+	Tx(ctx context.Context, fn func(Store) error) error
+	Close() error
+
+	CreateUser(ctx context.Context, u User) error
+	GetUser(ctx context.Context, id string) (User, error)
+	GetUserByEmail(ctx context.Context, email string) (User, error)
+	MarkEmailVerified(ctx context.Context, userID string, at time.Time) error
+	// SetPassword replaces the password hash, and clears NoPassword.
+	SetPassword(ctx context.Context, userID, hash string) error
+
+	// DisablePassword replaces the password hash with one nobody can match and sets NoPassword.
+	DisablePassword(ctx context.Context, userID, hash string) error
+
+	// CreateIdentity links an identity to a user; ErrAlreadyExists if that provider account is
+	// linked to anyone, or the user already has an identity at that provider.
+	CreateIdentity(ctx context.Context, i Identity) error
+	// GetIdentity finds who a provider account is linked to; ErrNotFound if nobody.
+	GetIdentity(ctx context.Context, provider, subject string) (Identity, error)
+	ListIdentities(ctx context.Context, userID string) ([]Identity, error)
+	// DeleteIdentity unlinks the user's identity at provider; ErrNotFound if there is none.
+	DeleteIdentity(ctx context.Context, userID, provider string) error
+
+	// SetMFASecret stores a pending secret; ErrConflict if MFA is already enabled.
+	SetMFASecret(ctx context.Context, userID, sealed string) error
+	// EnableMFA turns MFA on and replaces the recovery codes (stored as hashes).
+	EnableMFA(ctx context.Context, userID string, at time.Time, recoveryHashes []string) error
+	DisableMFA(ctx context.Context, userID string) error
+	ReplaceRecoveryCodes(ctx context.Context, userID string, hashes []string) error
+	// AdvanceMFAStep records step if it is newer than the last accepted one.
+	AdvanceMFAStep(ctx context.Context, userID string, step int64) (bool, error)
+	// UseRecoveryCode consumes an unused code and reports whether it existed.
+	UseRecoveryCode(ctx context.Context, userID, hash string, at time.Time) (bool, error)
+
+	PutEmailToken(ctx context.Context, t EmailToken) error
+	// ConsumeEmailToken marks a valid, unused token used and returns its user id.
+	ConsumeEmailToken(ctx context.Context, hash, purpose string, now time.Time) (string, error)
+
+	CreateOrg(ctx context.Context, o Org) error
+	GetOrg(ctx context.Context, id string) (Org, error)
+	// LockOrg serializes quota checks for one org until the transaction ends.
+	LockOrg(ctx context.Context, id string) error
+	ListOrgsForUser(ctx context.Context, userID string, p Page) ([]OrgMembership, *Cursor, error)
+	CreateMembership(ctx context.Context, m Membership) error
+	GetMembership(ctx context.Context, orgID, userID string) (Membership, error)
+	ListMembers(ctx context.Context, orgID string, p Page) ([]Member, *Cursor, error)
+	DeleteMembership(ctx context.Context, orgID, userID string) error
+	CountOwners(ctx context.Context, orgID string) (int, error)
+
+	// CreateInvitation stores a pending invitation; ErrAlreadyExists if the address already has one for the org.
+	CreateInvitation(ctx context.Context, inv Invitation) error
+	// ListInvitations returns the org's pending invitations: not accepted, not revoked, not expired at now.
+	ListInvitations(ctx context.Context, orgID string, now time.Time, p Page) ([]Invitation, *Cursor, error)
+	// RevokeInvitation revokes a pending invitation; ErrNotFound if there is none.
+	RevokeInvitation(ctx context.Context, orgID, id string, at time.Time) error
+	// RevokePendingInvitations revokes any pending invitation of the address, and reports how many.
+	RevokePendingInvitations(ctx context.Context, orgID, email string, at time.Time) (int, error)
+	// ConsumeInvitation marks a pending invitation accepted and returns it; ErrNotFound if the secret is unknown, used, revoked or expired.
+	ConsumeInvitation(ctx context.Context, hash string, now time.Time) (Invitation, error)
+	CountMembers(ctx context.Context, orgID string) (int, error)
+
+	CreateWebhook(ctx context.Context, w Webhook) error
+	GetWebhook(ctx context.Context, orgID, id string) (Webhook, error)
+	ListWebhooks(ctx context.Context, orgID string, p Page) ([]Webhook, *Cursor, error)
+	// ListEnabledWebhooks returns every enabled webhook of the org, for fan-out of one event.
+	ListEnabledWebhooks(ctx context.Context, orgID string) ([]Webhook, error)
+	// UpdateWebhook replaces URL, Description, Events and Enabled.
+	UpdateWebhook(ctx context.Context, w Webhook) error
+	// DeleteWebhook removes the webhook and its deliveries.
+	DeleteWebhook(ctx context.Context, orgID, id string) error
+	CountWebhooks(ctx context.Context, orgID string) (int, error)
+
+	CreateDelivery(ctx context.Context, d Delivery) error
+	// ListDeliveries returns a webhook's deliveries, newest first. The cursor's ID is the delivery id.
+	ListDeliveries(ctx context.Context, orgID, webhookID string, p Page) ([]Delivery, *Cursor, error)
+	// ClaimDeliveries takes up to limit pending deliveries that are due and pushes their next
+	// attempt to now+lease, so no other worker takes them while this one is sending.
+	ClaimDeliveries(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Delivery, error)
+	// FinishDelivery records the result of an attempt.
+	FinishDelivery(ctx context.Context, d Delivery) error
+	// DeleteOldDeliveries removes finished deliveries created before t, and reports how many.
+	DeleteOldDeliveries(ctx context.Context, before time.Time) (int, error)
+
+	// ResealSecrets passes every sealed value (MFA secrets, webhook secrets and instance keys)
+	// to fn in one transaction and stores what it returns when that differs. An error from fn
+	// aborts the whole run, so a value that cannot be opened is reported, not skipped.
+	ResealSecrets(ctx context.Context, fn func(sealed string) (string, error)) (ResealStats, error)
+
+	CreateToken(ctx context.Context, t Token) error
+	GetTokenByPrefix(ctx context.Context, prefix string) (Token, error)
+	ListTokens(ctx context.Context, orgID, userID string, p Page) ([]Token, *Cursor, error)
+	RevokeToken(ctx context.Context, orgID, userID, id string, at time.Time) error
+	// RevokeUserTokens revokes every live token of the user in every org except exceptID (may be empty), and reports how many.
+	RevokeUserTokens(ctx context.Context, userID, exceptID string, at time.Time) (int, error)
+	// TouchToken records that the token was used at at, from ip.
+	TouchToken(ctx context.Context, id string, at time.Time, ip string) error
+	// ListSessions returns the user's live sessions (kind session, not revoked, not expired) in
+	// every organization, newest first.
+	ListSessions(ctx context.Context, userID string, now time.Time) ([]Token, error)
+	// RevokeSession revokes one of the user's sessions; ErrNotFound if it is not theirs, not a session, or already revoked.
+	RevokeSession(ctx context.Context, userID, id string, at time.Time) error
+	// RevokeUserSessions revokes every live session of the user except exceptID, and reports how many. API tokens stay.
+	RevokeUserSessions(ctx context.Context, userID, exceptID string, at time.Time) (int, error)
+	// SetTokenHash replaces a token's stored hash, when its pepper has been rotated.
+	SetTokenHash(ctx context.Context, id, hash string) error
+	CountTokens(ctx context.Context, orgID string) (int, error)
+
+	CreateDatabase(ctx context.Context, d Database) error
+	GetDatabase(ctx context.Context, orgID, id string) (Database, error)
+	ListDatabases(ctx context.Context, orgID string, p Page) ([]Database, *Cursor, error)
+	// UpdateDatabase writes d only if the stored version equals d.Version-1; otherwise ErrConflict.
+	// A name that is taken yields ErrAlreadyExists.
+	UpdateDatabase(ctx context.Context, d Database) error
+	CountDatabases(ctx context.Context, orgID string) (int, error)
+
+	CreateOperation(ctx context.Context, o Operation) error
+	GetOperation(ctx context.Context, orgID, id string) (Operation, error)
+	ListOperations(ctx context.Context, orgID, target string, p Page) ([]Operation, *Cursor, error)
+	// CancelOperation cancels a pending operation; any other state returns ErrConflict.
+	CancelOperation(ctx context.Context, orgID, id string, at time.Time) (Operation, error)
+
+	// Job execution. These cross org boundaries on purpose: they are for the control plane's own
+	// workers, never for API handlers acting for a tenant.
+
+	// ClaimOperation takes the oldest runnable operation: pending and due, or running with an
+	// expired lease. An operation waits for older unfinished operations on the same target, and
+	// the claim bumps LeaseEpoch and Attempt. It returns ErrNotFound when nothing is runnable.
+	ClaimOperation(ctx context.Context, owner string, now time.Time, lease time.Duration) (Operation, error)
+	// ExtendLease renews the lease; ErrLeaseLost if the epoch is no longer current.
+	ExtendLease(ctx context.Context, id string, epoch int64, now time.Time, lease time.Duration) error
+	// CheckpointOperation records progress. Phase, step index, step name and progress are saved
+	// together; ErrLeaseLost if the epoch is stale.
+	CheckpointOperation(ctx context.Context, id string, epoch int64, cp Checkpoint) error
+	// RetryOperation releases the lease and schedules another attempt at nextRun.
+	RetryOperation(ctx context.Context, id string, epoch int64, nextRun time.Time, lastError json.RawMessage, now time.Time) error
+	// FinishOperation ends the operation as succeeded or failed.
+	FinishOperation(ctx context.Context, id string, epoch int64, state OperationState, lastError json.RawMessage, now time.Time) error
+	HasActiveOperation(ctx context.Context, target string) (bool, error)
+	// ListDriftedDatabases returns databases whose desired and actual state differ and that have
+	// no active operation and no operation that failed within cooldown.
+	ListDriftedDatabases(ctx context.Context, now time.Time, cooldown time.Duration, limit int) ([]Database, error)
+	// GetDatabaseAny reads a database by id regardless of org or deletion.
+	GetDatabaseAny(ctx context.Context, id string) (Database, error)
+	// SetDatabaseStatus changes the observed status without touching the spec version (ETag).
+	SetDatabaseStatus(ctx context.Context, id string, state DatabaseState, observedGeneration *int64, deletedAt *time.Time, at time.Time) error
+	SetBackupStatus(ctx context.Context, orgID, id string, state BackupState, bytes int64) error
+
+	// Instances. PutInstance creates the row, or updates the spec (version, config, generation)
+	// of an existing one without touching its key, run state or owner.
+	PutInstance(ctx context.Context, in Instance) error
+	GetInstance(ctx context.Context, databaseID string) (Instance, error)
+	// ListInstances returns the instances an agent should handle: its own and the unclaimed.
+	ListInstances(ctx context.Context, agentID string) ([]Instance, error)
+	// ListOrgInstances returns the instances of an organization, with their last size reading.
+	ListOrgInstances(ctx context.Context, orgID string) ([]Instance, error)
+	// ClaimInstance gives an unclaimed instance to the agent; ErrConflict if another owns it.
+	ClaimInstance(ctx context.Context, databaseID, agentID string) error
+	// ReportInstance records an observation; ErrConflict if the agent does not own the instance.
+	ReportInstance(ctx context.Context, databaseID, agentID string, r InstanceReport, at time.Time) error
+	// SetInstanceRun changes the desired run state. Nothing leaves "absent" (ErrConflict).
+	SetInstanceRun(ctx context.Context, databaseID string, run RunState, at time.Time) error
+	TouchInstance(ctx context.Context, databaseID string, at time.Time) error
+	// ListIdleInstances returns running instances with no request since before.
+	ListIdleInstances(ctx context.Context, before time.Time, limit int) ([]Instance, error)
+	DeleteInstance(ctx context.Context, databaseID string) error
+	// BeginKeyRotation stages next as an additional accepted key. ErrConflict if a rotation is
+	// already under way or the instance is gone.
+	BeginKeyRotation(ctx context.Context, databaseID, nextSealed string, revokeOld bool, at time.Time) (Instance, error)
+	// PromoteStagedKeys makes the staged key current for every instance whose agent has applied
+	// it, and returns the instances it changed.
+	PromoteStagedKeys(ctx context.Context, at time.Time) ([]string, error)
+	// ExpirePreviousKeys drops previous keys that were retired before the given time.
+	ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([]string, error)
+
+	// PutOp asks for an op, once per (kind, database, backup): asking again returns the existing
+	// one, and sets a failed one back to pending.
+	PutOp(ctx context.Context, op InstanceOp) (InstanceOp, error)
+	GetOp(ctx context.Context, kind InstanceOpKind, databaseID, backupID string) (InstanceOp, error)
+	ListPendingOps(ctx context.Context, agentID string) ([]InstanceOp, error)
+	// DeleteOp removes one op, so the same (kind, database, backup) can be asked for again.
+	DeleteOp(ctx context.Context, kind InstanceOpKind, databaseID, backupID string) error
+	// ListOpsBefore returns ops of a kind last updated before t, oldest first.
+	ListOpsBefore(ctx context.Context, kind InstanceOpKind, t time.Time, limit int) ([]InstanceOp, error)
+	// ReportOp records the result; ErrConflict if the op belongs to another agent.
+	ReportOp(ctx context.Context, id, agentID string, state InstanceOpState, bytes int64, message string, at time.Time) error
+	// DeleteBackupOps forgets the backup and delete_backup ops of one backup.
+	DeleteBackupOps(ctx context.Context, databaseID, backupID string) error
+
+	// Agents. An agent's poll is its heartbeat.
+	TouchAgent(ctx context.Context, id string, at time.Time) error
+	ListAgents(ctx context.Context) ([]Agent, error)
+
+	// Statistics for metrics and alerts.
+	// OperationStats counts operations by state and returns when the oldest unfinished one was created.
+	OperationStats(ctx context.Context) (byState map[OperationState]int, oldestUnfinished *time.Time, err error)
+	// ListRunningInstances returns instances that are running and serving.
+	ListRunningInstances(ctx context.Context, limit int) ([]Instance, error)
+
+	// AddUsage adds the given amounts to the matching (org, database, day) rows, creating them.
+	AddUsage(ctx context.Context, rows []UsageRow) error
+	// QueriesByOrg returns each organization's query count for fromDay <= day <= toDay, for
+	// those with at least one query.
+	QueriesByOrg(ctx context.Context, fromDay, toDay string) ([]OrgQueries, error)
+	// ClaimUsageAlert records that the (org, month, threshold) warning is being sent. It returns
+	// true only the first time, so the warning is mailed once.
+	ClaimUsageAlert(ctx context.Context, orgID, month string, threshold int, now time.Time) (bool, error)
+	// Overview counts users, organizations, databases, operations and the like.
+	Overview(ctx context.Context) (Overview, error)
+	// Health reads the signals of a status page; an instance is stale if its agent has not
+	// reported since staleBefore.
+	Health(ctx context.Context, now, staleBefore time.Time) (Health, error)
+	// ListOrgs returns every organization, oldest first. Operators only.
+	ListOrgs(ctx context.Context, p Page) ([]Org, *Cursor, error)
+	// CountOrgDatabases counts an organization's databases that are not deleted.
+	CountOrgDatabases(ctx context.Context, orgID string) (int64, error)
+	// SetOrgPlan changes an organization's plan.
+	SetOrgPlan(ctx context.Context, orgID, plan string) error
+	// ListOperationsByState returns operations of any organization in a state, oldest first.
+	ListOperationsByState(ctx context.Context, state OperationState, p Page) ([]Operation, *Cursor, error)
+	// IsPlatformAdmin and SetPlatformAdmin (by email) manage who operates the service.
+	IsPlatformAdmin(ctx context.Context, userID string) (bool, error)
+	SetPlatformAdmin(ctx context.Context, email string, on bool) error
+	// ListUsage returns rows with fromDay <= day <= toDay (inclusive, "YYYY-MM-DD").
+	ListUsage(ctx context.Context, orgID, fromDay, toDay string) ([]UsageRow, error)
+	// CountQueries sums queries over the same range.
+	CountQueries(ctx context.Context, orgID, fromDay, toDay string) (int64, error)
+
+	// InstanceStats counts instances by reported phase ("" is reported as "unknown").
+	InstanceStats(ctx context.Context) (map[string]int, error)
+
+	// Audit log. AppendAudit assigns Seq, PrevHash and Hash and is safe under concurrency.
+	AppendAudit(ctx context.Context, e AuditEvent) (AuditEvent, error)
+	// ListAudit returns up to limit entries with Seq greater than after, oldest first.
+	ListAudit(ctx context.Context, after int64, limit int) ([]AuditEvent, error)
+	// ListOrgAudit returns the org's entries, newest first. A non-empty action keeps the entries
+	// whose action starts with it ("token." for every token event). The cursor's ID is a Seq.
+	ListOrgAudit(ctx context.Context, orgID, action string, p Page) ([]AuditEvent, *Cursor, error)
+
+	// DeleteUser removes the user, their credentials, memberships, tokens, and invitations sent
+	// by or to them. RetireOrg empties an organization with no members left and renames it.
+	DeleteUser(ctx context.Context, userID, email string) error
+	RetireOrg(ctx context.Context, orgID string) error
+	ListOrgBackups(ctx context.Context, orgID string) ([]Backup, error)
+
+	CreateBackup(ctx context.Context, b Backup) error
+	GetBackup(ctx context.Context, orgID, id string) (Backup, error)
+	ListBackups(ctx context.Context, orgID, databaseID string, p Page) ([]Backup, *Cursor, error)
+	DeleteBackup(ctx context.Context, orgID, id string) error
+	CountBackups(ctx context.Context, orgID, databaseID string) (int, error)
+
+	// GetBackupPolicy returns ErrNotFound when none was set.
+	GetBackupPolicy(ctx context.Context, orgID, databaseID string) (BackupPolicy, error)
+	SetBackupPolicy(ctx context.Context, p BackupPolicy) error
+	// ListBackupPolicies returns enabled policies of databases that still exist.
+	ListBackupPolicies(ctx context.Context) ([]BackupPolicy, error)
+	// GetMaintenanceWindow returns ErrNotFound when the organization has none (always open).
+	GetMaintenanceWindow(ctx context.Context, orgID string) (MaintenanceWindow, error)
+	SetMaintenanceWindow(ctx context.Context, w MaintenanceWindow) error
+	DeleteMaintenanceWindow(ctx context.Context, orgID string) error
+
+	GetIdempotency(ctx context.Context, orgID, key string, notBefore time.Time) (Idempotency, error)
+	PutIdempotency(ctx context.Context, i Idempotency) error
+}

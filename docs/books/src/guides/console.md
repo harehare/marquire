@@ -1,0 +1,27 @@
+# Web console
+
+The console is served at the same address as the API. The top bar shows where you are and links to the API reference, the status page and your account.
+
+## Databases
+
+The first screen shows totals for the organization, a card for each database, queries per day, recent activity and a `curl` command to connect with. Create a database with the field at the top right.
+
+## One database
+
+| Tab | What is there |
+| --- | --- |
+| Overview | Counts of documents, headings, code blocks and tags, code by language, and the largest documents. An empty database offers sample documents instead |
+| Query | A SQL editor with completion and highlighting, and sortable results |
+| Documents | Upload, filter by path, title or `#tag`, preview and delete |
+| Connect | Commands and code for this database |
+| Backups | Create, restore into a new database, download |
+
+The preview shows the blocks mq-db parsed, as plain text. mq-db does not keep the Markdown source, so keep your own copy of the files.
+
+## What counts as a query
+
+The console reads your data through the same gateway as the API, so its requests count against the monthly [limit](../reference/limits.md): opening the overview or the document list, previewing a document and each upload.
+
+## Settings
+
+Account (password, sessions, multi-factor authentication with a QR code), API tokens, and the organization's members and invitations.

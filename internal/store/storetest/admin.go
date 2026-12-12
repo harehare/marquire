@@ -1,0 +1,120 @@
+package storetest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/harehare/marquire/internal/store"
+)
+
+func adminCases() map[string]func(*testing.T, store.Store) {
+	return map[string]func(*testing.T, store.Store){
+		"the overview counts what the service holds": func(t *testing.T, s store.Store) {
+			o1, _ := newOrg(t, s, "one")
+			newOrg(t, s, "two")
+			newDatabase(t, s, o1.ID, "a", base)
+			newDatabase(t, s, o1.ID, "b", base)
+			newOp(t, s, o1.ID, "databases/a", base)
+
+			ov, err := s.Overview(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if ov.Users != 2 || ov.Orgs != 2 || ov.Databases["creating"] != 2 || ov.Operations["pending"] != 1 {
+				t.Fatalf("%+v", ov)
+			}
+
+			if n, _ := s.CountOrgDatabases(ctx, o1.ID); n != 2 {
+				t.Fatalf("databases = %d", n)
+			}
+		},
+		"health reports the oldest due operation and nothing when none waits": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "one")
+
+			h, err := s.Health(ctx, base.Add(time.Hour), base)
+			if err != nil || h.OldestDueOperation != nil || h.OldestDueDelivery != nil || h.StaleInstances != 0 {
+				t.Fatalf("%+v %v", h, err)
+			}
+			newOp(t, s, o.ID, "databases/a", base)
+			newOp(t, s, o.ID, "databases/b", base.Add(10*time.Minute))
+
+			h, err = s.Health(ctx, base.Add(time.Hour), base)
+			if err != nil || h.OldestDueOperation == nil || !h.OldestDueOperation.Equal(base) {
+				t.Fatalf("%+v %v", h, err)
+			}
+
+			if h, _ := s.Health(ctx, base.Add(-time.Hour), base); h.OldestDueOperation != nil {
+				t.Fatalf("an operation that is not due yet was reported: %+v", h)
+			}
+		},
+		"organizations list oldest first in pages and their plan can change": func(t *testing.T, s store.Store) {
+			a, _ := newOrg(t, s, "aa")
+			b, _ := newOrg(t, s, "bb")
+			c, _ := newOrg(t, s, "cc")
+
+			p1, next, err := s.ListOrgs(ctx, store.Page{Size: 2})
+			if err != nil || len(p1) != 2 || next == nil {
+				t.Fatalf("%+v %v %v", p1, next, err)
+			}
+
+			p2, next, err := s.ListOrgs(ctx, store.Page{Size: 2, After: next})
+			if err != nil || len(p2) != 1 || next != nil {
+				t.Fatalf("%+v %v %v", p2, next, err)
+			}
+
+			seen := map[string]bool{p1[0].ID: true, p1[1].ID: true, p2[0].ID: true}
+			if !seen[a.ID] || !seen[b.ID] || !seen[c.ID] {
+				t.Fatalf("missing an organization: %v", seen)
+			}
+
+			if err := s.SetOrgPlan(ctx, b.ID, "pro"); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetOrg(ctx, b.ID); got.Plan != "pro" {
+				t.Fatalf("%+v", got)
+			}
+			is(t, s.SetOrgPlan(ctx, "nope", "pro"), store.ErrNotFound)
+		},
+		"operations can be listed by state across organizations": func(t *testing.T, s store.Store) {
+			a, _ := newOrg(t, s, "aa")
+			b, _ := newOrg(t, s, "bb")
+			newOp(t, s, a.ID, "databases/a", base)
+			newOp(t, s, b.ID, "databases/b", base.Add(time.Second))
+
+			ops, _, err := s.ListOperationsByState(ctx, "pending", store.Page{Size: 10})
+			if err != nil || len(ops) != 2 || ops[0].OrgID != a.ID {
+				t.Fatalf("want both, oldest first: %+v %v", ops, err)
+			}
+
+			if ops, _, _ := s.ListOperationsByState(ctx, "failed", store.Page{Size: 10}); len(ops) != 0 {
+				t.Fatalf("%+v", ops)
+			}
+		},
+		"platform admins are set by email": func(t *testing.T, s store.Store) {
+			_, u := newOrg(t, s, "aa")
+			if on, err := s.IsPlatformAdmin(ctx, u.ID); err != nil || on {
+				t.Fatalf("%v %v", on, err)
+			}
+
+			if err := s.SetPlatformAdmin(ctx, u.Email, true); err != nil {
+				t.Fatal(err)
+			}
+
+			if on, _ := s.IsPlatformAdmin(ctx, u.ID); !on {
+				t.Fatal("not granted")
+			}
+
+			_ = s.SetPlatformAdmin(ctx, u.Email, false)
+			if on, _ := s.IsPlatformAdmin(ctx, u.ID); on {
+				t.Fatal("not revoked")
+			}
+			is(t, s.SetPlatformAdmin(ctx, "nobody@example.com", true), store.ErrNotFound)
+
+			if on, _ := s.IsPlatformAdmin(ctx, "no-such-user"); on {
+				t.Fatal("an unknown user is not an admin")
+			}
+		},
+	}
+}

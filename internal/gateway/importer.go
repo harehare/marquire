@@ -1,0 +1,321 @@
+package gateway
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/harehare/marquire/internal/problem"
+)
+
+// Limits of one import. The archive limit is also the request body limit.
+const (
+	maxArchive  = 32 << 20  // the archive as sent
+	maxExpanded = 128 << 20 // everything it unpacks to, which stops a decompression bomb
+	maxFiles    = 5000      // Markdown files in one import
+	maxDocBytes = 900 << 10 // one document; the instance refuses bodies over 1 MiB, JSON escaping included
+	maxPathLen  = 512
+	maxIssues   = 100 // problems listed in the answer; the counts are always complete
+)
+
+// importIssue is a file that was not imported, and why.
+type importIssue struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// ImportResult is the answer of POST /v1/databases/{id}/import.
+type ImportResult struct {
+	Imported int `json:"imported"`
+	// Ignored counts entries that are not Markdown documents (other files, directories, hidden files).
+	Ignored int `json:"ignored"`
+	// Skipped are Markdown files that were refused before upload; Failed were refused by the database.
+	Skipped []importIssue `json:"skipped,omitempty"`
+	Failed  []importIssue `json:"failed,omitempty"`
+	// SkippedCount and FailedCount are complete even when the lists are cut at maxIssues.
+	SkippedCount int `json:"skipped_count"`
+	FailedCount  int `json:"failed_count"`
+	// Truncated is set when the import stopped at maxFiles or maxExpanded.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+func (r *ImportResult) skip(p, why string) {
+	r.SkippedCount++
+	if len(r.Skipped) < maxIssues {
+		r.Skipped = append(r.Skipped, importIssue{p, why})
+	}
+}
+
+func (r *ImportResult) fail(p, why string) {
+	r.FailedCount++
+	if len(r.Failed) < maxIssues {
+		r.Failed = append(r.Failed, importIssue{p, why})
+	}
+}
+
+// cleanPath makes an archive entry name into a document path, or says why it cannot be one.
+// The result is relative, uses "/", and has no "." or ".." parts. The first strip directories are dropped.
+func cleanPath(name string, strip int) (string, bool) {
+	name = strings.ReplaceAll(name, "\\", "/")
+	if name == "" || strings.ContainsRune(name, 0) || strings.HasPrefix(name, "/") || (len(name) > 1 && name[1] == ':') {
+		return "", false
+	}
+
+	parts := strings.Split(name, "/")
+	for _, p := range parts {
+		if p == ".." {
+			return "", false
+		}
+	}
+
+	if len(parts) <= strip {
+		return "", false
+	}
+
+	out := path.Clean(strings.Join(parts[strip:], "/"))
+	if out == "." || out == "" || strings.HasPrefix(out, "../") {
+		return "", false
+	}
+
+	return out, true
+}
+
+// hidden reports a path that has a dot-directory or dot-file in it (.git, .github, .DS_Store)
+// or is macOS resource-fork noise.
+func hidden(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if strings.HasPrefix(seg, ".") || seg == "__MACOSX" {
+			return true
+		}
+	}
+
+	return false
+}
+
+func isMarkdown(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".md", ".markdown":
+		return true
+	}
+
+	return false
+}
+
+// importArchive reads a zip or tar.gz archive from the request body and puts every Markdown
+// file in it into the database as a document, keeping its path. A single failing file does not
+// stop the others. Query parameters: strip (leading directories to drop, such as the folder a
+// repository archive wraps everything in) and prefix (put in front of every path).
+func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, addr, key string) (failed bool) {
+	strip, prefix := 0, r.URL.Query().Get("prefix")
+	if v := r.URL.Query().Get("strip"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 8 {
+			g.problem(w, r, http.StatusBadRequest, problem.BadRequest, "Bad Request", "strip must be a number from 0 to 8")
+			return false
+		}
+		strip = n
+	}
+
+	if prefix != "" {
+		clean, ok := cleanPath(strings.TrimSuffix(prefix, "/"), 0)
+		if !ok || len(clean) > 200 {
+			g.problem(w, r, http.StatusBadRequest, problem.BadRequest, "Bad Request", "prefix must be a relative path without \"..\"")
+			return false
+		}
+		prefix = clean + "/"
+	}
+
+	var res ImportResult
+	var expanded int64
+	var upstreamDown error
+	put := func(name string, content []byte) {
+		if !utf8.Valid(content) {
+			res.skip(name, "not valid UTF-8")
+			return
+		}
+		body, _ := json.Marshal(map[string]string{"path": name, "content": string(content)})
+
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPut, "http://"+addr+"/documents", bytes.NewReader(body))
+		if err != nil {
+			res.fail(name, err.Error())
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := g.proxy.Transport.RoundTrip(req)
+		if err != nil {
+			upstreamDown = err
+			return
+		}
+		defer resp.Body.Close()
+
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		switch {
+		case resp.StatusCode < 300:
+			res.Imported++
+		case resp.StatusCode >= 500:
+			upstreamDown = fmt.Errorf("database answered %d", resp.StatusCode)
+		default:
+			res.fail(name, fmt.Sprintf("%d %s", resp.StatusCode, strings.TrimSpace(string(msg))))
+		}
+	}
+
+	// visit sees one archive entry. It returns false to stop the import.
+	visit := func(entry string, regular bool, size int64, open func() (io.Reader, error)) bool {
+		if !regular {
+			res.Ignored++
+			return true
+		}
+
+		name, ok := cleanPath(entry, strip)
+		if !ok {
+			if strings.Contains(entry, "..") || strings.HasPrefix(entry, "/") {
+				res.skip(entry, "unsafe path")
+			} else {
+				res.Ignored++
+			}
+
+			return true
+		}
+
+		if hidden(name) || !isMarkdown(name) {
+			res.Ignored++
+			return true
+		}
+
+		name = prefix + name
+		if len(name) > maxPathLen {
+			res.skip(name[:64]+"…", "path is too long")
+			return true
+		}
+
+		if res.Imported+res.FailedCount+res.SkippedCount >= maxFiles {
+			res.Truncated = true
+			return false
+		}
+
+		if size > maxDocBytes {
+			res.skip(name, fmt.Sprintf("%d bytes is over the %d byte limit", size, maxDocBytes))
+			return true
+		}
+
+		rd, err := open()
+		if err != nil {
+			res.skip(name, "cannot be read")
+			return true
+		}
+		// The declared size is not trusted: read at most one byte more than allowed.
+		content, err := io.ReadAll(io.LimitReader(rd, maxDocBytes+1))
+		if err != nil {
+			res.skip(name, "cannot be read")
+			return true
+		}
+
+		if len(content) > maxDocBytes {
+			res.skip(name, fmt.Sprintf("over the %d byte limit", maxDocBytes))
+			return true
+		}
+
+		expanded += int64(len(content))
+		if expanded > maxExpanded {
+			res.Truncated = true
+			return false
+		}
+		put(name, content)
+
+		return upstreamDown == nil
+	}
+
+	br := bufio.NewReader(r.Body)
+	magic, _ := br.Peek(4)
+	var walkErr error
+
+	switch {
+	case bytes.HasPrefix(magic, []byte{0x1f, 0x8b}):
+		walkErr = walkTarGz(br, visit)
+	case bytes.HasPrefix(magic, []byte("PK\x03\x04")):
+		walkErr = walkZip(br, visit)
+	default:
+		g.problem(w, r, http.StatusUnsupportedMediaType, problem.UnsupportedArchive, "Unsupported Media Type", "send a .zip or .tar.gz archive as the request body")
+		return false
+	}
+
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(walkErr, &tooBig):
+		g.problem(w, r, http.StatusRequestEntityTooLarge, problem.PayloadTooLarge, "Payload Too Large", fmt.Sprintf("the archive is over %d MiB", maxArchive>>20))
+		return false
+	case upstreamDown != nil:
+		g.Log.WarnContext(r.Context(), "gateway: import: database stopped answering", "error", upstreamDown)
+		g.problem(w, r, http.StatusBadGateway, problem.UpstreamUnavailable, "Bad Gateway", fmt.Sprintf("the database stopped answering after %d documents; retry", res.Imported))
+
+		return true
+	case walkErr != nil:
+		g.problem(w, r, http.StatusBadRequest, problem.BadArchive, "Bad Request", "the archive cannot be read: "+walkErr.Error())
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(res)
+
+	return false
+}
+
+type visitFunc = func(entry string, regular bool, size int64, open func() (io.Reader, error)) bool
+
+func walkTarGz(r io.Reader, visit visitFunc) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if !visit(h.Name, h.Typeflag == tar.TypeReg, h.Size, func() (io.Reader, error) { return tr, nil }) {
+			return nil
+		}
+	}
+}
+
+func walkZip(r io.Reader, visit visitFunc) error {
+	// A zip needs random access; the body is already capped by the request limit.
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return err
+	}
+
+	for _, f := range zr.File {
+		regular := !f.FileInfo().IsDir() && f.Mode().IsRegular()
+		if !visit(f.Name, regular, int64(f.UncompressedSize64), func() (io.Reader, error) { return f.Open() }) {
+			return nil
+		}
+	}
+
+	return nil
+}

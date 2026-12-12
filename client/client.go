@@ -1,0 +1,1156 @@
+// Package client is a Go client for the Marquire API: the control plane (accounts, databases,
+// tokens, backups) and the data path (SQL, mq and documents). The CLI is built on it.
+//
+//	c := client.New("https://marquire.example.com", token)
+//	db, _ := c.CreateDatabase(ctx, "notes") // waits until it is ready
+//	_ = c.PutDocument(ctx, db.ID, "a.md", "# Hello")
+//	res, _ := c.SQL(ctx, db.ID, "SELECT path FROM documents")
+package client
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Client talks to one Marquire service with one token. The zero timeouts are sensible defaults.
+type Client struct {
+	BaseURL string
+	Token   string
+	HTTP    *http.Client
+	// PollInterval and Timeout bound the wait for an asynchronous operation.
+	PollInterval time.Duration
+	Timeout      time.Duration
+	// UserAgent is sent with every request. A sign-in records it, so its owner can recognize
+	// the session in their session list. Default: "marquire-go-client".
+	UserAgent string
+}
+
+func New(baseURL, token string) *Client {
+	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), Token: token, HTTP: &http.Client{Timeout: 60 * time.Second}}
+}
+
+// Error is an RFC 9457 problem returned by the service.
+type Error struct {
+	Status     int
+	Title      string
+	Detail     string
+	RetryAfter int
+}
+
+func (e *Error) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("%s (HTTP %d): %s", e.Title, e.Status, e.Detail)
+	}
+
+	return fmt.Sprintf("%s (HTTP %d)", e.Title, e.Status)
+}
+
+type User struct {
+	ID            string `json:"id"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+}
+
+type Org struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Plan string `json:"plan"`
+	Role string `json:"role,omitempty"`
+}
+
+type Me struct {
+	User       User   `json:"user"`
+	Org        Org    `json:"org"`
+	Role       string `json:"role"`
+	MFAEnabled bool   `json:"mfa_enabled"`
+}
+
+type AuthResult struct {
+	User  User         `json:"user"`
+	Org   Org          `json:"org"`
+	Token TokenCreated `json:"token"`
+}
+
+// Secret is the bearer token to use with New.
+func (a AuthResult) Secret() string { return a.Token.Secret }
+
+type Database struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	MqdbVersion string `json:"mqdb_version"`
+	CreateTime  string `json:"create_time"`
+}
+
+type Member struct {
+	UserID     string `json:"user_id"`
+	Email      string `json:"email"`
+	Role       string `json:"role"`
+	CreateTime string `json:"create_time"`
+}
+
+type Invitation struct {
+	ID         string `json:"id"`
+	OrgID      string `json:"org_id"`
+	Email      string `json:"email"`
+	Role       string `json:"role"`
+	InvitedBy  string `json:"invited_by"`
+	CreateTime string `json:"create_time"`
+	ExpireTime string `json:"expire_time"`
+}
+
+// AuditEvent is one entry of an organization's audit log.
+type AuditEvent struct {
+	Seq    int64  `json:"seq"`
+	Time   string `json:"time"`
+	Actor  string `json:"actor"`
+	Action string `json:"action"`
+	Target string `json:"target"`
+	Detail string `json:"detail"`
+}
+
+// Webhook is an endpoint that receives events. Events: operation.succeeded, operation.failed,
+// member.joined, webhook.test, or "*" for all.
+type Webhook struct {
+	ID          string   `json:"id"`
+	OrgID       string   `json:"org_id"`
+	URL         string   `json:"url"`
+	Description string   `json:"description"`
+	Events      []string `json:"events"`
+	Enabled     bool     `json:"enabled"`
+	CreateTime  string   `json:"create_time"`
+}
+
+// WebhookCreated carries the signing secret, which is never shown again.
+type WebhookCreated struct {
+	Webhook Webhook `json:"webhook"`
+	Secret  string  `json:"secret"`
+}
+
+// WebhookDelivery is one event on its way to a webhook.
+type WebhookDelivery struct {
+	ID          string `json:"id"`
+	EventID     string `json:"event_id"`
+	EventType   string `json:"event_type"`
+	State       string `json:"state"` // pending, succeeded, failed
+	Attempts    int    `json:"attempts"`
+	LastStatus  int    `json:"last_status"`
+	LastError   string `json:"last_error"`
+	CreateTime  string `json:"create_time"`
+	DeliverTime string `json:"deliver_time"`
+}
+
+type Operation struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Target   string `json:"target"`
+	Resource string `json:"resource"`
+	State    string `json:"state"`
+	Error    *struct {
+		Detail string `json:"detail"`
+	} `json:"error"`
+}
+
+type Token struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Prefix    string   `json:"prefix"`
+	Scopes    []string `json:"scopes"`
+	ExpiresAt string   `json:"expire_time,omitempty"`
+}
+
+// TokenCreated is returned once, when a token is created: Secret is never shown again.
+type TokenCreated struct {
+	Token  Token  `json:"token"`
+	Secret string `json:"secret"`
+}
+
+type Backup struct {
+	ID         string `json:"id"`
+	DatabaseID string `json:"database_id"`
+	Kind       string `json:"kind"`
+	State      string `json:"state"`
+	Bytes      int64  `json:"bytes"`
+	CreateTime string `json:"create_time"`
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body any, hdr map[string]string, out any) (http.Header, error) {
+	var rd io.Reader
+	raw := false
+
+	switch b := body.(type) {
+	case nil:
+	case io.Reader: // sent as is; the caller sets Content-Type
+		rd, raw = b, true
+	default:
+		j, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rd = bytes.NewReader(j)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, rd)
+	if err != nil {
+		return nil, err
+	}
+
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	req.Header.Set("User-Agent", cmpOr(c.UserAgent, "marquire-go-client"))
+
+	if body != nil && !raw {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+
+	res, err := hc.Do(req)
+	if err != nil {
+		return nil, errors.New(strings.ReplaceAll(err.Error(), c.Token, "[redacted]"))
+	}
+	defer res.Body.Close()
+
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	if res.StatusCode >= 300 {
+		e := &Error{Status: res.StatusCode, Title: http.StatusText(res.StatusCode)}
+
+		var p struct {
+			Title      string `json:"title"`
+			Detail     string `json:"detail"`
+			RetryAfter int    `json:"retry_after_seconds"`
+		}
+		if json.Unmarshal(b, &p) == nil && p.Title != "" {
+			e.Title, e.Detail, e.RetryAfter = p.Title, p.Detail, p.RetryAfter
+		}
+
+		return res.Header, e
+	}
+
+	if out != nil && len(b) > 0 {
+		if raw, ok := out.(*json.RawMessage); ok {
+			*raw = append((*raw)[:0], b...)
+		} else if err := json.Unmarshal(b, out); err != nil {
+			return res.Header, fmt.Errorf("decode response: %w", err)
+		}
+	}
+
+	return res.Header, nil
+}
+
+func newKey() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+
+	return hex.EncodeToString(b)
+}
+
+func idem() map[string]string { return map[string]string{"Idempotency-Key": newKey()} }
+
+// Signup creates a user and an organization and returns a token.
+func (c *Client) Signup(ctx context.Context, email, password, org string) (AuthResult, error) {
+	var r AuthResult
+
+	body := map[string]string{"email": email, "password": password}
+	if org != "" {
+		body["org_name"] = org
+	}
+	_, err := c.do(ctx, "POST", "/v1/signup", body, nil, &r)
+
+	return r, err
+}
+
+// Login issues a token. mfa is empty unless the account has MFA; orgID is empty for the first organization.
+func (c *Client) Login(ctx context.Context, email, password, mfa, orgID string) (AuthResult, error) {
+	var r AuthResult
+
+	body := map[string]string{"email": email, "password": password}
+	if mfa != "" {
+		body["mfa_code"] = mfa
+	}
+
+	if orgID != "" {
+		body["org_id"] = orgID
+	}
+	_, err := c.do(ctx, "POST", "/v1/login", body, nil, &r)
+
+	return r, err
+}
+
+// VerifyEmail confirms an address with the token from the verification mail.
+func (c *Client) VerifyEmail(ctx context.Context, token string) error {
+	_, err := c.do(ctx, "POST", "/v1/verify-email", map[string]string{"token": token}, nil, nil)
+	return err
+}
+
+// RequestPasswordReset mails a reset token. It succeeds whether or not the address has an account.
+func (c *Client) RequestPasswordReset(ctx context.Context, email string) error {
+	_, err := c.do(ctx, "POST", "/v1/password-reset", map[string]string{"email": email}, nil, nil)
+	return err
+}
+
+// ConfirmPasswordReset sets a new password with the mailed token. mfa is needed only when the account has MFA.
+// Every token of the user is revoked, so sign in again afterwards.
+func (c *Client) ConfirmPasswordReset(ctx context.Context, token, newPassword, mfa string) error {
+	body := map[string]string{"token": token, "new_password": newPassword}
+	if mfa != "" {
+		body["mfa_code"] = mfa
+	}
+	_, err := c.do(ctx, "POST", "/v1/password-reset/confirm", body, nil, nil)
+
+	return err
+}
+
+// ChangePassword sets a new password. The caller's other tokens are revoked; this client's token stays valid.
+func (c *Client) ChangePassword(ctx context.Context, current, newPassword string) error {
+	_, err := c.do(ctx, "POST", "/v1/me/password", map[string]string{"current_password": current, "new_password": newPassword}, nil, nil)
+	return err
+}
+
+func (c *Client) ListMembers(ctx context.Context, orgID string) ([]Member, error) {
+	var page struct {
+		Items []Member `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/members?page_size=100", nil, nil, &page)
+
+	return page.Items, err
+}
+
+func (c *Client) RemoveMember(ctx context.Context, orgID, userID string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/orgs/"+orgID+"/members/"+userID, nil, nil, nil)
+	return err
+}
+
+// Invite mails an invitation to join the organization. role is member, admin or owner.
+// The invitee accepts with the token in the mail (AcceptInvitation).
+func (c *Client) Invite(ctx context.Context, orgID, email, role string) (Invitation, error) {
+	var inv Invitation
+	_, err := c.do(ctx, "POST", "/v1/orgs/"+orgID+"/invitations", map[string]string{"email": email, "role": role}, nil, &inv)
+
+	return inv, err
+}
+
+// ListInvitations returns the pending invitations of the organization.
+func (c *Client) ListInvitations(ctx context.Context, orgID string) ([]Invitation, error) {
+	var page struct {
+		Items []Invitation `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/invitations?page_size=100", nil, nil, &page)
+
+	return page.Items, err
+}
+
+func (c *Client) RevokeInvitation(ctx context.Context, orgID, invitationID string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/orgs/"+orgID+"/invitations/"+invitationID, nil, nil, nil)
+	return err
+}
+
+// AcceptInvitation joins the organization of a mailed invitation. The caller's address must be
+// verified and be the one invited.
+func (c *Client) AcceptInvitation(ctx context.Context, token string) (Org, error) {
+	var o Org
+	_, err := c.do(ctx, "POST", "/v1/invitations/accept", map[string]string{"token": token}, nil, &o)
+
+	return o, err
+}
+
+// AuditLog returns up to limit of the organization's newest audit events (default 50, at most
+// 1000), newest first. A non-empty action keeps events whose action starts with it ("token.").
+// It needs org:admin.
+func (c *Client) AuditLog(ctx context.Context, orgID, action string, limit int) ([]AuditEvent, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var all []AuditEvent
+	token := ""
+
+	for len(all) < limit {
+		q := url.Values{"page_size": {strconv.Itoa(min(limit-len(all), 100))}}
+		if action != "" {
+			q.Set("action", action)
+		}
+
+		if token != "" {
+			q.Set("page_token", token)
+		}
+
+		var page struct {
+			Items []AuditEvent `json:"items"`
+			Next  string       `json:"next_page_token"`
+		}
+		if _, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/audit-log?"+q.Encode(), nil, nil, &page); err != nil {
+			return nil, err
+		}
+
+		all = append(all, page.Items...)
+		if page.Next == "" {
+			break
+		}
+		token = page.Next
+	}
+
+	return all, nil
+}
+
+// CreateWebhook registers an https endpoint. Deliveries are signed with the returned secret
+// (Marquire-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<unix>.<body>">). It needs org:admin.
+func (c *Client) CreateWebhook(ctx context.Context, orgID, url string, events []string, description string) (WebhookCreated, error) {
+	var out WebhookCreated
+	_, err := c.do(ctx, "POST", "/v1/orgs/"+orgID+"/webhooks", map[string]any{"url": url, "events": events, "description": description}, nil, &out)
+
+	return out, err
+}
+
+func (c *Client) ListWebhooks(ctx context.Context, orgID string) ([]Webhook, error) {
+	var page struct {
+		Items []Webhook `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/webhooks?page_size=100", nil, nil, &page)
+
+	return page.Items, err
+}
+
+// SetWebhookEnabled pauses or resumes a webhook.
+func (c *Client) SetWebhookEnabled(ctx context.Context, orgID, id string, enabled bool) (Webhook, error) {
+	var w Webhook
+	_, err := c.do(ctx, "PATCH", "/v1/orgs/"+orgID+"/webhooks/"+id, map[string]any{"enabled": enabled}, nil, &w)
+
+	return w, err
+}
+
+func (c *Client) DeleteWebhook(ctx context.Context, orgID, id string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/orgs/"+orgID+"/webhooks/"+id, nil, nil, nil)
+	return err
+}
+
+// WebhookDeliveries returns the newest deliveries to a webhook (up to 100).
+func (c *Client) WebhookDeliveries(ctx context.Context, orgID, id string) ([]WebhookDelivery, error) {
+	var page struct {
+		Items []WebhookDelivery `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/webhooks/"+id+"/deliveries?page_size=100", nil, nil, &page)
+
+	return page.Items, err
+}
+
+// TestWebhook queues a webhook.test event; read WebhookDeliveries to see the result.
+func (c *Client) TestWebhook(ctx context.Context, orgID, id string) (WebhookDelivery, error) {
+	var d WebhookDelivery
+	_, err := c.do(ctx, "POST", "/v1/orgs/"+orgID+"/webhooks/"+id+"/test", nil, nil, &d)
+
+	return d, err
+}
+
+func (c *Client) Me(ctx context.Context) (Me, error) {
+	var m Me
+	_, err := c.do(ctx, "GET", "/v1/me", nil, nil, &m)
+
+	return m, err
+}
+
+func (c *Client) ListDatabases(ctx context.Context) ([]Database, error) {
+	var all []Database
+	tok := ""
+
+	for {
+		var page struct {
+			Items []Database `json:"items"`
+			Next  string     `json:"next_page_token"`
+		}
+
+		q := "/v1/databases?page_size=100"
+		if tok != "" {
+			q += "&page_token=" + url.QueryEscape(tok)
+		}
+
+		if _, err := c.do(ctx, "GET", q, nil, nil, &page); err != nil {
+			return nil, err
+		}
+
+		all = append(all, page.Items...)
+		if page.Next == "" {
+			return all, nil
+		}
+		tok = page.Next
+	}
+}
+
+func (c *Client) GetDatabase(ctx context.Context, id string) (Database, error) {
+	var d Database
+	_, err := c.do(ctx, "GET", "/v1/databases/"+id, nil, nil, &d)
+
+	return d, err
+}
+
+// FindDatabase accepts an ID or a name.
+func (c *Client) FindDatabase(ctx context.Context, idOrName string) (Database, error) {
+	if d, err := c.GetDatabase(ctx, idOrName); err == nil {
+		return d, nil
+	}
+
+	dbs, err := c.ListDatabases(ctx)
+	if err != nil {
+		return Database{}, err
+	}
+
+	for _, d := range dbs {
+		if d.Name == idOrName {
+			return d, nil
+		}
+	}
+
+	return Database{}, &Error{Status: 404, Title: "Not Found", Detail: "no database " + idOrName}
+}
+
+// CreateDatabase creates a database and waits until it is active.
+func (c *Client) CreateDatabase(ctx context.Context, name string) (Database, error) {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases", map[string]string{"name": name}, idem(), &op); err != nil {
+		return Database{}, err
+	}
+
+	if err := c.Wait(ctx, op.ID); err != nil {
+		return Database{}, err
+	}
+
+	return c.GetDatabase(ctx, strings.TrimPrefix(op.Resource, "databases/"))
+}
+
+// DeleteDatabase deletes a database and waits until it is gone.
+func (c *Client) DeleteDatabase(ctx context.Context, id string) error {
+	h, err := c.do(ctx, "GET", "/v1/databases/"+id, nil, nil, nil)
+	if err != nil {
+		return err
+	}
+
+	var op Operation
+	if _, err := c.do(ctx, "DELETE", "/v1/databases/"+id, nil, map[string]string{"If-Match": h.Get("ETag"), "Idempotency-Key": newKey()}, &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
+// Wait polls an operation until it succeeds, and returns an error if it fails or is cancelled.
+func (c *Client) Wait(ctx context.Context, opID string) error {
+	poll, timeout := c.PollInterval, c.Timeout
+	if poll == 0 {
+		poll = 500 * time.Millisecond
+	}
+
+	if timeout == 0 {
+		timeout = 5 * time.Minute
+	}
+	deadline := time.Now().Add(timeout)
+
+	for {
+		var op Operation
+		if _, err := c.do(ctx, "GET", "/v1/operations/"+opID, nil, nil, &op); err != nil {
+			return err
+		}
+
+		switch op.State {
+		case "succeeded":
+			return nil
+		case "failed", "cancelled":
+			if op.Error != nil {
+				return fmt.Errorf("operation %s: %s", op.State, op.Error.Detail)
+			}
+
+			return fmt.Errorf("operation %s", op.State)
+		}
+
+		if time.Now().After(deadline) {
+			return fmt.Errorf("operation %s did not finish within %s", opID, timeout)
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
+// SQL runs a query and returns the response body as is. A cold start (503 with a retry hint) is retried.
+func (c *Client) SQL(ctx context.Context, dbID, query string) (json.RawMessage, error) {
+	return c.data(ctx, dbID, "sql", map[string]string{"query": query})
+}
+
+func (c *Client) data(ctx context.Context, dbID, kind string, body any) (json.RawMessage, error) {
+	var out json.RawMessage
+
+	var err error
+	for i := 0; i < 6; i++ {
+		_, err = c.do(ctx, "POST", "/v1/databases/"+dbID+"/"+kind, body, nil, &out)
+
+		var e *Error
+		if !errors.As(err, &e) || e.Status != http.StatusServiceUnavailable {
+			return out, err
+		}
+
+		wait := time.Duration(max(e.RetryAfter, 1)) * time.Second
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+
+	return out, err
+}
+
+// PutDocument creates or replaces a document.
+func (c *Client) PutDocument(ctx context.Context, dbID, path, content string) error {
+	var err error
+	for i := 0; i < 6; i++ {
+		_, err = c.do(ctx, "PUT", "/v1/databases/"+dbID+"/documents", map[string]string{"path": path, "content": content}, nil, nil)
+
+		var e *Error
+		if !errors.As(err, &e) || e.Status != http.StatusServiceUnavailable {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(max(e.RetryAfter, 1)) * time.Second):
+		}
+	}
+
+	return err
+}
+
+// ImportOptions shape an import. Strip drops that many leading directories from every path (the
+// folder a repository archive wraps everything in); Prefix is put in front of every path.
+type ImportOptions struct {
+	Strip  int
+	Prefix string
+}
+
+// ImportIssue is a file that was not imported, and why.
+type ImportIssue struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// ImportResult says what an import did. Skipped files were refused before upload (unsafe path,
+// too large, not UTF-8); failed files were refused by the database. The lists are cut at 100
+// entries, the counts are complete.
+type ImportResult struct {
+	Imported     int           `json:"imported"`
+	Ignored      int           `json:"ignored"`
+	Skipped      []ImportIssue `json:"skipped"`
+	Failed       []ImportIssue `json:"failed"`
+	SkippedCount int           `json:"skipped_count"`
+	FailedCount  int           `json:"failed_count"`
+	// Truncated means the import stopped at the service's limit (5000 files or 128 MiB unpacked).
+	Truncated bool `json:"truncated"`
+}
+
+// Import uploads a zip or tar.gz archive (up to 32 MiB) and puts every Markdown file in it into
+// the database as a document, keeping its path. One bad file does not stop the others.
+func (c *Client) Import(ctx context.Context, dbID string, archive io.Reader, opt ImportOptions) (ImportResult, error) {
+	q := url.Values{}
+	if opt.Strip > 0 {
+		q.Set("strip", strconv.Itoa(opt.Strip))
+	}
+
+	if opt.Prefix != "" {
+		q.Set("prefix", opt.Prefix)
+	}
+
+	path := "/v1/databases/" + dbID + "/import"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var res ImportResult
+	_, err := c.do(ctx, "POST", path, archive, map[string]string{"Content-Type": "application/gzip"}, &res)
+
+	return res, err
+}
+
+// File is a document to import.
+type File struct {
+	Path    string
+	Content []byte
+}
+
+// ImportFiles packs files into a tar.gz and imports them with one request. Keep a batch under
+// about 4000 files and 24 MiB; ImportFilesBatched does that for you.
+func (c *Client) ImportFiles(ctx context.Context, dbID string, files []File) (ImportResult, error) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+
+	tw := tar.NewWriter(gz)
+	for _, f := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: f.Path, Typeflag: tar.TypeReg, Size: int64(len(f.Content)), Mode: 0o644}); err != nil {
+			return ImportResult{}, err
+		}
+
+		if _, err := tw.Write(f.Content); err != nil {
+			return ImportResult{}, err
+		}
+	}
+
+	if err := tw.Close(); err != nil {
+		return ImportResult{}, err
+	}
+
+	if err := gz.Close(); err != nil {
+		return ImportResult{}, err
+	}
+
+	return c.Import(ctx, dbID, &buf, ImportOptions{})
+}
+
+// ImportFilesBatched imports any number of files in as many requests as needed and adds the
+// results up. progress, if not nil, is called after each batch with the files done so far.
+func (c *Client) ImportFilesBatched(ctx context.Context, dbID string, next func() (File, bool, error), progress func(done int)) (ImportResult, error) {
+	const maxFiles, maxBytes = 1000, 16 << 20
+	var total ImportResult
+	var batch []File
+	size, done := 0, 0
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+
+		r, err := c.ImportFiles(ctx, dbID, batch)
+		if err != nil {
+			return err
+		}
+		total.Imported += r.Imported
+		total.Ignored += r.Ignored
+		total.SkippedCount += r.SkippedCount
+		total.FailedCount += r.FailedCount
+		total.Skipped = append(total.Skipped, r.Skipped...)
+		total.Failed = append(total.Failed, r.Failed...)
+		total.Truncated = total.Truncated || r.Truncated
+		done += len(batch)
+		batch, size = nil, 0
+
+		if progress != nil {
+			progress(done)
+		}
+
+		return nil
+	}
+
+	for {
+		f, ok, err := next()
+		if err != nil {
+			return total, err
+		}
+
+		if !ok {
+			return total, flush()
+		}
+
+		if len(batch) >= maxFiles || size+len(f.Content) > maxBytes {
+			if err := flush(); err != nil {
+				return total, err
+			}
+		}
+		batch, size = append(batch, f), size+len(f.Content)
+	}
+}
+
+// sqlString quotes s as a SQL string literal.
+func sqlString(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// likePrefix is a LIKE pattern that matches paths starting with prefix, whatever characters it holds.
+func likePrefix(prefix string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return sqlString(r.Replace(prefix) + "%")
+}
+
+// DocumentInfo describes one document.
+type DocumentInfo struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+	Tags  string `json:"tags"`
+}
+
+// ListDocuments returns documents whose path starts with prefix (empty for all), ordered by path.
+// limit is capped at 1000 and defaults to 100; after, if not empty, returns only paths after it,
+// which is how to page through more.
+func (c *Client) ListDocuments(ctx context.Context, dbID, prefix, after string, limit int) ([]DocumentInfo, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 1000)
+
+	q := "SELECT path, title, tags FROM documents WHERE path LIKE " + likePrefix(prefix) + ` ESCAPE '\'`
+	if after != "" {
+		q += " AND path > " + sqlString(after)
+	}
+	q += " ORDER BY path LIMIT " + strconv.Itoa(limit)
+
+	raw, err := c.SQL(ctx, dbID, q)
+	if err != nil {
+		return nil, err
+	}
+	var out []DocumentInfo
+
+	return out, json.Unmarshal(raw, &out)
+}
+
+// SearchHit is a block that matched a full-text search.
+type SearchHit struct {
+	Path      string `json:"path"`
+	BlockType string `json:"block_type"`
+	Content   string `json:"content"`
+}
+
+// Search finds blocks that match a full-text query, ordered by document path. limit is capped at 1000 and defaults to 20.
+func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]SearchHit, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	limit = min(limit, 1000)
+
+	raw, err := c.SQL(ctx, dbID, "SELECT d.path AS path, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, "+sqlString(query)+") ORDER BY d.path, b.pre LIMIT "+strconv.Itoa(limit))
+	if err != nil {
+		return nil, err
+	}
+	var out []SearchHit
+
+	return out, json.Unmarshal(raw, &out)
+}
+
+// ReadDocument returns a document's text, rebuilt from its blocks in order (mq-db stores blocks,
+// not the source file, so formatting can differ from what was uploaded). found is false if the
+// path does not exist.
+func (c *Client) ReadDocument(ctx context.Context, dbID, path string) (text string, found bool, err error) {
+	raw, err := c.SQL(ctx, dbID, "SELECT b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.path = "+sqlString(path)+" ORDER BY b.pre")
+	if err != nil {
+		return "", false, err
+	}
+
+	var rows []struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) == 0 {
+		return "", false, err
+	}
+
+	parts := make([]string, len(rows))
+	for i, r := range rows {
+		parts[i] = r.Content
+	}
+
+	return strings.Join(parts, "\n\n"), true, nil
+}
+
+func (c *Client) DeleteDocument(ctx context.Context, dbID, path string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/databases/"+dbID+"/documents?path="+url.QueryEscape(path), nil, nil, nil)
+	return err
+}
+
+func (c *Client) ListTokens(ctx context.Context) ([]Token, error) {
+	var page struct {
+		Items []Token `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/tokens?page_size=100", nil, nil, &page)
+
+	return page.Items, err
+}
+
+// CreateToken scopes are db:read, db:write, db:admin and org:admin. databaseIDs may be empty.
+func (c *Client) CreateToken(ctx context.Context, name string, scopes []string, expiresInDays int, databaseIDs []string) (TokenCreated, error) {
+	body := map[string]any{"name": name, "scopes": scopes}
+	if expiresInDays > 0 {
+		body["expires_in_days"] = expiresInDays
+	}
+
+	if len(databaseIDs) > 0 {
+		body["database_ids"] = databaseIDs
+	}
+	var t TokenCreated
+	_, err := c.do(ctx, "POST", "/v1/tokens", body, nil, &t)
+
+	return t, err
+}
+
+// Session is a sign-in: a browser or tool that logged in to the account.
+type Session struct {
+	ID         string `json:"id"`
+	OrgID      string `json:"org_id"`
+	UserAgent  string `json:"user_agent"`
+	IP         string `json:"ip"`
+	LastUsedIP string `json:"last_used_ip"`
+	CreatedAt  string `json:"create_time"`
+	LastUsedAt string `json:"last_used_time,omitempty"`
+	ExpiresAt  string `json:"expire_time,omitempty"`
+	// Current is true for the session that made the request.
+	Current bool `json:"current"`
+}
+
+// ListSessions returns the caller's signed-in sessions in every organization, newest first.
+func (c *Client) ListSessions(ctx context.Context) ([]Session, error) {
+	var l struct {
+		Items []Session `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/sessions", nil, nil, &l)
+
+	return l.Items, err
+}
+
+// RevokeSession signs one session out. Revoking the current session is a log out.
+func (c *Client) RevokeSession(ctx context.Context, id string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/sessions/"+id, nil, nil, nil)
+	return err
+}
+
+// RevokeOtherSessions signs out every session but the current one and says how many it ended.
+// API tokens are not touched.
+func (c *Client) RevokeOtherSessions(ctx context.Context) (int, error) {
+	var r struct {
+		Revoked int `json:"revoked"`
+	}
+	_, err := c.do(ctx, "POST", "/v1/sessions/revoke-others", nil, nil, &r)
+
+	return r.Revoked, err
+}
+
+// OAuthProvider is an identity provider the service lets people sign in with.
+type OAuthProvider struct {
+	ID   string `json:"id"` // "github" or "google"
+	Name string `json:"name"`
+}
+
+// OAuthProviders lists the providers the service offers. Empty if none is configured. It needs no token.
+func (c *Client) OAuthProviders(ctx context.Context) ([]OAuthProvider, error) {
+	var l struct {
+		Items []OAuthProvider `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/oauth/providers", nil, nil, &l)
+
+	return l.Items, err
+}
+
+// ExchangeOAuthCode trades the one-time code from a provider sign-in (the sso= value of the
+// address the browser was sent back to) for a session. mfaCode is needed when the account has
+// multi-factor authentication: without it the error has type .../mfa-required and the code stays usable.
+func (c *Client) ExchangeOAuthCode(ctx context.Context, code, mfaCode string) (AuthResult, error) {
+	body := map[string]string{"code": code}
+	if mfaCode != "" {
+		body["mfa_code"] = mfaCode
+	}
+	var r AuthResult
+	_, err := c.do(ctx, "POST", "/v1/oauth/exchange", body, nil, &r)
+
+	return r, err
+}
+
+// Identity is a provider account linked to the signed-in user.
+type Identity struct {
+	Provider  string `json:"provider"`
+	Email     string `json:"email"`
+	CreatedAt string `json:"create_time"`
+}
+
+func (c *Client) ListIdentities(ctx context.Context) ([]Identity, error) {
+	var l struct {
+		Items []Identity `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/oauth/identities", nil, nil, &l)
+
+	return l.Items, err
+}
+
+// UnlinkOAuthProvider fails with 409 if it is the user's only way to sign in.
+func (c *Client) UnlinkOAuthProvider(ctx context.Context, provider string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/oauth/"+provider+"/link", nil, nil, nil)
+	return err
+}
+
+func cmpOr(v, def string) string {
+	if v == "" {
+		return def
+	}
+
+	return v
+}
+
+func (c *Client) RevokeToken(ctx context.Context, id string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/tokens/"+id, nil, nil, nil)
+	return err
+}
+
+func (c *Client) ListBackups(ctx context.Context, dbID string) ([]Backup, error) {
+	var page struct {
+		Items []Backup `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/databases/"+dbID+"/backups?page_size=100", nil, nil, &page)
+
+	return page.Items, err
+}
+
+// CreateBackup takes a manual backup and waits for it.
+func (c *Client) CreateBackup(ctx context.Context, dbID string) error {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/backups", nil, idem(), &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
+// Restore creates a new database from a backup and waits for it. The source is not changed.
+func (c *Client) Restore(ctx context.Context, dbID, backupID, newName string) (Database, error) {
+	var op Operation
+
+	body := map[string]string{"backup_id": backupID, "name": newName}
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/restore", body, idem(), &op); err != nil {
+		return Database{}, err
+	}
+
+	if err := c.Wait(ctx, op.ID); err != nil {
+		return Database{}, err
+	}
+
+	return c.GetDatabase(ctx, strings.TrimPrefix(op.Resource, "databases/"))
+}
+
+// ServiceStatus is the public status of the service: operational, degraded or outage.
+type ServiceStatus struct {
+	Status     string `json:"status"`
+	UpdateTime string `json:"update_time"`
+	Components []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	} `json:"components"`
+}
+
+// Status reads the public status. It needs no token.
+func (c *Client) Status(ctx context.Context) (ServiceStatus, error) {
+	var st ServiceStatus
+	_, err := c.do(ctx, "GET", "/v1/status", nil, nil, &st)
+
+	return st, err
+}
+
+// BackupExport is the state of an exported backup. State is pending, ready or failed.
+type BackupExport struct {
+	BackupID   string `json:"backup_id"`
+	State      string `json:"state"`
+	Bytes      int64  `json:"bytes"`
+	ExpireTime string `json:"expire_time"`
+	Message    string `json:"message"`
+}
+
+// ExportBackup asks for a downloadable copy of a backup and waits until it is ready. The copy is
+// a gzipped tar of the backup directory (what `mq-db restore --from` reads) and is kept for 24
+// hours. It needs db:admin.
+func (c *Client) ExportBackup(ctx context.Context, backupID string) (BackupExport, error) {
+	var ex BackupExport
+	if _, err := c.do(ctx, "POST", "/v1/backups/"+backupID+"/export", nil, nil, &ex); err != nil {
+		return ex, err
+	}
+
+	for ex.State == "pending" {
+		select {
+		case <-ctx.Done():
+			return ex, ctx.Err()
+		case <-time.After(max(c.PollInterval, 20*time.Millisecond)):
+		}
+
+		if _, err := c.do(ctx, "GET", "/v1/backups/"+backupID+"/export", nil, nil, &ex); err != nil {
+			return ex, err
+		}
+	}
+
+	if ex.State == "failed" {
+		return ex, fmt.Errorf("export failed: %s", ex.Message)
+	}
+
+	return ex, nil
+}
+
+// DownloadBackup streams a ready export to w and returns the bytes written. Call ExportBackup first.
+func (c *Client) DownloadBackup(ctx context.Context, backupID string, w io.Writer) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.BaseURL+"/v1/backups/"+backupID+"/download", nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+
+	res, err := hc.Do(req)
+	if err != nil {
+		return 0, errors.New(strings.ReplaceAll(err.Error(), c.Token, "[redacted]"))
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+		e := &Error{Status: res.StatusCode, Title: http.StatusText(res.StatusCode)}
+
+		var p struct{ Title, Detail string }
+		if json.Unmarshal(b, &p) == nil && p.Title != "" {
+			e.Title, e.Detail = p.Title, p.Detail
+		}
+
+		return 0, e
+	}
+
+	return io.Copy(w, res.Body)
+}
+
+// Usage returns the monthly usage report as JSON. month is "YYYY-MM", or empty for this month.
+func (c *Client) Usage(ctx context.Context, month string) (json.RawMessage, error) {
+	var out json.RawMessage
+
+	q := "/v1/usage"
+	if month != "" {
+		q += "?month=" + url.QueryEscape(month)
+	}
+	_, err := c.do(ctx, "GET", q, nil, nil, &out)
+
+	return out, err
+}
+
+// DeleteAccount deletes the account for good. The client's token must be a session (from Login),
+// code is needed only with MFA on, and password only if the account has one. Databases in an
+// organization nobody else belongs to must be deleted first.
+func (c *Client) DeleteAccount(ctx context.Context, email, password, code string) error {
+	body := map[string]string{"confirm_email": email}
+	if password != "" {
+		body["password"] = password
+	}
+
+	if code != "" {
+		body["code"] = code
+	}
+	_, err := c.do(ctx, "POST", "/v1/me/delete", body, nil, nil)
+
+	return err
+}

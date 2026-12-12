@@ -1,0 +1,722 @@
+// Package gateway is the data path: it authenticates a request with the same tokens as the API,
+// finds the database's mq-db instance, wakes it if it was scaled to zero, and proxies the query.
+// The instance's own API key never leaves the platform: the client authenticates to the gateway
+// and the gateway authenticates to mq-db.
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/datakey"
+	"github.com/harehare/marquire/internal/problem"
+	"github.com/harehare/marquire/internal/store"
+	"github.com/harehare/marquire/internal/telemetry"
+)
+
+// Caller is what the gateway needs to know about a request's sender.
+type Caller struct {
+	OrgID string
+	Can   func(scope gen.Scope) bool
+	// CanUseDatabase is nil for a token that reaches every database of the org.
+	CanUseDatabase func(id string) bool
+}
+
+// Auth authenticates requests and writes errors in the API's problem+json shape.
+type Auth interface {
+	// Authenticate checks the request's credential. Denied has written the error response;
+	// Unavailable (the store failed) has written nothing, so the gateway can fall back.
+	Authenticate(w http.ResponseWriter, r *http.Request) (Caller, Outcome)
+	Problem(w http.ResponseWriter, r *http.Request, status int, code problem.Code, title, detail string, retryAfter time.Duration)
+}
+
+type Gateway struct {
+	Store  store.Store
+	Auth   Auth
+	Unseal func(string) (string, error)
+	Log    *slog.Logger
+	Now    func() time.Time
+
+	// ColdStartTimeout bounds how long a request waits for a stopped database to start.
+	ColdStartTimeout time.Duration
+	// IdleAfter is how long a running database may go without a request before it is stopped.
+	IdleAfter time.Duration
+	// KeyGrace is how long the previous key stays accepted after a rotation (default 15
+	// minutes). Keep it longer than StaleFor, so a gateway working from memory never presents a
+	// key that has been dropped.
+	KeyGrace time.Duration
+	// UpstreamTimeout bounds one query.
+	UpstreamTimeout time.Duration
+	Poll            time.Duration
+	// MaxInflightPerDB and MaxInflight cap concurrent requests (defaults 64 and 512).
+	MaxInflightPerDB, MaxInflight int
+	// StaleFor is how long remembered credentials and routes may stand in for an unreachable
+	// store (default 10m). A token revoked during an outage stays usable until then.
+	StaleFor time.Duration
+	// BreakerThreshold consecutive connection failures open an instance's circuit for
+	// BreakerOpenFor (defaults 5 and 10s).
+	BreakerThreshold int
+	BreakerOpenFor   time.Duration
+	// Tel records metrics and spans; nil means none.
+	Tel *telemetry.Telemetry
+
+	once     sync.Once
+	mem      *memory
+	meter    *meter
+	breakers breakers
+	total    int
+	proxy    *httputil.ReverseProxy
+	mu       sync.Mutex
+	keys     map[string]cachedKey // by sealed value
+	touched  map[string]time.Time
+	inflight map[string]int
+	maxBody  int64
+}
+
+type cachedKey struct {
+	plain string
+	used  time.Time
+}
+
+// touchEvery is how often, at most, a database's activity is written to the store.
+const touchEvery = 2 * time.Second
+
+const maxBody = 1 << 20
+
+var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func (g *Gateway) init() {
+	g.once.Do(func() {
+		if g.Now == nil {
+			g.Now = time.Now
+		}
+
+		if g.Tel == nil {
+			g.Tel = telemetry.Noop()
+		}
+
+		if g.Log == nil {
+			g.Log = slog.Default()
+		}
+
+		if g.ColdStartTimeout == 0 {
+			g.ColdStartTimeout = 30 * time.Second
+		}
+
+		if g.KeyGrace == 0 {
+			g.KeyGrace = 15 * time.Minute
+		}
+
+		if g.IdleAfter == 0 {
+			g.IdleAfter = 5 * time.Minute
+		}
+
+		if g.UpstreamTimeout == 0 {
+			g.UpstreamTimeout = 60 * time.Second
+		}
+
+		if g.Poll == 0 {
+			g.Poll = 100 * time.Millisecond
+		}
+
+		if g.MaxInflightPerDB == 0 {
+			g.MaxInflightPerDB = 64
+		}
+
+		if g.MaxInflight == 0 {
+			g.MaxInflight = 512
+		}
+
+		if g.StaleFor == 0 {
+			g.StaleFor = 10 * time.Minute
+		}
+
+		if g.BreakerThreshold == 0 {
+			g.BreakerThreshold = 5
+		}
+
+		if g.BreakerOpenFor == 0 {
+			g.BreakerOpenFor = 10 * time.Second
+		}
+		g.mem = newMemory()
+		g.meter = newMeter()
+		g.keys, g.touched, g.inflight = map[string]cachedKey{}, map[string]time.Time{}, map[string]int{}
+		g.proxy = &httputil.ReverseProxy{
+			Rewrite:   func(*httputil.ProxyRequest) {}, // set per request; see serve
+			Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, ResponseHeaderTimeout: g.UpstreamTimeout, MaxIdleConnsPerHost: g.MaxInflightPerDB, IdleConnTimeout: 30 * time.Second},
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+				// The instance vanished between lookup and proxy (it was stopped, or it crashed).
+				g.Log.WarnContext(r.Context(), "gateway: upstream error", "error", err)
+				g.Auth.Problem(w, r, http.StatusServiceUnavailable, problem.UpstreamUnavailable, "Service Unavailable", "the database is not reachable right now; retry", time.Second)
+			},
+		}
+	})
+}
+
+// route is one thing the gateway forwards to an instance.
+type route struct {
+	path  string    // on the instance
+	scope gen.Scope // what the caller's token must allow
+	// keepPath forwards the "path" query parameter (and nothing else of the query).
+	keepPath bool
+	// limit is the largest request body; zero means maxBody.
+	limit int64
+	// handle serves the request itself instead of proxying it. addr and key reach the instance.
+	// It reports whether the instance failed, which the circuit breaker counts.
+	handle func(g *Gateway, w http.ResponseWriter, r *http.Request, addr, key string) (failed bool)
+}
+
+var (
+	routeSQL       = route{path: "/sql", scope: gen.DbRead}
+	routePutDoc    = route{path: "/documents", scope: gen.DbWrite}
+	routeDeleteDoc = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
+	// routeImport unpacks an archive of Markdown files into documents (see importArchive).
+	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive}
+)
+
+// Handler serves POST /v1/databases/{id}/sql and /import, and PUT and DELETE .../documents.
+func (g *Gateway) Handler() http.Handler {
+	g.init()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/databases/{id}/sql", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQL) })
+	mux.HandleFunc("PUT /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routePutDoc) })
+	mux.HandleFunc("POST /v1/databases/{id}/import", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeImport) })
+	mux.HandleFunc("DELETE /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeDeleteDoc) })
+
+	return g.Tel.HTTPServer(func(r *http.Request) string {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/documents"):
+			return "/databases/{id}/documents"
+		case strings.HasSuffix(r.URL.Path, "/import"):
+			return "/databases/{id}/import"
+		}
+
+		return "/databases/{id}/sql"
+	}, mux)
+}
+
+func (g *Gateway) problem(w http.ResponseWriter, r *http.Request, status int, code problem.Code, title, detail string) {
+	g.Auth.Problem(w, r, status, code, title, detail, 0)
+}
+
+// refusal is why a request is not forwarded: the metric label and the error to answer with.
+type refusal struct {
+	result        string
+	status        int // 0 means nothing is written (the caller has gone)
+	code          problem.Code
+	title, detail string
+	retryAfter    time.Duration
+}
+
+var (
+	refuseNotFound         = &refusal{"not_found", http.StatusNotFound, problem.NotFound, "Not Found", "database not found", 0}
+	refuseStoreUnavailable = &refusal{"store_unavailable", http.StatusServiceUnavailable, problem.ServiceUnavailable, "Service Unavailable", "the service cannot reach its database right now; retry shortly", 2 * time.Second}
+)
+
+// target is where an admitted request goes.
+type target struct {
+	id, addr, key string
+	cold          bool // the request waited for the database to start
+}
+
+// serve runs one request through the checks, in the order that matters, and forwards it.
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
+	start := time.Now()
+
+	result := "ok"
+	defer func() {
+		a := telemetry.Attr("result", result)
+		g.Tel.M.GatewayRequests.Add(r.Context(), 1, a)
+		g.Tel.M.GatewayDuration.Record(r.Context(), time.Since(start).Seconds(), a)
+	}()
+	refuse := func(no *refusal) {
+		result = no.result
+
+		if no.status != 0 {
+			g.Auth.Problem(w, r, no.status, no.code, no.title, no.detail, no.retryAfter)
+		}
+	}
+
+	// stale: something was answered from memory because the store could not be read.
+	caller, staleCaller, no := g.authenticate(w, r)
+	if no != nil {
+		refuse(no)
+		return
+	}
+
+	if caller == nil { // Auth has written the response
+		result = "unauthorized"
+		return
+	}
+
+	id := r.PathValue("id")
+
+	staleDB, no := g.checkDatabase(r, rt, *caller, id)
+	if no != nil {
+		refuse(no)
+		return
+	}
+
+	t, no := g.route(r, *caller, id)
+	if no != nil {
+		refuse(no)
+		return
+	}
+
+	if !g.breakers.allow(id, g.Now(), g.BreakerThreshold) {
+		refuse(&refusal{"circuit_open", http.StatusServiceUnavailable, problem.CircuitOpen, "Service Unavailable", "the database is not accepting connections; retry shortly", g.BreakerOpenFor})
+		return
+	}
+
+	if !g.begin(id) {
+		refuse(&refusal{"shed", http.StatusTooManyRequests, problem.TooManyRequests, "Too Many Requests", "the database has too many queries in flight; retry shortly", time.Second})
+		return
+	}
+	defer g.end(id)
+
+	if ok, limit := g.admit(r.Context(), caller.OrgID); !ok {
+		refuse(&refusal{"quota_exceeded", http.StatusForbidden, problem.QuotaExceeded, "Quota Exceeded",
+			fmt.Sprintf("the plan allows at most %d queries per month; the allowance renews at the start of next month (UTC)", limit), 0})
+
+		return
+	}
+
+	switch {
+	case !g.forward(w, r, rt, caller.OrgID, t):
+		result = "upstream_unavailable"
+	case staleCaller || staleDB:
+		result = "ok_stale"
+	}
+}
+
+// authenticate identifies the sender, from memory if the store cannot be read. A nil caller with
+// no refusal means the credential was rejected and the response is already written.
+func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller *Caller, stale bool, no *refusal) {
+	authz := r.Header.Get("Authorization")
+	c, out := g.Auth.Authenticate(w, r)
+
+	switch out {
+	case Denied:
+		return nil, false, nil
+	case Unavailable:
+		remembered, ok := g.mem.caller(authz, g.Now(), g.StaleFor)
+		if !ok {
+			return nil, false, refuseStoreUnavailable
+		}
+
+		return &remembered, true, nil
+	}
+
+	g.mem.putCaller(authz, c, g.Now())
+
+	return &c, false, nil
+}
+
+// checkDatabase says whether the caller may send this kind of request to this database.
+func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id string) (stale bool, no *refusal) {
+	if !caller.Can(rt.scope) {
+		return false, &refusal{"forbidden", http.StatusForbidden, problem.Forbidden, "Forbidden", "token lacks scope " + string(rt.scope), 0}
+	}
+
+	if !uuidRe.MatchString(id) {
+		return false, refuseNotFound
+	}
+
+	// A limited token cannot tell a database it may not use from one that does not exist.
+	if caller.CanUseDatabase != nil && !caller.CanUseDatabase(id) {
+		return false, refuseNotFound
+	}
+
+	// Scoped to the caller's org: another tenant's database is indistinguishable from a missing one.
+	db, err := g.Store.GetDatabase(r.Context(), caller.OrgID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, refuseNotFound
+	}
+
+	if err != nil {
+		g.Log.ErrorContext(r.Context(), "gateway: database lookup", "error", err)
+
+		remembered, ok := g.mem.db(caller.OrgID, id, g.Now(), g.StaleFor)
+		if !ok {
+			return false, refuseStoreUnavailable
+		}
+		db, stale = remembered, true
+	} else {
+		g.mem.putDB(caller.OrgID, db, g.Now())
+	}
+
+	if db.State != store.DatabaseActive {
+		return stale, &refusal{"not_active", http.StatusConflict, problem.DatabaseNotActive, "Conflict", "database is " + string(db.State), 0}
+	}
+
+	return stale, nil
+}
+
+// route finds the running instance, starting it if need be, and the key to present to it.
+func (g *Gateway) route(r *http.Request, caller Caller, id string) (target, *refusal) {
+	start := time.Now()
+
+	in, cold, err := g.wake(r.Context(), id)
+	if cold {
+		res := "ok"
+		if err != nil {
+			res = "timeout"
+		}
+		g.Tel.M.ColdStarts.Add(r.Context(), 1, telemetry.Attr("result", res))
+		g.Tel.M.ColdStartDuration.Record(r.Context(), time.Since(start).Seconds())
+	}
+
+	switch {
+	case errors.Is(err, context.Canceled):
+		return target{}, &refusal{result: "canceled"}
+	case errors.Is(err, context.DeadlineExceeded):
+		g.Log.WarnContext(r.Context(), "gateway: wake", "instance_id", id, "error", err)
+
+		return target{}, &refusal{"cold_start_timeout", http.StatusServiceUnavailable, problem.ColdStartTimeout, "Service Unavailable", "the database is starting; retry shortly", 2 * time.Second}
+	case err != nil:
+		g.Log.ErrorContext(r.Context(), "gateway: wake", "instance_id", id, "error", err)
+
+		return target{}, refuseStoreUnavailable
+	}
+
+	key, err := g.key(in.DataKey)
+	if err != nil {
+		g.Log.ErrorContext(r.Context(), "gateway: unseal", "error", err)
+
+		return target{}, &refusal{"error", http.StatusInternalServerError, problem.Internal, "Internal Server Error", "internal error", 0}
+	}
+
+	// The key is the narrowest one the caller's scopes need: the instance itself refuses
+	// whatever that key may not do, whatever the request says. Only db:admin gets the full key,
+	// which is the one that may change schema.
+	switch {
+	case caller.Can(gen.DbAdmin):
+	case caller.Can(gen.DbWrite):
+		key = datakey.Derive(key, datakey.Writer)
+	default:
+		key = datakey.Derive(key, datakey.Reader)
+	}
+
+	return target{id: id, addr: in.Addr, key: key, cold: cold}, nil
+}
+
+// forward sends an admitted request to its instance and records the usage. It returns false if
+// the instance could not be reached.
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgID string, t target) (reached bool) {
+	failed := false
+	sw := &statusWriter{ResponseWriter: w}
+
+	w = sw
+	defer func() { g.record(orgID, t.id, failed || sw.status >= 500, sw.bytes) }()
+
+	limit := rt.limit
+	if limit == 0 {
+		limit = maxBody
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if t.cold {
+		w.Header().Set("X-Marquire-Cold-Start", "true")
+	}
+
+	if rt.handle != nil {
+		failed = rt.handle(g, w, r, t.addr, t.key)
+		if failed {
+			g.mem.forget(t.id)
+		}
+	} else {
+		g.proxyTo(rt, t, func() {
+			failed = true
+			g.mem.forget(t.id) // the instance may have moved; look it up again
+		}).ServeHTTP(w, r)
+	}
+	g.breakers.record(t.id, !failed, g.Now(), g.BreakerThreshold, g.BreakerOpenFor)
+
+	return !failed
+}
+
+// proxyTo relays a request to the instance, replacing the caller's identity with the platform's key.
+func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseProxy {
+	upstream := &url.URL{Scheme: "http", Host: t.addr, Path: rt.path}
+
+	return &httputil.ReverseProxy{
+		Transport: g.proxy.Transport,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			onError()
+			g.proxy.ErrorHandler(w, r, err)
+		},
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(upstream)
+
+			pr.Out.URL.Path, pr.Out.URL.RawPath, pr.Out.URL.RawQuery = rt.path, "", ""
+			if rt.keepPath {
+				pr.Out.URL.RawQuery = url.Values{"path": {pr.In.URL.Query().Get("path")}}.Encode()
+			}
+
+			// Nothing of the caller's identity goes upstream; the platform's key replaces it.
+			for _, h := range []string{"Authorization", "Api-Key", "Cookie", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+				pr.Out.Header.Del(h)
+			}
+			pr.Out.Header.Set("Authorization", "Bearer "+t.key)
+			// mq-db does not read traceparent yet (mq-db G7), but the next hop will.
+			telemetry.Inject(pr.In.Context(), pr.Out.Header)
+		},
+	}
+}
+
+// begin admits a request unless the database or the gateway is at its limit.
+func (g *Gateway) begin(id string) bool {
+	if !g.beginWithoutTouch(id) {
+		return false
+	}
+	g.touch(id)
+
+	return true
+}
+
+func (g *Gateway) beginWithoutTouch(id string) bool {
+	g.mu.Lock()
+	if g.inflight[id] >= g.MaxInflightPerDB || g.total >= g.MaxInflight {
+		g.mu.Unlock()
+		return false
+	}
+	g.inflight[id]++
+	g.total++
+	g.mu.Unlock()
+
+	return true
+}
+
+func (g *Gateway) end(id string) {
+	g.release(id)
+	g.touch(id)
+}
+
+func (g *Gateway) release(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.total--
+	if g.inflight[id]--; g.inflight[id] <= 0 {
+		delete(g.inflight, id)
+	}
+}
+
+// prune drops cache entries that can no longer make a difference, so that the gateway does not
+// keep something for every database and every rotated key it has ever seen.
+func (g *Gateway) prune() {
+	now := g.Now()
+
+	g.mu.Lock()
+	for id, at := range g.touched {
+		if now.Sub(at) >= touchEvery {
+			delete(g.touched, id)
+		}
+	}
+
+	for sealed, k := range g.keys {
+		if now.Sub(k.used) >= g.StaleFor {
+			delete(g.keys, sealed)
+		}
+	}
+	g.mu.Unlock()
+
+	g.mem.prune(now, g.StaleFor)
+}
+
+// touch records activity, at most every two seconds per database, to spare the store.
+func (g *Gateway) touch(id string) {
+	now := g.Now()
+	g.mu.Lock()
+
+	last := g.touched[id]
+	if now.Sub(last) < touchEvery {
+		g.mu.Unlock()
+		return
+	}
+	g.touched[id] = now
+	g.mu.Unlock()
+
+	if err := g.Store.TouchInstance(context.Background(), id, now); err != nil {
+		g.Log.Warn("gateway: touch", "database", id, "error", err)
+	}
+}
+
+func (g *Gateway) key(sealed string) (string, error) {
+	now := g.Now()
+	g.mu.Lock()
+	c, ok := g.keys[sealed]
+	if ok {
+		g.keys[sealed] = cachedKey{c.plain, now}
+	}
+	g.mu.Unlock()
+
+	if ok {
+		return c.plain, nil
+	}
+
+	plain, err := g.Unseal(sealed)
+	if err != nil {
+		return "", err
+	}
+	g.mu.Lock()
+	g.keys[sealed] = cachedKey{plain, now}
+	g.mu.Unlock()
+
+	return plain, nil
+}
+
+// wake returns a serving instance, starting it first if it is scaled to zero. cold reports
+// whether the caller had to wait for a start.
+func (g *Gateway) wake(ctx context.Context, id string) (in store.Instance, cold bool, err error) {
+	in, err = g.Store.GetInstance(ctx, id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		// The store is unreachable. A database that was running when we last looked can still be
+		// queried; one that needs waking cannot, because waking is a store write.
+		if m, ok := g.mem.inst(id, g.Now(), g.StaleFor); ok && m.Run == store.RunRunning && m.Phase == store.PhaseRunning {
+			return m, false, nil
+		}
+
+		return in, false, err
+	}
+
+	if err != nil {
+		return in, false, err
+	}
+
+	if in.Run == store.RunRunning && in.Phase == store.PhaseRunning {
+		g.mem.putInst(in, g.Now())
+		return in, false, nil
+	}
+
+	if in.Run == store.RunAbsent {
+		return in, false, errors.New("instance is being removed")
+	}
+
+	if in.Run != store.RunRunning {
+		if err := g.Store.SetInstanceRun(ctx, id, store.RunRunning, g.Now()); err != nil {
+			return in, false, err
+		}
+		g.Log.Info("gateway: waking", "database", id)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, g.ColdStartTimeout)
+	defer cancel()
+
+	tick := time.NewTicker(g.Poll)
+	defer tick.Stop()
+
+	for {
+		in, err = g.Store.GetInstance(ctx, id)
+		if err != nil {
+			return in, true, err
+		}
+
+		if in.Run == store.RunRunning && in.Phase == store.PhaseRunning {
+			g.mem.putInst(in, g.Now())
+			return in, true, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return in, true, ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+// Reap stops databases that have had no request for IdleAfter. It runs until ctx ends.
+func (g *Gateway) Reap(ctx context.Context, every time.Duration) {
+	g.init()
+
+	t := time.NewTicker(every)
+	defer t.Stop()
+	lastFlush := g.Now()
+
+	for {
+		select {
+		case <-ctx.Done():
+			_ = g.Flush(context.Background()) // the last batch
+			return
+		case <-t.C:
+		}
+		g.ReapOnce(ctx)
+		g.SweepKeys(ctx)
+		g.SampleRunning(ctx)
+
+		if now := g.Now(); now.Sub(lastFlush) >= FlushEvery {
+			lastFlush = now
+			g.prune()
+
+			if err := g.Flush(ctx); err != nil {
+				g.Log.WarnContext(ctx, "gateway: flush usage", "error", err)
+			}
+		}
+	}
+}
+
+// SweepKeys moves key rotations along: a staged key becomes current once its agent has applied
+// it, and a retired key is dropped once the grace period is over.
+func (g *Gateway) SweepKeys(ctx context.Context) {
+	g.init()
+	now := g.Now()
+
+	promoted, err := g.Store.PromoteStagedKeys(ctx, now)
+	if err != nil {
+		g.Log.Error("gateway: promote keys", "error", err)
+	}
+
+	expired, err := g.Store.ExpirePreviousKeys(ctx, now.Add(-g.KeyGrace), now)
+	if err != nil {
+		g.Log.Error("gateway: expire keys", "error", err)
+	}
+
+	for _, id := range promoted {
+		g.Log.InfoContext(ctx, "gateway: key rotated", "instance_id", id)
+	}
+
+	for _, id := range expired {
+		g.Log.InfoContext(ctx, "gateway: previous key dropped", "instance_id", id)
+	}
+}
+
+// ReapOnce scales idle databases to zero and returns how many it stopped.
+func (g *Gateway) ReapOnce(ctx context.Context) int {
+	g.init()
+
+	idle, err := g.Store.ListIdleInstances(ctx, g.Now().Add(-g.IdleAfter), 100)
+	if err != nil {
+		g.Log.Error("gateway: list idle", "error", err)
+		return 0
+	}
+	n := 0
+
+	for _, in := range idle {
+		g.mu.Lock()
+		busy := g.inflight[in.DatabaseID] > 0
+		g.mu.Unlock()
+
+		if busy {
+			continue
+		}
+
+		if err := g.Store.SetInstanceRun(ctx, in.DatabaseID, store.RunStopped, g.Now()); err == nil {
+			g.Tel.M.ScaledToZero.Add(ctx, 1)
+			g.Log.InfoContext(ctx, "gateway: scaled to zero", "instance_id", in.DatabaseID)
+			n++
+		}
+	}
+
+	return n
+}
