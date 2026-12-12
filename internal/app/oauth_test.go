@@ -152,7 +152,7 @@ func TestMCPSignInWithOAuth(t *testing.T) {
 	}
 
 	code, info := r.json("GET", "/v1/authorization-requests?request="+url.QueryEscape(sealed), session, nil)
-	if code != 200 || info["client_name"] != "Test client" || info["loopback"] != true || info["write_requested"] != false {
+	if code != 200 || info["client_name"] != "Test client" || info["loopback"] != true || info["write_requested"] != false || info["client_domain"] != nil {
 		t.Fatalf("request: %d %v", code, info)
 	}
 

@@ -69,6 +69,11 @@ func (s *Server) GetAuthorizationRequest(ctx context.Context, r gen.GetAuthoriza
 
 	out := gen.GetAuthorizationRequest200JSONResponse{ClientName: req.ClientName, RedirectHost: u.Host, Loopback: loopbackHost(u.Hostname()),
 		WriteRequested: req.Write, OrgId: org.ID, OrgName: org.Name}
+	// A client known by the address of its own description is at least run by that domain.
+	if c, cerr := url.Parse(req.ClientID); cerr == nil && c.Scheme == "https" {
+		out.ClientDomain = &c.Host
+	}
+
 	if req.Database != "" {
 		out.Database = &req.Database
 	}

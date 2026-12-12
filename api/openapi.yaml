@@ -1255,6 +1255,7 @@ components:
       required: [client_name, redirect_host, loopback, write_requested, org_id, org_name]
       properties:
         client_name: {type: string, description: 'As the application described itself; not verified'}
+        client_domain: {type: string, description: 'The domain that publishes the application''s description. Absent when it registered itself, so nothing says who it is'}
         redirect_host: {type: string, description: 'Where the browser is sent back to'}
         loopback: {type: boolean, description: 'The redirect goes to this computer, so any program on it could be asking'}
         write_requested: {type: boolean}

@@ -97,6 +97,7 @@ describe("console", () => {
     mount("/authorize?request=sealed");
     expect(await screen.findByRole("button", { name: "Allow" })).toBeEnabled();
     expect(screen.getByLabelText("notes")).toBeChecked();
+    expect(screen.getByText(/Not verified/)).toBeInTheDocument();
     expect(screen.queryByText(/create, change and delete/)).not.toBeInTheDocument();
     expect(calls).not.toContain("POST /v1/authorization-requests/decision");
   });
@@ -104,11 +105,12 @@ describe("console", () => {
   it("does not widen access when the named database is not there", async () => {
     sessionStorage.setItem("marquire.token", "s");
     mockApi({
-      "GET /v1/authorization-requests": { client_name: "Claude", redirect_host: "claude.ai", loopback: false, write_requested: true, database: "gone", org_id: "o1", org_name: "acme" },
+      "GET /v1/authorization-requests": { client_name: "Claude", client_domain: "claude.ai", redirect_host: "claude.ai", loopback: false, write_requested: true, database: "gone", org_id: "o1", org_name: "acme" },
       "GET /v1/orgs": { items: [] },
     });
     mount("/authorize?request=sealed");
     expect(await screen.findByRole("button", { name: "Allow" })).toBeDisabled();
     expect(screen.getByLabelText(/create, change and delete/)).not.toBeChecked();
+    expect(screen.queryByText(/Not verified/)).not.toBeInTheDocument();
   });
 });

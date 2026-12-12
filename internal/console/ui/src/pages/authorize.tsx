@@ -49,7 +49,10 @@ export function AuthorizePage() {
       <PageHead title="Allow access?" />
       <div className="card">
         <p><strong>{r.client_name}</strong> wants to use the documents of <strong>{r.org_name}</strong> as you.</p>
-        <p className="muted">The name is what the application calls itself. Your answer is sent to <span className="mono">{r.redirect_host}</span>.</p>
+        {r.client_domain
+          ? <p className="muted">Published by <span className="mono">{r.client_domain}</span>. The name is its own choice.</p>
+          : <Note>Not verified: this application registered itself, so anyone could have chosen this name.</Note>}
+        <p className="muted">Your answer is sent to <span className="mono">{r.redirect_host}</span>.</p>
         {r.loopback && <Note>That address is this computer. Continue only if you started connecting an application here just now.</Note>}
         {orgs.data && orgs.data.items.length > 1 && (
           <label>Organization
