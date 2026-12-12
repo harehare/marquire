@@ -286,10 +286,6 @@ func (a *App) Close() error {
 	return a.Store.Close()
 }
 
-// agentLostAfter is how long an agent may go without polling before it counts as lost. Agents
-// poll at least every 30 seconds.
-const agentLostAfter = 90 * time.Second
-
 // sampler feeds the gauges from the store.
 func sampler(st store.Store) telemetry.Sampler {
 	return func(ctx context.Context) (telemetry.Snapshot, error) {
@@ -319,7 +315,7 @@ func sampler(st store.Store) telemetry.Sampler {
 		}
 
 		for _, a := range agents {
-			if time.Since(a.LastSeen) < agentLostAfter {
+			if time.Since(a.LastSeen) < store.AgentLostAfter {
 				s.AgentsAlive++
 			} else {
 				s.AgentsLost++

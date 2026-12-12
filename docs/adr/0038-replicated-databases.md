@@ -1,6 +1,6 @@
 # ADR-0038: Replicated databases: surviving a host and moving between hosts
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context

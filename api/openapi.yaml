@@ -224,6 +224,14 @@ paths:
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrg'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /admin/agents:
+    get:
+      operationId: listAdminAgents
+      tags: [admin]
+      summary: The database hosts' agents. Platform administrators with MFA only
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminAgentList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /admin/operations:
     get:
       operationId: listAdminOperations
@@ -1059,6 +1067,22 @@ components:
       properties:
         org_id: {$ref: '#/components/schemas/Uuid'}
         operation: {$ref: '#/components/schemas/Operation'}
+    AdminAgent:
+      type: object
+      required: [id, first_seen_time, last_seen_time, responding, databases, max_databases]
+      properties:
+        id: {type: string}
+        first_seen_time: {type: string, format: date-time}
+        last_seen_time: {type: string, format: date-time}
+        responding: {type: boolean, description: 'It has asked for work recently'}
+        databases: {type: integer, description: 'Databases it holds, stopped ones too'}
+        max_databases: {type: integer, description: 'The most it takes; 0 for no limit'}
+        free_bytes: {type: integer, format: int64, description: 'Room left on its disk; absent if it has not said'}
+    AdminAgentList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminAgent'}}
     AdminOperationList:
       type: object
       required: [items]

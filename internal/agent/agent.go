@@ -161,7 +161,12 @@ func New(c Config) *Agent {
 
 	c.Data = absData(c.Data)
 
-	return &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	if cp, ok := a.Control.(*agentapi.Client); ok {
+		cp.Capacity = a.capacity
+	}
+
+	return a
 }
 
 // Run blocks until ctx ends, then stops every process it started.

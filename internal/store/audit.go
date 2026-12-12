@@ -102,9 +102,17 @@ func VerifyAudit(prevHash string, wantSeq int64, events []AuditEvent) (string, e
 	return prevHash, nil
 }
 
+// AgentLostAfter is how long an agent may go without polling before it counts as lost: they ask
+// again every half minute or so.
+const AgentLostAfter = 90 * time.Second
+
 // Agent is a host agent that has polled the control plane.
 type Agent struct {
 	ID        string
 	FirstSeen time.Time
 	LastSeen  time.Time
+	// FreeBytes is the room left where the agent keeps instances; -1 if it has not said.
+	FreeBytes int64
+	// MaxDatabases is the most it takes, 0 for no limit. Databases is how many are its own.
+	MaxDatabases, Databases int
 }

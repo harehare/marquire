@@ -40,6 +40,29 @@ func (s *Server) needAdmin(ctx context.Context) (*principal, error) {
 	return p, nil
 }
 
+func (s *Server) ListAdminAgents(ctx context.Context, _ gen.ListAdminAgentsRequestObject) (gen.ListAdminAgentsResponseObject, error) {
+	if _, err := s.needAdmin(ctx); err != nil {
+		return nil, err
+	}
+
+	agents, err := s.cfg.Store.ListAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := gen.ListAdminAgents200JSONResponse{Items: []gen.AdminAgent{}}
+	for _, a := range agents {
+		item := gen.AdminAgent{Id: a.ID, FirstSeenTime: a.FirstSeen, LastSeenTime: a.LastSeen,
+			Responding: s.cfg.Now().Sub(a.LastSeen) < store.AgentLostAfter, Databases: a.Databases, MaxDatabases: a.MaxDatabases}
+		if a.FreeBytes >= 0 {
+			item.FreeBytes = &a.FreeBytes
+		}
+		out.Items = append(out.Items, item)
+	}
+
+	return out, nil
+}
+
 func (s *Server) GetAdminOverview(ctx context.Context, _ gen.GetAdminOverviewRequestObject) (gen.GetAdminOverviewResponseObject, error) {
 	if _, err := s.needAdmin(ctx); err != nil {
 		return nil, err

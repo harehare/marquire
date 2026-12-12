@@ -34,7 +34,7 @@ func TestAdminEndpointsAreForPlatformAdministratorsWithMFA(t *testing.T) {
 	e.makeAdmin(boss, true)
 	e.makeAdmin(nomfa, false)
 
-	paths := []string{"/admin/overview", "/admin/orgs", "/admin/operations?state=failed"}
+	paths := []string{"/admin/overview", "/admin/orgs", "/admin/operations?state=failed", "/admin/agents"}
 	for _, p := range paths {
 		problem(t, e.do("GET", p, plain.Token, nil), 404, "not-found") // a customer is not told it exists
 		problem(t, e.do("GET", p, nomfa.Token, nil), 403, "forbidden")

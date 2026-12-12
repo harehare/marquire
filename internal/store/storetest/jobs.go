@@ -539,6 +539,28 @@ func observabilityCases() map[string]func(*testing.T, store.Store) {
 			if err != nil || len(got) != 2 || got[0].ID != "a1" || !got[0].FirstSeen.Equal(base) || !got[0].LastSeen.Equal(base.Add(time.Minute)) {
 				t.Fatalf("%+v %v", got, err)
 			}
+
+			// What it says of its host, and how many databases are its own.
+			if got[0].FreeBytes != -1 || got[0].Databases != 0 {
+				t.Fatalf("before it says: %+v", got[0])
+			}
+			o, _ := newOrg(t, s, "aaa")
+			db := ids.New()
+			if err := s.PutInstance(ctx, store.Instance{DatabaseID: db, OrgID: o.ID, MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: store.RunState("stopped"), CreatedAt: base, UpdatedAt: base}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.ClaimInstance(ctx, db, "a1"); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.SetAgentCapacity(ctx, "a1", 5<<30, 10); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, err = s.ListAgents(ctx); err != nil || got[0].FreeBytes != 5<<30 || got[0].MaxDatabases != 10 || got[0].Databases != 1 || got[1].Databases != 0 {
+				t.Fatalf("capacity: %+v %v", got, err)
+			}
 		},
 		"stats: operations by state and the oldest unfinished": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "aaa")

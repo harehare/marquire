@@ -28,8 +28,14 @@ func (s *Store) TouchAgent(ctx context.Context, id string, at time.Time) error {
 	return err
 }
 
+func (s *Store) SetAgentCapacity(ctx context.Context, id string, freeBytes int64, maxDatabases int) error {
+	_, err := s.exec(ctx, `UPDATE agents SET free_bytes = ?, max_databases = ? WHERE id = ?`, freeBytes, maxDatabases, id)
+	return err
+}
+
 func (s *Store) ListAgents(ctx context.Context) ([]store.Agent, error) {
-	rows, err := s.query(ctx, `SELECT id, first_seen_at, last_seen_at FROM agents ORDER BY id`)
+	rows, err := s.query(ctx, `SELECT id, first_seen_at, last_seen_at, free_bytes, max_databases,
+		(SELECT COUNT(*) FROM instances i WHERE i.agent_id = agents.id AND i.run <> 'absent') FROM agents ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +44,7 @@ func (s *Store) ListAgents(ctx context.Context) ([]store.Agent, error) {
 		var a store.Agent
 
 		var first, last int64
-		if err := r.Scan(&a.ID, &first, &last); err != nil {
+		if err := r.Scan(&a.ID, &first, &last, &a.FreeBytes, &a.MaxDatabases, &a.Databases); err != nil {
 			return a, err
 		}
 		a.FirstSeen, a.LastSeen = fromMicros(first), fromMicros(last)

@@ -262,6 +262,14 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.TouchAgent(r.Context(), agent, s.Now()); err != nil {
 		s.Log.Error("agent heartbeat", "error", err)
 	}
+
+	free, ferr := strconv.ParseInt(r.URL.Query().Get("free"), 10, 64)
+	maxDBs, merr := strconv.Atoi(r.URL.Query().Get("max"))
+	if ferr == nil && merr == nil { // an agent from before it said
+		if err := s.Store.SetAgentCapacity(r.Context(), agent, free, maxDBs); err != nil {
+			s.Log.Error("agent capacity", "error", err)
+		}
+	}
 	have := r.Header.Get("If-None-Match")
 
 	waiting, cancel := context.WithTimeout(r.Context(), wait)
@@ -480,6 +488,8 @@ type Client struct {
 	Base  string // http://host:port
 	Token string
 	HTTP  *http.Client
+	// Capacity, if set, is asked at every poll what the host has room for.
+	Capacity func() (freeBytes int64, maxDatabases int)
 }
 
 // Upload sends an export's file to the control plane.
@@ -562,7 +572,13 @@ func (c *Client) Work(ctx context.Context, agent, etag string, wait time.Duratio
 		hdr["If-None-Match"] = etag
 	}
 
-	res, err := c.do(ctx, "GET", fmt.Sprintf("/agent/v1/instances?agent=%s&wait=%d", agent, int(wait.Seconds())), hdr, nil)
+	path := fmt.Sprintf("/agent/v1/instances?agent=%s&wait=%d", agent, int(wait.Seconds()))
+	if c.Capacity != nil {
+		free, maxDBs := c.Capacity()
+		path += fmt.Sprintf("&free=%d&max=%d", free, maxDBs)
+	}
+
+	res, err := c.do(ctx, "GET", path, hdr, nil)
 	if err != nil {
 		return List{}, etag, false, err
 	}

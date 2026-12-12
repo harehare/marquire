@@ -68,6 +68,7 @@ export interface Delivery { create_time: string; event_type: string; state: stri
 export interface Session { id: string; current?: boolean; user_agent?: string; ip?: string; last_used_ip?: string; create_time: string; last_used_time?: string }
 export interface AuthorizationRequest { client_name: string; client_domain?: string; redirect_host: string; loopback: boolean; write_requested: boolean; database?: string; org_id: string; org_name: string }
 export interface Grant { id: string; client_name: string; org_id: string; scopes: string[]; database_ids: string[]; create_time: string; last_use_time?: string }
+export interface AdminAgent { id: string; first_seen_time: string; last_seen_time: string; responding: boolean; databases: number; max_databases: number; free_bytes?: number }
 export interface IpAllowlist { cidrs: string[]; your_ip: string }
 export interface Identity { provider: string; email?: string }
 export interface Provider { id: string; name: string }

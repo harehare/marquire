@@ -711,6 +711,7 @@ type Store interface {
 
 	// Agents. An agent's poll is its heartbeat.
 	TouchAgent(ctx context.Context, id string, at time.Time) error
+	SetAgentCapacity(ctx context.Context, id string, freeBytes int64, maxDatabases int) error
 	ListAgents(ctx context.Context) ([]Agent, error)
 
 	// Statistics for metrics and alerts.

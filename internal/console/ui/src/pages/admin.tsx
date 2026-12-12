@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "../api/client";
-import type { AdminOperation, AdminOrg, AdminOverview, List } from "../api/types";
+import type { AdminAgent, AdminOperation, AdminOrg, AdminOverview, List } from "../api/types";
 import { useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Table, useTitle } from "../components/ui";
 import { fmt } from "../lib/format";
@@ -33,6 +33,30 @@ function Operations({ title, list }: { title: string; list: List<AdminOperation>
   );
 }
 
+const gib = (n?: number) => (n === undefined ? "unknown" : (n / 2 ** 30).toFixed(1) + " GiB");
+
+function Agents({ list }: { list: AdminAgent[] }) {
+  return (
+    <div>
+      <h2>Database hosts</h2>
+      {list.length ? (
+        <div className="card">
+          <Table head={["Agent", "State", "Databases", "Free disk", "Last contact"]}>
+            {list.map((a) => (
+              <tr key={a.id}>
+                <td className="mono">{a.id}</td>
+                <td><Badge state={a.responding ? "active" : "failed"} /></td>
+                <td>{a.max_databases ? `${a.databases} of ${a.max_databases}` : String(a.databases)}</td>
+                <td>{gib(a.free_bytes)}</td><td>{fmt(a.last_seen_time)}</td>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      ) : <p className="muted">None has asked for work yet.</p>}
+    </div>
+  );
+}
+
 // Operations for people who run the service. The server decides who may see this; a customer
 // gets a 404 and sees an empty page.
 export function AdminPage() {
@@ -41,14 +65,15 @@ export function AdminPage() {
   const ask = useConfirm();
   const overview = useQuery({ queryKey: ["admin", "overview"], queryFn: () => api<AdminOverview>("GET", "/admin/overview") });
   const orgs = useQuery({ queryKey: ["admin", "orgs"], queryFn: () => api<List<AdminOrg>>("GET", "/admin/orgs?page_size=100") });
+  const agents = useQuery({ queryKey: ["admin", "agents"], queryFn: () => api<{ items: AdminAgent[] }>("GET", "/admin/agents") });
   const failed = useQuery({ queryKey: ["admin", "failed"], queryFn: () => api<List<AdminOperation>>("GET", "/admin/operations?state=failed&page_size=20") });
   const waiting = useQuery({ queryKey: ["admin", "waiting"], queryFn: () => api<List<AdminOperation>>("GET", "/admin/operations?state=pending&page_size=20") });
 
-  const error = overview.error ?? orgs.error ?? failed.error ?? waiting.error;
+  const error = overview.error ?? orgs.error ?? failed.error ?? waiting.error ?? agents.error;
 
   if (error) return <LoadError error={error} />;
 
-  if (!overview.data || !orgs.data || !failed.data || !waiting.data) return <Loading />;
+  if (!overview.data || !orgs.data || !failed.data || !waiting.data || !agents.data) return <Loading />;
   const ov = overview.data;
   return (
     <div>
@@ -61,6 +86,7 @@ export function AdminPage() {
         <Stat label="Webhooks given up" v={ov.deliveries_failed} />
       </div>
       <p className="muted">{"Databases: " + by(ov.databases) + ". Operations: " + by(ov.operations) + "."}</p>
+      <Agents list={agents.data.items} />
       <h2>Organizations</h2>
       <div className="card">
         <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Created"]}>
