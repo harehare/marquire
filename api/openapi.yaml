@@ -1350,6 +1350,7 @@ components:
         timeout_s: {type: integer, minimum: 1, maximum: 300}
         rate_limit_rps: {type: integer, minimum: 1, maximum: 10000}
         access_log: {type: boolean}
+        replicated: {type: boolean, description: 'Keep a copy off the database''s host up to date, to rebuild it from if the host is lost'}
     DatabaseCreate:
       type: object
       required: [name]
@@ -1383,6 +1384,7 @@ components:
             backup_id: {$ref: '#/components/schemas/Uuid'}
             to_time: {type: string, format: date-time, description: 'The time, when restored to a point in time'}
         create_time: {type: string, format: date-time}
+        replicated_time: {type: string, format: date-time, description: 'Up to when a replicated database is copied off its host. Given by GET of one database; absent if never'}
     DatabaseList:
       type: object
       required: [items]

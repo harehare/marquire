@@ -68,6 +68,9 @@ func (a *Agent) syncAll(ctx context.Context) {
 			return
 		}
 		dir := strings.TrimSuffix(f, ".done")
+		if isReplica(filepath.Base(dir)) {
+			continue
+		}
 		err := a.syncBackup(ctx, filepath.Base(filepath.Dir(dir)), filepath.Base(dir))
 		a.remoteMu.Lock()
 		switch {

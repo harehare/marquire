@@ -336,6 +336,10 @@ func (a *Agent) archiveAll(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
+
+			if isReplica(filepath.Base(strings.TrimSuffix(done, ".done"))) {
+				continue // replicate keeps these
+			}
 			a.archive(ctx, bin, storePath, strings.TrimSuffix(done, ".done"))
 		}
 	}

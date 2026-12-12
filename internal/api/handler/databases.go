@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -37,7 +38,7 @@ func errPrecondition() *Error {
 
 func toDatabase(d store.Database) gen.Database {
 	out := gen.Database{Id: d.ID, Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
-		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog},
+		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.RestoredFromBackup != "" {
 		out.RestoredFrom = &struct {
@@ -53,6 +54,15 @@ func toDatabase(d store.Database) gen.Database {
 	return out
 }
 
+// canReplicate refuses to promise a copy that nothing would make.
+func (s *Server) canReplicate(c *gen.DatabaseConfig) *Error {
+	if c != nil && c.Replicated != nil && *c.Replicated && s.cfg.NoReplication {
+		return errInvalid("config.replicated", "this service has no backup destination (--backup-url), so databases cannot be replicated")
+	}
+
+	return nil
+}
+
 func fromConfig(c *gen.DatabaseConfig, base store.DatabaseConfig) store.DatabaseConfig {
 	if c == nil {
 		return base
@@ -64,6 +74,10 @@ func fromConfig(c *gen.DatabaseConfig, base store.DatabaseConfig) store.Database
 
 	if c.RateLimitRps != nil {
 		base.RateLimitRPS = c.RateLimitRps
+	}
+
+	if c.Replicated != nil {
+		base.Replicated = c.Replicated
 	}
 
 	if c.AccessLog != nil {
@@ -114,8 +128,16 @@ func (s *Server) GetDatabase(ctx context.Context, req gen.GetDatabaseRequestObje
 		return nil, err
 	}
 	tag := etag(d.Version)
+	out := toDatabase(d)
+	if d.Config.Replicated != nil && *d.Config.Replicated {
+		in, err := s.cfg.Store.GetInstance(ctx, d.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		out.ReplicatedTime = in.ReplicatedAt
+	}
 
-	return gen.GetDatabase200JSONResponse{Body: toDatabase(d), Headers: gen.GetDatabase200ResponseHeaders{ETag: &tag}}, nil
+	return gen.GetDatabase200JSONResponse{Body: out, Headers: gen.GetDatabase200ResponseHeaders{ETag: &tag}}, nil
 }
 
 func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseRequestObject) (gen.CreateDatabaseResponseObject, error) {
@@ -126,6 +148,10 @@ func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseReque
 	b := req.Body
 
 	op, err := s.idempotent(ctx, p.OrgID, req.Params.IdempotencyKey, "createDatabase", b, func(tx store.Store) (operationResult, error) {
+		if err := s.canReplicate(b.Config); err != nil {
+			return operationResult{}, err
+		}
+
 		org, err := tx.GetOrg(ctx, p.OrgID)
 		if err != nil {
 			return operationResult{}, err
@@ -197,6 +223,9 @@ func (s *Server) UpdateDatabase(ctx context.Context, req gen.UpdateDatabaseReque
 			d.MqdbVersion = *b.MqdbVersion
 		}
 		d.Config = fromConfig(b.Config, d.Config)
+		if err := s.canReplicate(b.Config); err != nil {
+			return operationResult{}, err
+		}
 
 		return s.saveAndRecord(ctx, tx, d, store.OpUpdateDatabase, store.AuditDatabaseUpdate)
 	})

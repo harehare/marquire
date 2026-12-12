@@ -9,18 +9,18 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at`
+const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at`
 
 func scanInstance(r scanner) (store.Instance, error) {
 	var in store.Instance
 	var cfg string
-	var reported, last, rotated, bytes, docs, measured sql.NullInt64
+	var reported, last, rotated, bytes, docs, measured, replicated sql.NullInt64
 	var created, updated int64
 
 	var revoke int
 	if err := r.Scan(&in.DatabaseID, &in.OrgID, &in.MqdbVersion, &cfg, &in.Generation, &in.DataKey, &in.Run, &in.AgentID,
 		&in.ObservedGeneration, &in.Phase, &in.Addr, &in.Message, &reported, &last, &in.Traceparent, &created, &updated,
-		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured); err != nil {
+		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated); err != nil {
 		return in, notFound(err)
 	}
 
@@ -30,6 +30,7 @@ func scanInstance(r scanner) (store.Instance, error) {
 	in.ReportedAt, in.LastRequestAt, in.KeysRotatedAt = ptrTime(reported), ptrTime(last), ptrTime(rotated)
 	in.RevokeOld = revoke != 0
 	in.StoreBytes, in.Documents, in.MeasuredAt = ptrInt(bytes), ptrInt(docs), ptrTime(measured)
+	in.ReplicatedAt = ptrTime(replicated)
 	in.CreatedAt, in.UpdatedAt = fromMicros(created), fromMicros(updated)
 
 	return in, nil
@@ -51,7 +52,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 		return nil
 	}
 
-	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL)`,
+	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL)`,
 		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
@@ -115,6 +116,10 @@ func (s *Store) ReportInstance(ctx context.Context, id, agentID string, r store.
 	if n, _ := res.RowsAffected(); n > 0 {
 		if r.Measure != nil {
 			_, err = s.exec(ctx, `UPDATE instances SET store_bytes = ?, documents = ?, measured_at = ? WHERE database_id = ?`, r.Measure.StoreBytes, r.Measure.Documents, micros(at), id)
+		}
+
+		if err == nil && r.ReplicatedAt != nil {
+			_, err = s.exec(ctx, `UPDATE instances SET replicated_at = ? WHERE database_id = ?`, micros(*r.ReplicatedAt), id)
 		}
 
 		return err

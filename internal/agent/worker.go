@@ -29,10 +29,11 @@ type worker struct {
 	// epoch is the last key epoch applied: what the instance accepts now, or will at next start.
 	epoch   int64
 	backoff time.Duration
+	copied  chan struct{} // the database was copied off the host again
 }
 
 func newWorker(a *Agent, id string) *worker {
-	return &worker{a: a, id: id, in: make(chan agentapi.Instance, 1), backoff: a.RestartBackoff}
+	return &worker{copied: make(chan struct{}, 1), a: a, id: id, in: make(chan agentapi.Instance, 1), backoff: a.RestartBackoff}
 }
 
 // set replaces any desired state not yet picked up.
@@ -105,6 +106,18 @@ func (w *worker) loop(ctx context.Context) {
 			}
 			retry = time.After(w.backoff)
 			w.backoff = min(w.backoff*2, 30*time.Second)
+		case <-w.copied:
+			// Say how fresh the copy is, unless the instance is between states.
+			at := w.a.copiedAt(w.id)
+			said := func(r *agentapi.Report) { r.ReplicatedAt = &at }
+
+			switch {
+			case at.IsZero() || retry != nil:
+			case w.proc != nil && w.cur.Run == store.RunRunning:
+				w.report(ctx, w.cur, store.PhaseRunning, w.proc.addr, "", said)
+			case w.proc == nil && w.cur.Run == store.RunStopped:
+				w.report(ctx, w.cur, store.PhaseStopped, "", "", said)
+			}
 		case <-tick.C:
 			// Only while a process runs for the spec we last converged to.
 			if w.proc != nil && w.cur.Run == store.RunRunning {
@@ -148,6 +161,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 
 	if in.Run == store.RunAbsent {
 		w.stop()
+		w.a.dropReplica(w.id)
 
 		if err := os.RemoveAll(w.a.instDir(w.id)); err != nil {
 			w.log().Error("cannot remove data", "error", err)
@@ -254,9 +268,16 @@ func specKey(in agentapi.Instance) string {
 	b, _ := json.Marshal(struct {
 		V string
 		C any
-	}{in.MqdbVersion, in.Config})
+	}{in.MqdbVersion, unreplicated(in.Config)})
 
 	return string(b)
+}
+
+// unreplicated is c without the setting that is none of the process's business, so changing it
+// does not restart mq-db.
+func unreplicated(c store.DatabaseConfig) store.DatabaseConfig {
+	c.Replicated = nil
+	return c
 }
 
 func (w *worker) stop() {

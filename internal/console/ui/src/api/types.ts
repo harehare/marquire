@@ -26,6 +26,8 @@ export interface Database {
   mqdb_version: string;
   create_time: string;
   restored_from?: { backup_id: string; database_id: string };
+  config?: { replicated?: boolean };
+  replicated_time?: string;
 }
 
 export interface DayUsage { day: string; queries: number; errors: number }

@@ -15,6 +15,7 @@ import { DocumentsPanel } from "./documents-panel";
 import { OverviewPanel } from "./overview-panel";
 import { QueryPanel } from "./query-panel";
 import { useFlash } from "../../components/flash";
+import { useAction } from "../../lib/hooks";
 
 const TABS = [["overview", "Overview"], ["query", "Query"], ["documents", "Documents"], ["connect", "Connect"], ["backups", "Backups"]] as const;
 type Tab = (typeof TABS)[number][0];
@@ -65,6 +66,23 @@ function FirstSteps({ d, added, onAdded, onTab, onQuery }: { d: Database; added:
         </li>
       </ol>
       <div>{error && <div className="notice error" role="alert">{error}</div>}</div>
+    </div>
+  );
+}
+
+// Whether a copy is kept off the database's host, and how fresh it is.
+function Replication({ d }: { d: Database }) {
+  const run = useAction();
+  const on = !!d.config?.replicated;
+  return (
+    <div className="card">
+      <p>{on
+        ? <>Replicated. {d.replicated_time ? "Copied up to " + fmt(d.replicated_time) + "." : "Not copied yet."}</>
+        : "Kept on its host only. Replication keeps a copy elsewhere, to rebuild the database from if the host is lost."}</p>
+      <button className="secondary" type="button" disabled={d.state !== "active"}
+        onClick={() => void run(() => api("PATCH", "/databases/" + d.id, { config: { replicated: !on } }), on ? "Replication is being turned off." : "Replication is being turned on.")}>
+        {on ? "Stop replicating" : "Replicate"}
+      </button>
     </div>
   );
 }
@@ -135,7 +153,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "query" && <QueryPanel d={d} injected={injected} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
-            {k === "backups" && <BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} />}
+            {k === "backups" && <><Replication d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
           </div>
         ))}
       </div>

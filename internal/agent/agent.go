@@ -17,6 +17,7 @@ import (
 
 	"github.com/harehare/marquire/internal/agentapi"
 	"github.com/harehare/marquire/internal/backupstore"
+	"github.com/harehare/marquire/internal/store"
 	"github.com/harehare/marquire/internal/supervise"
 	"github.com/harehare/marquire/internal/telemetry"
 )
@@ -83,6 +84,10 @@ type Agent struct {
 	owned   map[string]bool
 
 	versions map[string]string // mq-db version of each instance this agent was given
+	// The replicated databases, when each was last copied off this host, and why it was not.
+	replicated   map[string]bool
+	copied       map[string]time.Time
+	replicaError map[string]string
 	// archiveMu keeps a backup directory from being archived into while it is removed or read.
 	archiveMu sync.Mutex
 	// remoteMu keeps copying, fetching and deleting a backup apart. It is taken before archiveMu.
@@ -161,7 +166,7 @@ func New(c Config) *Agent {
 
 	c.Data = absData(c.Data)
 
-	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
 	if cp, ok := a.Control.(*agentapi.Client); ok {
 		cp.Capacity = a.capacity
 	}
@@ -189,6 +194,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.ArchiveEvery >= 0 {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); a.Super.Loop(ctx, "agent archive", a.archiveLoop) }()
+		a.wg.Add(1)
+		go func() { defer a.wg.Done(); a.Super.Loop(ctx, "agent replicate", a.replicaLoop) }()
 	}
 
 	if a.Remote != nil {
@@ -253,6 +260,12 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 	for _, it := range items {
 		seen[it.ID] = true
 		a.versions[it.ID] = it.MqdbVersion
+		on := it.Config.Replicated != nil && *it.Config.Replicated && it.Run != store.RunAbsent
+		if !on { // also what was turned off while this agent was not running
+			a.dropReplica(it.ID)
+			delete(a.copied, it.ID)
+		}
+		a.replicated[it.ID] = on
 
 		w := a.workers[it.ID]
 		if w == nil {

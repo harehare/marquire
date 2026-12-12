@@ -64,6 +64,8 @@ type Config struct {
 	// ClientMetadata fetches the metadata documents OAuth clients identify themselves with. The
 	// default refuses addresses that are not public.
 	ClientMetadata *http.Client
+	// NoReplication is set when the service knows nothing would copy a replicated database.
+	NoReplication bool
 }
 
 type limiters struct {

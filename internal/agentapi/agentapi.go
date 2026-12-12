@@ -84,6 +84,8 @@ type Report struct {
 	// StoreBytes and Documents are a fresh size reading, sent now and then; absent otherwise.
 	StoreBytes *int64 `json:"store_bytes,omitempty"`
 	Documents  *int64 `json:"documents,omitempty"`
+	// ReplicatedAt is up to when a replicated database's data is off the host.
+	ReplicatedAt *time.Time `json:"replicated_at,omitempty"`
 }
 
 type claim struct {
@@ -363,6 +365,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
 	ir := store.InstanceReport{ObservedGeneration: rep.ObservedGeneration, ObservedKeyEpoch: rep.ObservedKeyEpoch, Phase: rep.Phase, Addr: rep.Addr, Message: rep.Message}
+	ir.ReplicatedAt = rep.ReplicatedAt
 	if rep.StoreBytes != nil && rep.Documents != nil && *rep.StoreBytes >= 0 && *rep.Documents >= 0 {
 		ir.Measure = &store.Measure{StoreBytes: *rep.StoreBytes, Documents: *rep.Documents}
 	}

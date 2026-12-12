@@ -591,6 +591,8 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		TrustedProxies: proxies,
 		Store:          st, Mailer: mailer, Hasher: auth.NewHasher(pepper, previous...), Sealer: sealer,
 		Logger: log, DefaultMqdbVersion: s.DefaultMqdbVersion, Telemetry: tel, AllowPrivateWebhooks: s.WebhookAllowPrivate, ExportDir: exportDir, OAuth: providers, PublicURL: s.PublicURL,
+		// Agents elsewhere have their own destinations, which only they know.
+		NoReplication: s.BackupURL == "" && !s.NoAgent,
 	})
 	if err != nil {
 		st.Close()

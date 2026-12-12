@@ -281,6 +281,8 @@ type DatabaseConfig struct {
 	TimeoutS     *int  `json:"timeout_s,omitempty"`
 	RateLimitRPS *int  `json:"rate_limit_rps,omitempty"`
 	AccessLog    *bool `json:"access_log,omitempty"`
+	// Replicated keeps a copy off the database's host up to date (ADR-0038).
+	Replicated *bool `json:"replicated,omitempty"`
 }
 
 type Database struct {
@@ -437,6 +439,8 @@ type Instance struct {
 	LastRequestAt *time.Time
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// ReplicatedAt is up to when a replicated database's data is off its host; nil if never.
+	ReplicatedAt *time.Time
 }
 
 // Measure is the size of a database's store.
@@ -445,7 +449,9 @@ type Measure struct{ StoreBytes, Documents int64 }
 // InstanceReport is an agent's observation of one instance.
 type InstanceReport struct {
 	// Measure, when set, is a fresh size reading; a report without one leaves the last reading alone.
-	Measure            *Measure
+	Measure *Measure
+	// ReplicatedAt, when set, is up to when the data is off the host.
+	ReplicatedAt       *time.Time
 	ObservedGeneration int64
 	ObservedKeyEpoch   int64
 	Phase              InstancePhase
