@@ -13,3 +13,7 @@ Replicated databases ([ADR-0038](../adr/0038-replicated-databases.md)) can be re
    Pass the same `-data` or `-db` as `serve` uses. The command prints the time of the copy it rebuilds from: writes after it are lost. `-force` takes over from an agent that is still in touch.
 4. The database keeps its id, name and tokens. The first request waits for the rebuild.
 5. If the old host comes back, its agent stops the database and moves its data to `set-aside/<database-id>.<time>/` in its data directory. Nothing is deleted; remove it when you are sure nothing in it is needed.
+
+## The server is made anew under the same agent name
+
+Nothing to run: restore the control plane's database, give the agent the same `--backup-url`, and it rebuilds each replicated database it holds, because it has no store for one that has a copy. This includes the single-server setup. Databases that are not replicated start **empty**; restore them from backups.

@@ -138,6 +138,11 @@ func (a *Agent) rebuild(ctx context.Context, bin string, in agentapi.Instance) e
 	if err := a.enableWAL(ctx, bin, dir); err != nil {
 		return fmt.Errorf("cannot start a log for the rebuilt store: %w", err)
 	}
+	// The rebuilt store has its own log, which cannot continue the fetched copy's: a new base is
+	// needed, and this one goes once that is off the host.
+	if err := os.Remove(doneFile(a.backupDir(in.ID, name))); err != nil {
+		return err
+	}
 	a.Log.Info("rebuilt a database from its copy", "database", in.ID, "epoch", in.Epoch)
 
 	// Written last: without it the store is taken for a leftover and made again.

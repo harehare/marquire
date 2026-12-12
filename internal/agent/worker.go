@@ -214,7 +214,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		w.stop() // whatever runs is on an older store
 	}
 	prepare := func() error { return w.a.initStore(ctx, bin, w.a.instDir(w.id)) }
-	if in.Epoch > 0 { // it has data somewhere: an empty store would hide its loss
+	if in.Epoch > 0 || in.Copied { // it has data somewhere: an empty store would hide its loss
 		prepare = func() error { return w.a.rebuild(ctx, bin, in) }
 	}
 

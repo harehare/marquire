@@ -47,6 +47,8 @@ type Instance struct {
 	// Epoch counts takeovers; ReplicaEpoch is the one whose replica was last copied, to rebuild from.
 	Epoch        int64 `json:"epoch,omitempty"`
 	ReplicaEpoch int64 `json:"replica_epoch,omitempty"`
+	// Copied says there is a copy, so a host without the store must rebuild it, not start empty.
+	Copied bool `json:"copied,omitempty"`
 }
 
 // Op is a one-off job for the agent's host: take a backup, restore one, or remove one. The
@@ -216,6 +218,7 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 		}
 
 		item.DataKey, item.Epoch, item.ReplicaEpoch = key, in.Epoch, in.ReplicaEpoch
+		item.Copied = in.ReplicatedAt != nil
 		for sealed, dst := range map[string]*string{in.NextDataKey: &item.NextDataKey, in.PrevDataKey: &item.PrevDataKey} {
 			if sealed == "" {
 				continue

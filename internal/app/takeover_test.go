@@ -175,4 +175,24 @@ func TestRealMqdbTakeover(t *testing.T) {
 		}
 	}
 	has("one.md", "two.md", "three.md")
+	copied()
+
+	// The server is made anew: the agent keeps its name and has lost its disk. It rebuilds the
+	// database instead of starting an empty one, and goes on copying it.
+	stopLocal()
+
+	if err := os.RemoveAll(filepath.Join(dir, "agent")); err != nil {
+		t.Fatal(err)
+	}
+	stopLocal = startLocal()
+	has("one.md", "two.md", "three.md")
+	put("four.md")
+	copied()
+	stopLocal()
+
+	if err := os.RemoveAll(filepath.Join(dir, "agent")); err != nil {
+		t.Fatal(err)
+	}
+	stopLocal = startLocal()
+	has("one.md", "two.md", "three.md", "four.md")
 }
