@@ -20,6 +20,7 @@ Every setting is a flag or an environment variable.
 | `--webhook-allow-private` / `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | off | development only: let webhooks use http and private addresses |
 | `--public-url` / `MARQUIRE_PUBLIC_URL` | none | The address browsers use, such as `https://marquire.example.com`. Needed to sign in with GitHub or Google, and for MCP clients to sign in with OAuth |
 | `--status-url` / `MARQUIRE_STATUS_URL` | none | A status page hosted elsewhere. The console links to it instead of its own `/status`, which is down when the service is |
+| `--tls-domain` / `MARQUIRE_TLS_DOMAIN` | none | Also serve this name on 443 and 80, with a certificate from Let's Encrypt. For one server without a proxy (`deploy/vps`) |
 | `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent |
 | `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#sign-in-with-github-or-google) |
 | `MARQUIRE_OAUTH_GOOGLE_CLIENT_ID`, `MARQUIRE_OAUTH_GOOGLE_CLIENT_SECRET` | off | Enable "Continue with Google" |

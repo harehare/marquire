@@ -154,6 +154,7 @@ func serve(args []string) error {
 	fs.StringVar(&s.MqdbBin, "mqdb-bin", s.MqdbBin, "path to the mq-db executable (default: mq-db on PATH)")
 	fs.DurationVar(&s.IdleAfter, "idle-after", s.IdleAfter, "scale a database to zero after this long without queries (default 5m)")
 	fs.BoolVar(&s.NoAgent, "no-agent", s.NoAgent, "do not run an agent in this process; start `marquire agent` elsewhere")
+	fs.StringVar(&s.TLSDomain, "tls-domain", s.TLSDomain, "also serve this name on ports 443 and 80, with a certificate from Let's Encrypt (accepting its terms)")
 	fs.StringVar(&s.TLSCert, "tls-cert", s.TLSCert, "serve HTTPS with this certificate (PEM)")
 	fs.StringVar(&s.TLSKey, "tls-key", s.TLSKey, "private key for -tls-cert")
 	fs.StringVar(&s.AgentClientCA, "agent-client-ca", s.AgentClientCA, "require agents to present a client certificate issued by this CA (mutual TLS); needs -tls-cert")
@@ -189,6 +190,19 @@ func serve(args []string) error {
 
 	go func() { a.RunJobs(ctx); close(jobsDone) }()
 
+	// The public ports are taken before anything starts, so that a lack of permission stops the
+	// service instead of leaving it unreachable.
+	var public, redirect net.Listener
+	if a.PublicTLS != nil {
+		if public, err = net.Listen("tcp", ":443"); err != nil {
+			return err
+		}
+
+		if redirect, err = net.Listen("tcp", ":80"); err != nil {
+			return err
+		}
+	}
+
 	// Port 0 asks the OS for a free port; the address actually used is printed below.
 	ln, err := net.Listen("tcp", s.Defaults().Addr)
 	if err != nil {
@@ -213,12 +227,23 @@ func serve(args []string) error {
 		}
 	}()
 
-	// No ReadTimeout or WriteTimeout: they would cut long polls, cold starts and downloads.
-	// The application bounds how long a request body may take.
-	srv := &http.Server{Handler: a.Handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+	srv := newServer(a.Handler)
+	servers := []*http.Server{srv}
 
-	errc := make(chan error, 1)
+	errc := make(chan error, 3)
 	go func() { errc <- srv.Serve(ln) }()
+
+	if a.PublicTLS != nil {
+		web, plain := newServer(a.Handler), newServer(a.PublicTLS.HTTPHandler(nil))
+		web.TLSConfig = a.PublicTLS.TLSConfig()
+		web.TLSConfig.MinVersion = tls.VersionTLS12
+		servers = append(servers, web, plain)
+
+		go func() { errc <- web.ServeTLS(public, "", "") }()
+		go func() { errc <- plain.Serve(redirect) }()
+
+		fmt.Fprintf(os.Stderr, "marquire also serving %s\n", s.Defaults().TLSDomain)
+	}
 
 	select {
 	case err := <-errc:
@@ -228,11 +253,22 @@ func serve(args []string) error {
 
 	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err = srv.Shutdown(shutdown)
+	// The public servers first; the in-process agent still reports through the local one.
+	for _, p := range servers[1:] {
+		err = errors.Join(err, p.Shutdown(shutdown))
+	}
+	err = errors.Join(err, srv.Shutdown(shutdown))
 	<-agentDone
 	<-jobsDone // workers stop at the next step boundary; an unfinished operation resumes after restart
 
 	return err
+}
+
+// newServer is a server with the limits every listener needs. No ReadTimeout or WriteTimeout:
+// they would cut long polls, cold starts and downloads. The application bounds how long a
+// request body may take.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 }
 
 // agentCmd runs an agent that connects to a control plane elsewhere. The token comes from the

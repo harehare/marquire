@@ -44,6 +44,7 @@ import (
 	"github.com/harehare/marquire/internal/supervise"
 	"github.com/harehare/marquire/internal/telemetry"
 	"github.com/harehare/marquire/internal/webhook"
+	"golang.org/x/crypto/acme/autocert"
 )
 
 // Settings come from flags and environment variables. Every field has a working default, so
@@ -86,6 +87,9 @@ type Settings struct {
 	// TLSCert and TLSKey make the control plane serve HTTPS. AgentClientCA additionally makes the
 	// agent API demand a client certificate from that CA (mutual TLS).
 	TLSCert, TLSKey, AgentClientCA string // MARQUIRE_TLS_CERT, MARQUIRE_TLS_KEY, MARQUIRE_AGENT_CLIENT_CA
+	// TLSDomain serves this name on ports 443 and 80 with a certificate from Let's Encrypt, beside
+	// the plain listener of Addr, which the in-process agent uses.
+	TLSDomain string // MARQUIRE_TLS_DOMAIN
 	// AgentCertAnyName accepts an agent certificate issued under a name other than the agent's.
 	AgentCertAnyName bool // MARQUIRE_AGENT_CERT_ANY_NAME
 	// DataCA is the authority the gateway trusts for databases served over TLS by agents on
@@ -162,6 +166,7 @@ func FromEnv() Settings {
 		NoAgent:             os.Getenv("MARQUIRE_NO_AGENT") == "1",
 		MetricsToken:        os.Getenv("MARQUIRE_METRICS_TOKEN"),
 		TrustedProxies:      os.Getenv("MARQUIRE_TRUSTED_PROXIES"),
+		TLSDomain:           os.Getenv("MARQUIRE_TLS_DOMAIN"),
 		TLSCert:             os.Getenv("MARQUIRE_TLS_CERT"),
 		TLSKey:              os.Getenv("MARQUIRE_TLS_KEY"),
 		AgentClientCA:       os.Getenv("MARQUIRE_AGENT_CLIENT_CA"),
@@ -260,6 +265,8 @@ type App struct {
 	agentToken string
 
 	Telemetry *telemetry.Telemetry
+	// PublicTLS is non-nil when a public domain is to be served as well.
+	PublicTLS *autocert.Manager
 	// TLS is non-nil when the control plane should serve HTTPS.
 	TLS *tls.Config
 }
@@ -519,6 +526,11 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 
+	autoCerts, err := publicTLS(&s)
+	if err != nil {
+		return nil, err
+	}
+
 	pepper, previous, err := loadPeppers(s)
 	if err != nil {
 		return nil, err
@@ -656,7 +668,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		}
 	}
 
-	a := &App{exportDir: exportDir, TLS: tlsCfg, Handler: limitBodyTime(secureHeaders(root, strings.HasPrefix(s.PublicURL, "https://")), bodyTime), Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
+	a := &App{exportDir: exportDir, PublicTLS: autoCerts, TLS: tlsCfg, Handler: limitBodyTime(secureHeaders(root, strings.HasPrefix(s.PublicURL, "https://")), bodyTime), Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
 	if s.Workers >= 0 {
 		a.webhooks = &webhook.Worker{Store: st, Unseal: sealer.Open, Client: webhook.NewClient(s.WebhookAllowPrivate, 10*time.Second), Log: log.With("component", "webhooks")}
 	}

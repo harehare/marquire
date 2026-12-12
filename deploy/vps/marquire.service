@@ -1,0 +1,33 @@
+[Unit]
+Description=Marquire
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=marquire
+Group=marquire
+EnvironmentFile=/etc/marquire.env
+# 127.0.0.1:8080 is for the agent in this process and for health checks. The public ports come
+# from MARQUIRE_TLS_DOMAIN.
+ExecStart=/usr/local/bin/marquire serve --data /var/lib/marquire --addr 127.0.0.1:8080
+Restart=on-failure
+RestartSec=5
+# The agent stops its databases in order; whatever is left after the timeout is killed.
+KillMode=mixed
+TimeoutStopSec=60
+
+StateDirectory=marquire
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
