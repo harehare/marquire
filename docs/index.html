@@ -234,14 +234,15 @@ Content-Type: application/json
       <section id="assistant" class="scroll-mt-14 border-b border-line py-20">
         <div class="max-w-[1200px] mx-auto px-6 grid lg:grid-cols-2 gap-12 items-start">
           <div class="min-w-0">
-            <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Your assistant can read your docs</h2>
+            <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Your assistant can read your docs <span data-no-app class="ml-2 align-middle text-xs font-semibold text-accent border border-accent px-2 py-0.5 whitespace-nowrap">Coming soon</span></h2>
+            <p data-no-app class="text-sm text-ink-faint mb-4">The hosted address below is not available yet. To try MCP now, run Marquire yourself and use its address.</p>
             <p class="text-ink-dim leading-relaxed mb-6">Marquire is an MCP server. Give your assistant a token and it searches and reads your documents. It is read-only unless you say otherwise, and a token can be limited to one database.</p>
             <pre class="border border-line bg-surface p-5 text-xs font-mono leading-relaxed overflow-x-auto"><span class="c"># a read-only token for one database</span>
 marquire token create -name mcp -scope db:read -db notes
 export MARQUIRE_MCP_TOKEN=mqr_...
 
 claude mcp add --transport http marquire \
-  "https://marquire.example.com/mcp?db=notes" \
+  "https://marquire.mqlang.org/mcp?db=notes" \
   --header "Authorization: Bearer $MARQUIRE_MCP_TOKEN"</pre>
           </div>
           <div class="min-w-0 border border-line bg-surface p-5 space-y-4 text-sm">
