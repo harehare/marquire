@@ -9,7 +9,7 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch`
+const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch, move_to`
 
 func scanInstance(r scanner) (store.Instance, error) {
 	var in store.Instance
@@ -20,7 +20,7 @@ func scanInstance(r scanner) (store.Instance, error) {
 	var revoke int
 	if err := r.Scan(&in.DatabaseID, &in.OrgID, &in.MqdbVersion, &cfg, &in.Generation, &in.DataKey, &in.Run, &in.AgentID,
 		&in.ObservedGeneration, &in.Phase, &in.Addr, &in.Message, &reported, &last, &in.Traceparent, &created, &updated,
-		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch); err != nil {
+		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch, &in.MoveTo); err != nil {
 		return in, notFound(err)
 	}
 
@@ -56,7 +56,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 		return err
 	}
 
-	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0)`,
+	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, '')`,
 		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
@@ -111,8 +111,32 @@ func (s *Store) ClaimInstance(ctx context.Context, id, agentID string) error {
 }
 
 func (s *Store) TakeOverInstance(ctx context.Context, id, from, to string, at time.Time) error {
-	res, err := s.execChange(ctx, `UPDATE instances SET agent_id = ?, epoch = epoch + 1, observed_generation = 0, observed_key_epoch = 0, phase = '', addr = '', message = '', reported_at = NULL, updated_at = ?
+	res, err := s.execChange(ctx, `UPDATE instances SET agent_id = ?, epoch = epoch + 1, observed_generation = 0, observed_key_epoch = 0, phase = '', addr = '', message = '', reported_at = NULL, move_to = '', updated_at = ?
 		WHERE database_id = ? AND agent_id = ? AND run <> 'absent'`, to, micros(at), id, from)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrConflict
+	}
+
+	return nil
+}
+
+func (s *Store) SetInstanceMove(ctx context.Context, id, from, to string, at time.Time) error {
+	return s.moved(s.execChange(ctx, `UPDATE instances SET move_to = ?, updated_at = ? WHERE database_id = ? AND agent_id = ? AND run <> 'absent'`, to, micros(at), id, from))
+}
+
+func (s *Store) FinishMove(ctx context.Context, id, from string, epoch int64, at time.Time) error {
+	// Expressions on the right see the row as it was: replica_epoch is the epoch being left.
+	return s.moved(s.execChange(ctx, `UPDATE instances SET agent_id = move_to, move_to = '', replica_epoch = epoch, epoch = epoch + 1, replicated_at = ?,
+		observed_generation = 0, observed_key_epoch = 0, phase = '', addr = '', message = '', reported_at = NULL, updated_at = ?
+		WHERE database_id = ? AND agent_id = ? AND epoch = ? AND move_to <> '' AND run <> 'absent'`, micros(at), micros(at), id, from, epoch))
+}
+
+// moved turns an update that matched nothing into ErrConflict.
+func (s *Store) moved(res sql.Result, err error) error {
 	if err != nil {
 		return err
 	}

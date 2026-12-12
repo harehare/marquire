@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/store"
 )
 
 const setAsideDir = "set-aside"
@@ -146,7 +147,15 @@ func (a *Agent) rebuild(ctx context.Context, bin string, in agentapi.Instance) e
 	a.Log.Info("rebuilt a database from its copy", "database", in.ID, "epoch", in.Epoch)
 
 	// Written last: without it the store is taken for a leftover and made again.
-	return writeFileAtomic(filepath.Join(dir, "epoch"), []byte(strconv.FormatInt(in.Epoch, 10)))
+	if err := writeFileAtomic(filepath.Join(dir, "epoch"), []byte(strconv.FormatInt(in.Epoch, 10))); err != nil {
+		return err
+	}
+
+	if !replicated(in) { // it was only copied to be moved here
+		a.dropReplica(in.ID)
+	}
+
+	return nil
 }
 
 // findReplica names the newest complete replica of one epoch at the backup destination.
@@ -169,4 +178,27 @@ func (a *Agent) findReplica(ctx context.Context, databaseID string, epoch int64)
 	}
 
 	return best, nil
+}
+
+// handOff passes a database to the agent it is moving to. It copies once while still serving, so
+// that a destination that does not work costs no downtime, then stops and copies what is left.
+func (w *worker) handOff(ctx context.Context, in agentapi.Instance) error {
+	if err := w.a.replicate(ctx, w.id, in.MqdbVersion, false); err != nil {
+		return err
+	}
+	w.stop()
+	w.report(ctx, in, store.PhaseStarting, "", "") // queries wait, as for a start
+
+	started := time.Now()
+	if err := w.a.replicate(ctx, w.id, in.MqdbVersion, true); err != nil {
+		return err
+	}
+
+	err := w.a.Control.Report(ctx, w.id, agentapi.Report{Agent: w.a.ID, Epoch: in.Epoch, ObservedGeneration: in.Generation,
+		Phase: store.PhaseStarting, Handoff: true, ReplicatedAt: &started})
+	if errors.Is(err, agentapi.ErrConflict) {
+		return nil // already someone else's, or the move was called off: the next list says which
+	}
+
+	return err
 }

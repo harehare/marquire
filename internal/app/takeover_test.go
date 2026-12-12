@@ -195,4 +195,61 @@ func TestRealMqdbTakeover(t *testing.T) {
 	}
 	stopLocal = startLocal()
 	has("one.md", "two.md", "three.md", "four.md")
+
+	// Moving loses nothing: not even what was written just before, never copied by the timer.
+	on := func(agentID, dataDir string) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			in, err := a.Store.GetInstance(context.Background(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := filepath.Join(dirB, id)
+			if agentID == "b" {
+				other = filepath.Join(dir, "agent", id)
+			}
+			_, gone := os.Stat(other)
+
+			if in.AgentID == agentID && in.MoveTo == "" && in.Phase == "running" && os.IsNotExist(gone) {
+				if _, err := os.Stat(filepath.Join(dataDir, id, "store.mq-db")); err == nil {
+					return
+				}
+			}
+
+			if time.Now().After(deadline) {
+				t.Fatalf("not moved to %s: %+v", agentID, in)
+			}
+		}
+	}
+	put("five.md")
+
+	if moving, err := app.Move(context.Background(), a.Store, id, "", time.Now()); err != nil || moving.To != "b" {
+		t.Fatalf("move: %+v %v", moving, err)
+	}
+	on("b", dirB)
+	has("one.md", "two.md", "three.md", "four.md", "five.md")
+
+	// A database that is not replicated moves too, and its copy does not stay behind.
+	code, op = callKey(t, a, "PATCH", "/databases/"+id, tok, "k-replicate-0002", map[string]any{"config": map[string]any{"replicated": false}})
+	if done := waitOp(t, a, tok, op); code != 202 || done["state"] != "succeeded" {
+		t.Fatalf("stop replicating: %d %v", code, done)
+	}
+	put("six.md")
+
+	if _, err := app.Move(context.Background(), a.Store, id, "local", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	on("local", filepath.Join(dir, "agent"))
+	has("one.md", "two.md", "three.md", "four.md", "five.md", "six.md")
+
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		left, _ := filepath.Glob(filepath.Join(strings.TrimPrefix(offsite, "file:"), id, "replica-*", "*"))
+		if len(left) == 0 {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("the copy made for the move is still there: %v", left)
+		}
+	}
 }

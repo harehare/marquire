@@ -49,6 +49,8 @@ type Instance struct {
 	ReplicaEpoch int64 `json:"replica_epoch,omitempty"`
 	// Copied says there is a copy, so a host without the store must rebuild it, not start empty.
 	Copied bool `json:"copied,omitempty"`
+	// MoveTo asks the agent to hand the database to another (Report.Handoff).
+	MoveTo string `json:"move_to,omitempty"`
 }
 
 // Op is a one-off job for the agent's host: take a backup, restore one, or remove one. The
@@ -91,6 +93,8 @@ type Report struct {
 	// StoreBytes and Documents are a fresh size reading, sent now and then; absent otherwise.
 	StoreBytes *int64 `json:"store_bytes,omitempty"`
 	Documents  *int64 `json:"documents,omitempty"`
+	// Handoff says the data is stopped and wholly copied: the agent it moves to may have it.
+	Handoff bool `json:"handoff,omitempty"`
 	// ReplicatedAt is up to when a replicated database's data is off the host.
 	ReplicatedAt *time.Time `json:"replicated_at,omitempty"`
 }
@@ -218,7 +222,7 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 		}
 
 		item.DataKey, item.Epoch, item.ReplicaEpoch = key, in.Epoch, in.ReplicaEpoch
-		item.Copied = in.ReplicatedAt != nil
+		item.Copied, item.MoveTo = in.ReplicatedAt != nil, in.MoveTo
 		for sealed, dst := range map[string]*string{in.NextDataKey: &item.NextDataKey, in.PrevDataKey: &item.PrevDataKey} {
 			if sealed == "" {
 				continue
@@ -376,6 +380,10 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	ir.ReplicatedAt = rep.ReplicatedAt
 	if rep.StoreBytes != nil && rep.Documents != nil && *rep.StoreBytes >= 0 && *rep.Documents >= 0 {
 		ir.Measure = &store.Measure{StoreBytes: *rep.StoreBytes, Documents: *rep.Documents}
+	}
+	if rep.Handoff {
+		s.reply(w, s.Store.FinishMove(r.Context(), id, rep.Agent, rep.Epoch, s.Now()))
+		return
 	}
 	err := s.Store.ReportInstance(r.Context(), id, rep.Agent, ir, s.Now())
 	s.reply(w, err)

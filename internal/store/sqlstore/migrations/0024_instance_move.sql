@@ -1,0 +1,1 @@
+ALTER TABLE instances ADD COLUMN move_to TEXT NOT NULL DEFAULT '';

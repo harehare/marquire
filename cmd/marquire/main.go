@@ -44,7 +44,7 @@ commands:
   loadtest   drive a running service with many concurrent users and report throughput and latency
   healthcheck  probe /healthz of a running service (for container health checks)
   mailbox    print the newest mails written by the file mailer
-  operator   grant|revoke platform administrators, clear-ip-allowlist, takeover [-db URL]; run on the server
+  operator   grant|revoke platform administrators, clear-ip-allowlist, move, takeover [-db URL]; run on the server
   pepper     rewrap: re-encrypt stored secrets after rotating MARQUIRE_TOKEN_PEPPER
   version    print the version
 
@@ -541,15 +541,16 @@ func healthcheck(args []string) error {
 // operatorCmd marks who runs the service. It writes to the control plane's database directly, so
 // only someone with access to the server can do it: there is no API for it.
 func operatorCmd(args []string) error {
-	usage := fmt.Errorf("usage: marquire operator grant|revoke <email> | clear-ip-allowlist <org-id> | takeover <database-id> [-agent ID] [-force]   [-data DIR] [-db URL]")
-	if len(args) < 2 || (args[0] != "grant" && args[0] != "revoke" && args[0] != "clear-ip-allowlist" && args[0] != "takeover") {
+	usage := fmt.Errorf("usage: marquire operator grant|revoke <email> | clear-ip-allowlist <org-id> | move <database-id> [-agent ID] [-cancel] | takeover <database-id> [-agent ID] [-force]   [-data DIR] [-db URL]")
+	if len(args) < 2 || (args[0] != "grant" && args[0] != "revoke" && args[0] != "clear-ip-allowlist" && args[0] != "takeover" && args[0] != "move") {
 		return usage
 	}
 	fs := flag.NewFlagSet("operator "+args[0], flag.ExitOnError)
 	s := settingsFlags(fs)
 	fs.StringVar(&s.DBURL, "db", s.DBURL, "database URL (default: sqlite in the data directory)")
-	agentID := fs.String("agent", "", "takeover: the agent to give the database to (default: the one with the most room)")
+	agentID := fs.String("agent", "", "move, takeover: the agent to give the database to (default: the one with the most room)")
 	force := fs.Bool("force", false, "takeover: even though its agent is still in touch")
+	cancel := fs.Bool("cancel", false, "move: call off a move that has not happened yet")
 	_ = fs.Parse(args[2:])
 
 	st, err := app.OpenStore(context.Background(), *s)
@@ -557,6 +558,14 @@ func operatorCmd(args []string) error {
 		return err
 	}
 	defer st.Close()
+
+	if args[0] == "move" {
+		if *cancel {
+			return app.CancelMove(context.Background(), st, args[1], time.Now())
+		}
+
+		return moveDatabase(st, args[1], *agentID)
+	}
 
 	if args[0] == "takeover" { // its host is lost
 		done, err := app.TakeOver(context.Background(), st, args[1], *agentID, *force, time.Now())
@@ -596,6 +605,44 @@ func operatorCmd(args []string) error {
 	}
 
 	return nil
+}
+
+// moveDatabase asks for a move and waits to see it done.
+func moveDatabase(st store.Store, id, to string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	moving, err := app.Move(ctx, st, id, to, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: moving from agent %s to agent %s. Queries wait while it moves.\n", id, moving.From, moving.To)
+
+	said := ""
+	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); {
+		in, err := st.GetInstance(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		serving := in.Phase == store.PhaseRunning || (in.Phase == store.PhaseStopped && in.Run == store.RunStopped)
+		switch {
+		case in.AgentID == moving.To && serving:
+			fmt.Printf("%s: now on agent %s. The old host keeps its data in set-aside/ until you remove it.\n", id, moving.To)
+			return nil
+		case in.Message != "" && in.Message != said:
+			said = in.Message
+			fmt.Printf("%s: %s\n", id, said)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("stopped waiting; the move goes on (-cancel calls it off if it has not happened)")
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+
+	return fmt.Errorf("not done after 10 minutes; see the message above (-cancel calls it off if it has not happened)")
 }
 
 // pepperCmd finishes a pepper rotation. See docs/runbooks/rotate-pepper.md.

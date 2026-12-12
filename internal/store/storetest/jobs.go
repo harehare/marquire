@@ -719,6 +719,41 @@ func takeoverCase(t *testing.T, s store.Store) {
 		t.Fatalf("after the new host copied: %+v %v", in, err)
 	}
 
+	// A move changes hands only when the holder says so, and only if still asked to.
+	if err := s.FinishMove(ctx, id, "a2", 1, base); err != store.ErrConflict {
+		t.Fatalf("handed over without being asked: %v", err)
+	}
+
+	for _, to := range []string{"a1", ""} { // asked, then called off
+		if err := s.SetInstanceMove(ctx, id, "a2", to, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.FinishMove(ctx, id, "a2", 1, base); err != store.ErrConflict {
+		t.Fatalf("handed over a move called off: %v", err)
+	}
+
+	if err := s.SetInstanceMove(ctx, id, "a2", "a3", base); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.FinishMove(ctx, id, "a2", 0, base); err != store.ErrConflict {
+		t.Fatalf("handed over from an old epoch: %v", err)
+	}
+
+	if err := s.FinishMove(ctx, id, "a2", 1, copied); err != nil {
+		t.Fatal(err)
+	}
+
+	if in, err = s.GetInstance(ctx, id); err != nil || in.AgentID != "a3" || in.Epoch != 2 || in.ReplicaEpoch != 1 || in.MoveTo != "" || in.Phase != "" {
+		t.Fatalf("moved: %+v %v", in, err)
+	}
+
+	if err := s.TakeOverInstance(ctx, id, "a3", "a2", base); err != nil {
+		t.Fatal(err)
+	}
+
 	// A backup taken on a lost agent is asked of the one that holds the database now.
 	for agent, seen := range map[string]time.Time{"a1": base.Add(-time.Hour), "a2": base} {
 		if err := s.TouchAgent(ctx, agent, seen); err != nil {

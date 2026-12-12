@@ -17,3 +17,13 @@ Replicated databases ([ADR-0038](../adr/0038-replicated-databases.md)) can be re
 ## The server is made anew under the same agent name
 
 Nothing to run: restore the control plane's database, give the agent the same `--backup-url`, and it rebuilds each replicated database it holds, because it has no store for one that has a copy. This includes the single-server setup. Databases that are not replicated start **empty**; restore them from backups.
+
+## Moving a database off a host that works
+
+For maintenance or a full disk, use `move` instead, which loses nothing:
+
+```sh
+marquire operator move <database-id> [-agent <id>]
+```
+
+Queries wait while it moves. Both agents need the same `--backup-url`. The database need not be replicated. The command waits and prints why if the move is not happening; `-cancel` calls it off while the old host still has the database. If the new host cannot rebuild it, give it back with `takeover <database-id> -agent <old> -force`. The old host keeps its data in `set-aside/`, so free the disk by removing that once the database is serving.

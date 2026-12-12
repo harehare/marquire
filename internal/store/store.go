@@ -443,6 +443,8 @@ type Instance struct {
 	ReplicatedAt *time.Time
 	// Epoch counts takeovers (ADR-0038); ReplicaEpoch is the epoch whose replica was last copied.
 	Epoch, ReplicaEpoch int64
+	// MoveTo is the agent the database is being moved to; empty when it is not moving.
+	MoveTo string
 }
 
 // Measure is the size of a database's store.
@@ -690,6 +692,11 @@ type Store interface {
 	ClaimInstance(ctx context.Context, databaseID, agentID string) error
 	// TakeOverInstance gives an instance from one agent to another and raises its epoch.
 	TakeOverInstance(ctx context.Context, databaseID, from, to string, at time.Time) error
+	// SetInstanceMove asks the agent holding an instance to hand it to another; an empty to
+	// cancels that. FinishMove is that agent saying it has: the instance changes hands under a new
+	// epoch, to be rebuilt from the copy made under the old one.
+	SetInstanceMove(ctx context.Context, databaseID, from, to string, at time.Time) error
+	FinishMove(ctx context.Context, databaseID, from string, epoch int64, at time.Time) error
 	// ReportInstance records an observation; ErrConflict if the agent does not own the instance.
 	ReportInstance(ctx context.Context, databaseID, agentID string, r InstanceReport, at time.Time) error
 	// SetInstanceRun changes the desired run state. Nothing leaves "absent" (ErrConflict).

@@ -89,6 +89,8 @@ type Agent struct {
 	copied       map[string]time.Time
 	replicaError map[string]string
 	epochs       map[string]int64 // raised by each takeover
+	moving       map[string]bool  // being handed to another agent, which needs the copy
+	replicaMu    sync.Mutex       // one copy at a time
 	checked      map[string]bool  // unlisted directories already asked about
 	// archiveMu keeps a backup directory from being archived into while it is removed or read.
 	archiveMu sync.Mutex
@@ -168,7 +170,7 @@ func New(c Config) *Agent {
 
 	c.Data = absData(c.Data)
 
-	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, epochs: map[string]int64{}, checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, moving: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, epochs: map[string]int64{}, checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
 	if cp, ok := a.Control.(*agentapi.Client); ok {
 		cp.Capacity = a.capacity
 	}
@@ -262,12 +264,15 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 	for _, it := range items {
 		seen[it.ID] = true
 		a.versions[it.ID] = it.MqdbVersion
-		on := it.Config.Replicated != nil && *it.Config.Replicated && it.Run != store.RunAbsent
-		if !on { // also what was turned off while this agent was not running
+		on := replicated(it)
+		// A move makes its own copy, which the replica loop must leave alone. The drop also
+		// catches what was turned off while this agent was not running; not before the store is
+		// rebuilt, though, which may need the copy.
+		if !on && it.MoveTo == "" && a.storeEpoch(it.ID) == it.Epoch {
 			a.dropReplica(it.ID)
 			delete(a.copied, it.ID)
 		}
-		a.replicated[it.ID] = on
+		a.replicated[it.ID], a.moving[it.ID] = on, it.MoveTo != ""
 		if a.epochs[it.ID] != it.Epoch {
 			delete(a.copied, it.ID)
 		}
@@ -297,6 +302,7 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 		if !seen[id] {
 			delete(a.versions, id)
 			delete(a.replicated, id)
+			delete(a.moving, id)
 			delete(a.copied, id)
 			w.set(agentapi.Instance{ID: id, Run: "forgotten"})
 		}
@@ -313,6 +319,10 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); a.forget(ctx, id) }()
 	}
+}
+
+func replicated(in agentapi.Instance) bool {
+	return in.Config.Replicated != nil && *in.Config.Replicated && in.Run != store.RunAbsent
 }
 
 func (a *Agent) instDir(id string) string { return filepath.Join(a.Dir, id) }

@@ -30,6 +30,7 @@ type worker struct {
 	epoch   int64
 	backoff time.Duration
 	copied  chan struct{} // the database was copied off the host again
+	moveErr string        // why a move asked for has not happened, told with each report
 }
 
 func newWorker(a *Agent, id string) *worker {
@@ -140,6 +141,9 @@ func (w *worker) loop(ctx context.Context) {
 }
 
 func (w *worker) report(ctx context.Context, in agentapi.Instance, phase store.InstancePhase, addr, msg string, extra ...func(*agentapi.Report)) bool {
+	if msg == "" {
+		msg = w.moveErr
+	}
 	rep := agentapi.Report{Agent: w.a.ID, Epoch: in.Epoch, ObservedGeneration: in.Generation, ObservedKeyEpoch: w.epoch, Phase: phase, Addr: addr, Message: msg}
 	for _, f := range extra {
 		f(&rep)
@@ -221,6 +225,22 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 	if err := prepare(); err != nil {
 		w.report(ctx, in, store.PhaseFailed, "", "cannot create the store: "+err.Error())
 		return later(30 * time.Second), false
+	}
+
+	w.moveErr = ""
+	if in.MoveTo != "" {
+		err := w.handOff(ctx, in)
+		if err == nil {
+			return nil, false
+		}
+		w.log().Warn("cannot move; still serving it", "to", in.MoveTo, "error", err)
+		w.moveErr = "cannot move to agent " + in.MoveTo + ": " + err.Error()
+
+		defer func() {
+			if retry == nil && !done {
+				retry = time.After(10 * time.Second)
+			}
+		}()
 	}
 
 	if in.Run == store.RunStopped {

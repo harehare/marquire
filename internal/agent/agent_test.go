@@ -735,3 +735,25 @@ func TestAFullAgentLeavesNewDatabasesToAnother(t *testing.T) {
 		t.Fatalf("the full agent made room for a database it did not take: %v", err)
 	}
 }
+
+// A move that cannot make its copy costs no downtime: the database stays where it is, serving,
+// and says why.
+func TestAMoveThatCannotCopyKeepsServing(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("running", 1, store.DatabaseConfig{})
+	r.until(in.DatabaseID, "running", phase("running"))
+
+	if err := r.st.SetInstanceMove(context.Background(), in.DatabaseID, "a1", "a2", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.until(in.DatabaseID, "a reason", func(in store.Instance) bool { return strings.Contains(in.Message, "cannot move") })
+
+	if got.AgentID != "a1" || got.MoveTo != "a2" || got.Phase != store.PhaseRunning || !listening(got.Addr) {
+		t.Fatalf("%+v", got)
+	}
+
+	if err := r.st.SetInstanceMove(context.Background(), in.DatabaseID, "a1", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r.until(in.DatabaseID, "called off", func(in store.Instance) bool { return in.Message == "" && in.Phase == store.PhaseRunning })
+}

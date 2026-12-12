@@ -91,7 +91,7 @@ func (a *Agent) replicateAll(ctx context.Context) {
 	a.mu.Lock()
 	wanted := map[string]string{} // database -> mq-db version
 	for id, on := range a.replicated {
-		if on {
+		if on && !a.moving[id] { // the hand-over makes a moving database's copy
 			wanted[id] = a.versions[id]
 		}
 	}
@@ -100,7 +100,11 @@ func (a *Agent) replicateAll(ctx context.Context) {
 	marked, _ := filepath.Glob(filepath.Join(a.Dir, "backups", "*", "replica.remove"))
 	for _, m := range marked {
 		id := filepath.Base(filepath.Dir(m))
-		if _, again := wanted[id]; again { // turned on again before it was removed
+		a.mu.Lock()
+		keep := a.replicated[id] || a.moving[id]
+		a.mu.Unlock()
+
+		if keep { // turned on again before it was removed, or needed for a move
 			_ = os.Remove(m)
 			continue
 		}
@@ -117,11 +121,13 @@ func (a *Agent) replicateAll(ctx context.Context) {
 			return
 		}
 
-		err := a.replicate(ctx, id, version)
+		err := a.replicate(ctx, id, version, false)
 
 		a.mu.Lock()
-		still := a.replicated[id]
-		if w := a.workers[id]; w != nil && err == nil && still {
+		// Turned off means listed and not replicated. One that is no longer listed has gone to
+		// another agent, which may be reading this very copy.
+		on, listed := a.replicated[id]
+		if w := a.workers[id]; w != nil && err == nil && on {
 			select {
 			case w.copied <- struct{}{}:
 			default:
@@ -136,7 +142,7 @@ func (a *Agent) replicateAll(ctx context.Context) {
 		}
 		a.mu.Unlock()
 
-		if !still { // turned off or deleted while it was being copied
+		if listed && !on && !a.isMoving(id) { // turned off while it was being copied
 			a.dropReplica(id)
 		}
 	}
@@ -168,8 +174,18 @@ func (a *Agent) removeReplicas(ctx context.Context, databaseID string, dirs []st
 	return nil
 }
 
-// replicate brings one database's copy up to date.
-func (a *Agent) replicate(ctx context.Context, databaseID, version string) error {
+func (a *Agent) isMoving(databaseID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.moving[databaseID]
+}
+
+// replicate brings one database's copy up to date; fresh makes it anew from a new base.
+func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh bool) error {
+	a.replicaMu.Lock()
+	defer a.replicaMu.Unlock()
+
 	if a.Remote == nil {
 		return fmt.Errorf("this agent has no backup destination (--backup-url), so nothing is copied")
 	}
@@ -205,7 +221,7 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string) error
 		n, _ := strconv.Atoi(current[strings.LastIndex(current, "-")+1:])
 		next = n + 1
 
-		if _, done := readDone(current); !done || dirSize(current) > 2*fileSize(storePath)+replicaSlack {
+		if _, done := readDone(current); fresh || !done || dirSize(current) > 2*fileSize(storePath)+replicaSlack {
 			current = ""
 		}
 	}
