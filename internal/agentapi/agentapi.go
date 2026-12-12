@@ -44,6 +44,9 @@ type Instance struct {
 	KeyEpoch    int64  `json:"key_epoch,omitempty"`
 	// Traceparent lets the agent continue the trace of the job that wrote this spec.
 	Traceparent string `json:"traceparent,omitempty"`
+	// Epoch counts takeovers; ReplicaEpoch is the one whose replica was last copied, to rebuild from.
+	Epoch        int64 `json:"epoch,omitempty"`
+	ReplicaEpoch int64 `json:"replica_epoch,omitempty"`
 }
 
 // Op is a one-off job for the agent's host: take a backup, restore one, or remove one. The
@@ -79,8 +82,10 @@ type Report struct {
 	ObservedGeneration int64               `json:"observed_generation"`
 	ObservedKeyEpoch   int64               `json:"observed_key_epoch,omitempty"`
 	Phase              store.InstancePhase `json:"phase"`
-	Addr               string              `json:"addr,omitempty"`
-	Message            string              `json:"message,omitempty"`
+	// Epoch is the instance's, so that a report from before a takeover is refused.
+	Epoch   int64  `json:"epoch,omitempty"`
+	Addr    string `json:"addr,omitempty"`
+	Message string `json:"message,omitempty"`
 	// StoreBytes and Documents are a fresh size reading, sent now and then; absent otherwise.
 	StoreBytes *int64 `json:"store_bytes,omitempty"`
 	Documents  *int64 `json:"documents,omitempty"`
@@ -210,7 +215,7 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 			return List{}, "", fmt.Errorf("instance %s: %w", in.DatabaseID, err)
 		}
 
-		item.DataKey = key
+		item.DataKey, item.Epoch, item.ReplicaEpoch = key, in.Epoch, in.ReplicaEpoch
 		for sealed, dst := range map[string]*string{in.NextDataKey: &item.NextDataKey, in.PrevDataKey: &item.PrevDataKey} {
 			if sealed == "" {
 				continue
@@ -364,7 +369,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 
-	ir := store.InstanceReport{ObservedGeneration: rep.ObservedGeneration, ObservedKeyEpoch: rep.ObservedKeyEpoch, Phase: rep.Phase, Addr: rep.Addr, Message: rep.Message}
+	ir := store.InstanceReport{Epoch: rep.Epoch, ObservedGeneration: rep.ObservedGeneration, ObservedKeyEpoch: rep.ObservedKeyEpoch, Phase: rep.Phase, Addr: rep.Addr, Message: rep.Message}
 	ir.ReplicatedAt = rep.ReplicatedAt
 	if rep.StoreBytes != nil && rep.Documents != nil && *rep.StoreBytes >= 0 && *rep.Documents >= 0 {
 		ir.Measure = &store.Measure{StoreBytes: *rep.StoreBytes, Documents: *rep.Documents}

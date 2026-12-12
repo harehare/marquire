@@ -88,6 +88,8 @@ type Agent struct {
 	replicated   map[string]bool
 	copied       map[string]time.Time
 	replicaError map[string]string
+	epochs       map[string]int64 // raised by each takeover
+	checked      map[string]bool  // unlisted directories already asked about
 	// archiveMu keeps a backup directory from being archived into while it is removed or read.
 	archiveMu sync.Mutex
 	// remoteMu keeps copying, fetching and deleting a backup apart. It is taken before archiveMu.
@@ -166,7 +168,7 @@ func New(c Config) *Agent {
 
 	c.Data = absData(c.Data)
 
-	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, epochs: map[string]int64{}, checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
 	if cp, ok := a.Control.(*agentapi.Client); ok {
 		cp.Capacity = a.capacity
 	}
@@ -266,6 +268,10 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 			delete(a.copied, it.ID)
 		}
 		a.replicated[it.ID] = on
+		if a.epochs[it.ID] != it.Epoch {
+			delete(a.copied, it.ID)
+		}
+		a.epochs[it.ID] = it.Epoch
 
 		w := a.workers[it.ID]
 		if w == nil {
@@ -290,8 +296,22 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 	for id, w := range a.workers {
 		if !seen[id] {
 			delete(a.versions, id)
+			delete(a.replicated, id)
+			delete(a.copied, id)
 			w.set(agentapi.Instance{ID: id, Run: "forgotten"})
 		}
+	}
+	// Nor is one left on disk from before this agent started.
+	entries, _ := os.ReadDir(a.Dir)
+	for _, e := range entries {
+		id := e.Name()
+		if !e.IsDir() || id == "backups" || id == setAsideDir || seen[id] || a.workers[id] != nil || a.checked[id] {
+			continue
+		}
+		a.checked[id] = true
+
+		a.wg.Add(1)
+		go func() { defer a.wg.Done(); a.forget(ctx, id) }()
 	}
 }
 
@@ -336,7 +356,7 @@ func (a *Agent) reserve(id string) bool {
 		a.owned = map[string]bool{}
 		if es, err := os.ReadDir(a.Dir); err == nil {
 			for _, e := range es {
-				if e.IsDir() && e.Name() != "backups" {
+				if e.IsDir() && e.Name() != "backups" && e.Name() != setAsideDir {
 					a.owned[e.Name()] = true
 				}
 			}

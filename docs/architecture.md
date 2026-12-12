@@ -94,7 +94,7 @@ OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted J
 - The agent retries with backoff and running databases keep running while the control plane is away.
 - A panic ends one piece of background work, not the process: it is restarted, and a job or delivery that keeps panicking is given up ([ADR-0033](adr/0033-supervision.md)).
 - Backups and point-in-time restore run through the agent. Today they live on the agent host's disk ([ADR-0019](adr/0019-agent-operations.md)).
-- A database can be replicated: its host keeps a base copy and the log since at the backup destination, so it can be rebuilt elsewhere ([ADR-0038](adr/0038-replicated-databases.md); rebuilding on another host is not built yet).
+- A database can be replicated: its host keeps a base copy and the log since at the backup destination, and if the host is lost an operator can rebuild it on another with `marquire operator takeover` ([ADR-0038](adr/0038-replicated-databases.md), [runbook](runbooks/lost-host.md)).
 
 ## 10. Options we did not take
 

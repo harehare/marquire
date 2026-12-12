@@ -44,7 +44,7 @@ commands:
   loadtest   drive a running service with many concurrent users and report throughput and latency
   healthcheck  probe /healthz of a running service (for container health checks)
   mailbox    print the newest mails written by the file mailer
-  operator   grant|revoke platform administrators, clear-ip-allowlist [-db URL]; run on the server
+  operator   grant|revoke platform administrators, clear-ip-allowlist, takeover [-db URL]; run on the server
   pepper     rewrap: re-encrypt stored secrets after rotating MARQUIRE_TOKEN_PEPPER
   version    print the version
 
@@ -541,13 +541,15 @@ func healthcheck(args []string) error {
 // operatorCmd marks who runs the service. It writes to the control plane's database directly, so
 // only someone with access to the server can do it: there is no API for it.
 func operatorCmd(args []string) error {
-	usage := fmt.Errorf("usage: marquire operator grant|revoke <email> | clear-ip-allowlist <org-id> [-data DIR] [-db URL]")
-	if len(args) < 2 || (args[0] != "grant" && args[0] != "revoke" && args[0] != "clear-ip-allowlist") {
+	usage := fmt.Errorf("usage: marquire operator grant|revoke <email> | clear-ip-allowlist <org-id> | takeover <database-id> [-agent ID] [-force]   [-data DIR] [-db URL]")
+	if len(args) < 2 || (args[0] != "grant" && args[0] != "revoke" && args[0] != "clear-ip-allowlist" && args[0] != "takeover") {
 		return usage
 	}
 	fs := flag.NewFlagSet("operator "+args[0], flag.ExitOnError)
 	s := settingsFlags(fs)
 	fs.StringVar(&s.DBURL, "db", s.DBURL, "database URL (default: sqlite in the data directory)")
+	agentID := fs.String("agent", "", "takeover: the agent to give the database to (default: the one with the most room)")
+	force := fs.Bool("force", false, "takeover: even though its agent is still in touch")
 	_ = fs.Parse(args[2:])
 
 	st, err := app.OpenStore(context.Background(), *s)
@@ -555,6 +557,17 @@ func operatorCmd(args []string) error {
 		return err
 	}
 	defer st.Close()
+
+	if args[0] == "takeover" { // its host is lost
+		done, err := app.TakeOver(context.Background(), st, args[1], *agentID, *force, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s: given to agent %s (was %s). It is rebuilt from the copy of %s; later writes are not in it.\n",
+			args[1], done.To, done.From, done.CopiedAt.UTC().Format(time.RFC3339))
+
+		return nil
+	}
 
 	if args[0] == "clear-ip-allowlist" { // for an organization whose addresses changed
 		if err := st.SetOrgAllowedCIDRs(context.Background(), args[1], nil); err != nil {

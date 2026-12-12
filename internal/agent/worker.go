@@ -85,6 +85,9 @@ func (w *worker) loop(ctx context.Context) {
 		case it := <-w.in:
 			w.cur, retry = it, nil
 			if w.cur.Run == "forgotten" {
+				w.stop()
+				w.a.forget(ctx, w.id)
+
 				return
 			}
 
@@ -137,7 +140,7 @@ func (w *worker) loop(ctx context.Context) {
 }
 
 func (w *worker) report(ctx context.Context, in agentapi.Instance, phase store.InstancePhase, addr, msg string, extra ...func(*agentapi.Report)) bool {
-	rep := agentapi.Report{Agent: w.a.ID, ObservedGeneration: in.Generation, ObservedKeyEpoch: w.epoch, Phase: phase, Addr: addr, Message: msg}
+	rep := agentapi.Report{Agent: w.a.ID, Epoch: in.Epoch, ObservedGeneration: in.Generation, ObservedKeyEpoch: w.epoch, Phase: phase, Addr: addr, Message: msg}
 	for _, f := range extra {
 		f(&rep)
 	}
@@ -207,7 +210,15 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		return later(30 * time.Second), false
 	}
 
-	if err := w.a.initStore(ctx, bin, w.a.instDir(w.id)); err != nil {
+	if w.a.storeEpoch(w.id) != in.Epoch {
+		w.stop() // whatever runs is on an older store
+	}
+	prepare := func() error { return w.a.initStore(ctx, bin, w.a.instDir(w.id)) }
+	if in.Epoch > 0 { // it has data somewhere: an empty store would hide its loss
+		prepare = func() error { return w.a.rebuild(ctx, bin, in) }
+	}
+
+	if err := prepare(); err != nil {
 		w.report(ctx, in, store.PhaseFailed, "", "cannot create the store: "+err.Error())
 		return later(30 * time.Second), false
 	}

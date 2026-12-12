@@ -234,7 +234,12 @@ func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB, back
 		return fmt.Errorf("backup %s was not completed: %w", backupID, provision.ErrPermanent)
 	}
 
-	if _, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceRestore, AgentID: src.AgentID, DatabaseID: s.ID, SourceDatabaseID: srcDB, BackupID: backupID, ToTime: toTime, MqdbVersion: s.MqdbVersion}); err != nil {
+	holder, err := store.BackupHolder(ctx, p.Store, src, p.Now())
+	if err != nil {
+		return err
+	}
+
+	if _, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceRestore, AgentID: holder, DatabaseID: s.ID, SourceDatabaseID: srcDB, BackupID: backupID, ToTime: toTime, MqdbVersion: s.MqdbVersion}); err != nil {
 		return err
 	}
 
@@ -242,8 +247,8 @@ func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB, back
 		return err
 	}
 	// Another agent must not create an empty store where the restored one is not.
-	if err := p.Store.ClaimInstance(ctx, s.ID, src.AgentID); err != nil {
-		return fmt.Errorf("the restored database must run on agent %s, which holds its data: %w", src.AgentID, err)
+	if err := p.Store.ClaimInstance(ctx, s.ID, holder); err != nil {
+		return fmt.Errorf("the restored database must run on agent %s, which holds its data: %w", holder, err)
 	}
 
 	return nil
@@ -259,7 +264,12 @@ func (p *Provisioner) DeleteBackup(ctx context.Context, dbID, backupID string) e
 		return err
 	}
 
-	if _, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceDeleteBackup, AgentID: b.AgentID, DatabaseID: dbID, BackupID: backupID, MqdbVersion: b.MqdbVersion}); err != nil {
+	holder, err := store.BackupHolder(ctx, p.Store, b, p.Now())
+	if err != nil {
+		return err
+	}
+
+	if _, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceDeleteBackup, AgentID: holder, DatabaseID: dbID, BackupID: backupID, MqdbVersion: b.MqdbVersion}); err != nil {
 		return err
 	}
 

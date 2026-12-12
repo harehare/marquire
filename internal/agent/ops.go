@@ -130,6 +130,10 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	if op.Kind == store.InstanceBackup && a.storeEpoch(op.DatabaseID) != a.epochOf(op.DatabaseID) {
+		return failed("the database is still being rebuilt on agent %s", a.ID)
+	}
+
 	switch op.Kind {
 	case store.InstanceBackup:
 		return a.backup(ctx, bin, op)

@@ -25,6 +25,10 @@ The agent can already fetch a backup it does not hold from the copy, and keeps c
 
 **7. Operators see agents**: id, last contact, databases held, and free disk, which agents report.
 
+## Takeover, as built
+
+The command writes to the control plane's database, like other operator commands. It refuses while the source agent is still in touch (`--force` overrides), and picks the agent with the most free disk if none is named; there is always one named owner, never an open claim. An agent is told apart by the instance's epoch: it keeps the epoch beside its store, rebuilds when they differ, and never creates an empty store once the epoch is above 0. Reports carrying an older epoch are refused. A host that was taken over moves its data to `set-aside/` only when the control plane says another agent has the database, not merely because it is no longer listed. A backup made on a lost agent is served by the database's current one, from the copy.
+
 ## What is lost
 
 A takeover after a sudden failure loses the writes since the last copy. The console shows when a database was last copied. A database left `local` is as exposed as today.

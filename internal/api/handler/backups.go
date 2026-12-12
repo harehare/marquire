@@ -262,7 +262,12 @@ func (s *Server) CreateBackupExport(ctx context.Context, req gen.CreateBackupExp
 			return err
 		}
 
-		op, err := tx.PutOp(ctx, store.InstanceOp{ID: ids.New(), Kind: store.InstanceExport, AgentID: held.AgentID, DatabaseID: b.DatabaseID, BackupID: b.ID, MqdbVersion: held.MqdbVersion, CreatedAt: now})
+		holder, err := store.BackupHolder(ctx, tx, held, now)
+		if err != nil {
+			return err
+		}
+
+		op, err := tx.PutOp(ctx, store.InstanceOp{ID: ids.New(), Kind: store.InstanceExport, AgentID: holder, DatabaseID: b.DatabaseID, BackupID: b.ID, MqdbVersion: held.MqdbVersion, CreatedAt: now})
 		if err != nil {
 			return err
 		}

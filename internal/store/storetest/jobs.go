@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -327,6 +328,7 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 	}
 
 	return map[string]func(*testing.T, store.Store){
+		"instances: takeover": takeoverCase,
 		"instance: put creates, then updates only the spec": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "aaa")
 			in := mk(t, s, o.ID, 1)
@@ -663,5 +665,85 @@ func observabilityCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("verify page: %v", err)
 			}
 		},
+	}
+}
+
+// takeoverCase: a takeover moves an instance to another agent under a new epoch, and nothing from
+// before it is accepted.
+func takeoverCase(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	id := ids.New()
+	on := true
+
+	if err := s.PutInstance(ctx, store.Instance{DatabaseID: id, OrgID: ids.New(), MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: store.RunRunning,
+		Config: store.DatabaseConfig{Replicated: &on}, CreatedAt: base, UpdatedAt: base}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ClaimInstance(ctx, id, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	copied := base.Add(time.Second)
+
+	if err := s.ReportInstance(ctx, id, "a1", store.InstanceReport{Phase: store.PhaseRunning, Addr: "h:1", ReplicatedAt: &copied}, base); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.TakeOverInstance(ctx, id, "someone-else", "a2", base); err != store.ErrConflict {
+		t.Fatalf("from an agent that does not hold it: %v", err)
+	}
+
+	if err := s.TakeOverInstance(ctx, id, "a1", "a2", base); err != nil {
+		t.Fatal(err)
+	}
+
+	in, err := s.GetInstance(ctx, id)
+	if err != nil || in.AgentID != "a2" || in.Epoch != 1 || in.ReplicaEpoch != 0 || in.Addr != "" || in.ReplicatedAt == nil {
+		t.Fatalf("taken over: %+v %v", in, err)
+	}
+
+	for _, stale := range []struct {
+		agent string
+		epoch int64
+	}{{"a1", 0}, {"a2", 0}} {
+		if err := s.ReportInstance(ctx, id, stale.agent, store.InstanceReport{Epoch: stale.epoch, Phase: store.PhaseRunning}, base); err != store.ErrConflict {
+			t.Fatalf("a report from before the takeover (%+v): %v", stale, err)
+		}
+	}
+
+	if err := s.ReportInstance(ctx, id, "a2", store.InstanceReport{Epoch: 1, Phase: store.PhaseRunning, ReplicatedAt: &copied}, base); err != nil {
+		t.Fatal(err)
+	}
+
+	if in, err = s.GetInstance(ctx, id); err != nil || in.ReplicaEpoch != 1 {
+		t.Fatalf("after the new host copied: %+v %v", in, err)
+	}
+
+	// A backup taken on a lost agent is asked of the one that holds the database now.
+	for agent, seen := range map[string]time.Time{"a1": base.Add(-time.Hour), "a2": base} {
+		if err := s.TouchAgent(ctx, agent, seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup := store.InstanceOp{AgentID: "a1", DatabaseID: id}
+
+	if got, err := store.BackupHolder(ctx, s, backup, base); err != nil || got != "a2" {
+		t.Fatalf("holder of a lost agent's backup: %q %v", got, err)
+	}
+
+	if got, err := store.BackupHolder(ctx, s, backup, base.Add(-time.Hour)); err != nil || got != "a1" {
+		t.Fatalf("holder while the agent is in touch: %q %v", got, err)
+	}
+
+	// Turning replication off forgets the copy.
+	off := false
+	in.Config.Replicated = &off
+
+	if err := s.PutInstance(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	if in, err = s.GetInstance(ctx, id); err != nil || in.ReplicatedAt != nil {
+		t.Fatalf("after turning it off: %+v %v", in, err)
 	}
 }

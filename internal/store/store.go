@@ -441,6 +441,8 @@ type Instance struct {
 	UpdatedAt     time.Time
 	// ReplicatedAt is up to when a replicated database's data is off its host; nil if never.
 	ReplicatedAt *time.Time
+	// Epoch counts takeovers (ADR-0038); ReplicaEpoch is the epoch whose replica was last copied.
+	Epoch, ReplicaEpoch int64
 }
 
 // Measure is the size of a database's store.
@@ -450,6 +452,8 @@ type Measure struct{ StoreBytes, Documents int64 }
 type InstanceReport struct {
 	// Measure, when set, is a fresh size reading; a report without one leaves the last reading alone.
 	Measure *Measure
+	// Epoch must be the instance's: a report from before a takeover is refused.
+	Epoch int64
 	// ReplicatedAt, when set, is up to when the data is off the host.
 	ReplicatedAt       *time.Time
 	ObservedGeneration int64
@@ -684,6 +688,8 @@ type Store interface {
 	ListOrgInstances(ctx context.Context, orgID string) ([]Instance, error)
 	// ClaimInstance gives an unclaimed instance to the agent; ErrConflict if another owns it.
 	ClaimInstance(ctx context.Context, databaseID, agentID string) error
+	// TakeOverInstance gives an instance from one agent to another and raises its epoch.
+	TakeOverInstance(ctx context.Context, databaseID, from, to string, at time.Time) error
 	// ReportInstance records an observation; ErrConflict if the agent does not own the instance.
 	ReportInstance(ctx context.Context, databaseID, agentID string, r InstanceReport, at time.Time) error
 	// SetInstanceRun changes the desired run state. Nothing leaves "absent" (ErrConflict).

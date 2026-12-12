@@ -9,7 +9,7 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at`
+const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch`
 
 func scanInstance(r scanner) (store.Instance, error) {
 	var in store.Instance
@@ -20,7 +20,7 @@ func scanInstance(r scanner) (store.Instance, error) {
 	var revoke int
 	if err := r.Scan(&in.DatabaseID, &in.OrgID, &in.MqdbVersion, &cfg, &in.Generation, &in.DataKey, &in.Run, &in.AgentID,
 		&in.ObservedGeneration, &in.Phase, &in.Addr, &in.Message, &reported, &last, &in.Traceparent, &created, &updated,
-		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated); err != nil {
+		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch); err != nil {
 		return in, notFound(err)
 	}
 
@@ -49,10 +49,14 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 	}
 
 	if n, _ := res.RowsAffected(); n > 0 {
-		return nil
+		if in.Config.Replicated == nil || !*in.Config.Replicated { // no copy to speak of
+			_, err = s.exec(ctx, `UPDATE instances SET replicated_at = NULL WHERE database_id = ?`, in.DatabaseID)
+		}
+
+		return err
 	}
 
-	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL)`,
+	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0)`,
 		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
@@ -106,9 +110,23 @@ func (s *Store) ClaimInstance(ctx context.Context, id, agentID string) error {
 	return store.ErrConflict
 }
 
+func (s *Store) TakeOverInstance(ctx context.Context, id, from, to string, at time.Time) error {
+	res, err := s.execChange(ctx, `UPDATE instances SET agent_id = ?, epoch = epoch + 1, observed_generation = 0, observed_key_epoch = 0, phase = '', addr = '', message = '', reported_at = NULL, updated_at = ?
+		WHERE database_id = ? AND agent_id = ? AND run <> 'absent'`, to, micros(at), id, from)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrConflict
+	}
+
+	return nil
+}
+
 func (s *Store) ReportInstance(ctx context.Context, id, agentID string, r store.InstanceReport, at time.Time) error {
 	res, err := s.execChange(ctx, `UPDATE instances SET observed_generation = ?, observed_key_epoch = ?, phase = ?, addr = ?, message = ?, reported_at = ?
-		WHERE database_id = ? AND agent_id = ?`, r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message, micros(at), id, agentID)
+		WHERE database_id = ? AND agent_id = ? AND epoch = ?`, r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message, micros(at), id, agentID, r.Epoch)
 	if err != nil {
 		return err
 	}
@@ -119,7 +137,7 @@ func (s *Store) ReportInstance(ctx context.Context, id, agentID string, r store.
 		}
 
 		if err == nil && r.ReplicatedAt != nil {
-			_, err = s.exec(ctx, `UPDATE instances SET replicated_at = ? WHERE database_id = ?`, micros(*r.ReplicatedAt), id)
+			_, err = s.exec(ctx, `UPDATE instances SET replicated_at = ?, replica_epoch = epoch WHERE database_id = ?`, micros(*r.ReplicatedAt), id)
 		}
 
 		return err

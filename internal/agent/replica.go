@@ -4,8 +4,7 @@ package agent
 
 // A replicated database (ADR-0038) has a copy off this host that is kept up to date: a base
 // backup and the log since, from which it can be rebuilt anywhere. It is a backup the service
-// makes for itself, held as <database>/replica-<epoch>-<n>; the epoch is for a takeover and is
-// 0 until there is one. Losing this host loses what was written after the last copy.
+// makes for itself, held as <database>/replica-<epoch>-<n>; a takeover raises the epoch. Losing this host loses what was written after the last copy.
 
 import (
 	"context"
@@ -27,7 +26,7 @@ const (
 
 func isReplica(backupID string) bool { return strings.HasPrefix(backupID, replicaPrefix) }
 
-func replicaID(n int) string { return fmt.Sprintf("%s0-%06d", replicaPrefix, n) }
+func replicaID(epoch int64, n int) string { return fmt.Sprintf("%s%d-%06d", replicaPrefix, epoch, n) }
 
 // removeFile marks that a database's replica is to be removed, so that it is, however long the
 // destination is out of reach.
@@ -188,10 +187,18 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string) error
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 
+	epoch := a.epochOf(databaseID)
+	if a.storeEpoch(databaseID) != epoch {
+		return nil // a leftover store, not to be copied as this one
+	}
+
 	started := time.Now()
-	dirs := a.replicas(databaseID)
 	next := 1
 	var current string
+
+	// Those of an earlier epoch are removed once this one has its own.
+	own := fmt.Sprintf("%s%d-", replicaPrefix, epoch)
+	dirs := slices.DeleteFunc(a.replicas(databaseID), func(d string) bool { return !strings.HasPrefix(filepath.Base(d), own) })
 
 	if len(dirs) > 0 {
 		current = dirs[len(dirs)-1]
@@ -204,7 +211,7 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string) error
 	}
 
 	if current == "" {
-		dir := a.backupDir(databaseID, replicaID(next))
+		dir := a.backupDir(databaseID, replicaID(epoch, next))
 		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 			return err
 		}
@@ -233,7 +240,9 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string) error
 	}
 
 	a.mu.Lock()
-	a.copied[databaseID] = started
+	if a.epochs[databaseID] == epoch {
+		a.copied[databaseID] = started
+	}
 	a.mu.Unlock()
 
 	// Older bases go only once the newer one is wholly off this host.
