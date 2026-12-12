@@ -18,8 +18,8 @@ func (s *Store) group(ctx context.Context, q string, args ...any) (map[string]in
 
 	for rows.Next() {
 		var k string
-
 		var n int64
+
 		if err := rows.Scan(&k, &n); err != nil {
 			return nil, err
 		}

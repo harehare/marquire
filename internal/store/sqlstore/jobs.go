@@ -38,18 +38,40 @@ func (s *Store) ClaimOperation(ctx context.Context, owner string, now time.Time,
 	// The inner SELECT picks the oldest due operation that has no older unfinished operation on
 	// the same target; the UPDATE takes it. The unique index on running targets backstops this.
 	row := s.queryRow(ctx, `UPDATE operations
-		SET state = 'running', lease_owner = ?, lease_expires_at = ?, lease_epoch = lease_epoch + 1, attempt = attempt + 1, updated_at = ?
+		SET
+			state = 'running',
+			lease_owner = ?,
+			lease_expires_at = ?,
+			lease_epoch = lease_epoch + 1,
+			attempt = attempt + 1,
+			updated_at = ?
 		WHERE id = (
-			SELECT o.id FROM operations o
-			WHERE ((o.state = 'pending' AND o.next_run_at <= ?) OR (o.state = 'running' AND o.lease_expires_at < ?))
-			  AND NOT EXISTS (
-				SELECT 1 FROM operations p
-				WHERE p.target = o.target AND p.id <> o.id AND p.state IN ('pending', 'running')
-				  AND (p.created_at < o.created_at OR (p.created_at = o.created_at AND p.id < o.id)))
-			ORDER BY o.next_run_at, o.created_at, o.id
-			LIMIT 1`+lock+`)
+			SELECT
+				o.id
+			FROM
+				operations o
+			WHERE
+				((o.state = 'pending' AND o.next_run_at <= ?) OR (o.state = 'running' AND o.lease_expires_at < ?))
+
+			AND NOT EXISTS (
+				SELECT
+					1
+				FROM
+					operations p
+				WHERE
+					p.target = o.target AND p.id <> o.id AND p.state IN ('pending', 'running')
+				  	AND (p.created_at < o.created_at OR (p.created_at = o.created_at AND p.id < o.id)))
+				ORDER BY
+					o.next_run_at, o.created_at, o.id
+				LIMIT 1`+lock+`
+			)
 		RETURNING `+opCols,
-		owner, micros(now.Add(lease)), micros(now), micros(now), micros(now))
+		owner,
+		micros(now.Add(lease)),
+		micros(now),
+		micros(now),
+		micros(now))
+
 	o, err := scanOperation(row)
 
 	return o, err
@@ -90,11 +112,13 @@ func (s *Store) HasActiveOperation(ctx context.Context, target string) (bool, er
 
 func (s *Store) ListDriftedDatabases(ctx context.Context, now time.Time, cooldown time.Duration, limit int) ([]store.Database, error) {
 	rows, err := s.query(ctx, `SELECT `+dbCols+` FROM databases d
-		WHERE d.deleted_at IS NULL
-		  AND (d.state = 'deleting' OR (d.state = 'active' AND d.generation > d.observed_generation))
-		  AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.target = 'databases/' || d.id AND o.state IN ('pending', 'running'))
-		  AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.target = 'databases/' || d.id AND o.state = 'failed' AND o.finished_at > ?)
-		ORDER BY d.updated_at, d.id LIMIT ?`, micros(now.Add(-cooldown)), limit)
+		WHERE
+			d.deleted_at IS NULL
+		  	AND (d.state = 'deleting' OR (d.state = 'active' AND d.generation > d.observed_generation))
+		  	AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.target = 'databases/' || d.id AND o.state IN ('pending', 'running'))
+		  	AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.target = 'databases/' || d.id AND o.state = 'failed' AND o.finished_at > ?)
+		ORDER BY
+			d.updated_at, d.id LIMIT ?`, micros(now.Add(-cooldown)), limit)
 	if err != nil {
 		return nil, err
 	}

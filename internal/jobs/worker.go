@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"math/rand/v2"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/harehare/marquire/internal/provision"
 	"github.com/harehare/marquire/internal/store"
@@ -75,7 +76,6 @@ func (w *Worker) Run(ctx context.Context, poll time.Duration) {
 	}
 }
 
-// RunOnce claims one operation and runs it as far as it goes; false means nothing was runnable.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	op, err := w.Store.ClaimOperation(ctx, w.Owner, w.Now(), w.Lease)
 	if errors.Is(err, store.ErrNotFound) {
