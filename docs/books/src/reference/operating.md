@@ -1,11 +1,12 @@
 # Operating
 
-[`deploy/compose`](https://github.com/harehare/marquire/tree/main/deploy/compose) runs Marquire with PostgreSQL and automatic HTTPS.
+[`deploy/vps`](https://github.com/harehare/marquire/tree/main/deploy/vps) runs Marquire on one small Ubuntu server under systemd, serving HTTPS itself.
 
 ```sh
-git clone https://github.com/harehare/marquire && cd marquire/deploy/compose
-cp .env.example .env     # fill in the domain, secrets and SMTP
-docker compose up -d --build
+scp -r deploy/vps root@SERVER:/root/marquire-setup
+ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.0'   # once
+# edit /etc/marquire.env on the server, then:
+deploy/vps/deploy.sh root@SERVER
 ```
 
 Read these before inviting users:
@@ -31,14 +32,14 @@ The [mTLS runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/
 
 ## When something fails
 
-Marquire restarts its own background work after a panic, and counts each one in `marquire_supervisor_failures_total` ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/panics.md)). The process itself needs Docker or systemd to start it again; the [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md) has a unit file for an agent. Neither notices a process that hangs, so monitor `/healthz` from outside.
+Marquire restarts its own background work after a panic, and counts each one in `marquire_supervisor_failures_total` ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/panics.md)). The process itself needs systemd to start it again; the [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md) has a unit file for an agent. It does not notice a process that hangs, so monitor `/healthz` from outside.
 
 ## Allowed addresses
 
 An owner or admin can limit where an organization's tokens work (**Organization → Allowed addresses**): the API, queries and `/mcp` then answer only from the listed addresses and CIDR ranges, and `403` elsewhere. A list that would lock out the person saving it is refused. If an organization's addresses change, clear its list on the server:
 
 ```sh
-marquire operator clear-ip-allowlist <organization-id> --data /data
+marquire operator clear-ip-allowlist <organization-id> --data /var/lib/marquire
 ```
 
 Behind a reverse proxy, set `--trusted-proxies` first, or every request seems to come from the proxy. Applications that run on a server, such as claude.ai, connect from their own addresses, so they need to be listed too.

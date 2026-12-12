@@ -77,7 +77,7 @@ Agents pull. They long-poll for a work list, claim instances (a new one is offer
 
 ## 8. Observability and SLOs
 
-OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted JSON logs, a synthetic probe, alerts and a dashboard in [deploy/observability](../deploy/observability/), and [runbooks](runbooks/) for every alert ([ADR-0015](adr/0015-observability.md)).
+OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted JSON logs, a synthetic probe, and [runbooks](runbooks/) for every alert ([ADR-0015](adr/0015-observability.md)).
 
 | SLI | Target |
 | --- | --- |

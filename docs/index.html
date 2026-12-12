@@ -357,12 +357,12 @@ rows, err := c.SQL(ctx, db.ID, <span class="s">"SELECT path FROM documents"</spa
               <h3 class="font-headline font-semibold text-xl mb-1.5">Self-hosted, MIT license</h3>
               <p class="text-sm text-ink-dim mb-5">
                 One Go binary with no required configuration: SQLite and a file mailbox to try it,
-                PostgreSQL and SMTP for real users. Metrics, alerts and runbooks are included. New organizations start on the free plan's limits; as the operator, you can move them to Pro.
+                PostgreSQL and SMTP for real users. Metrics, traces and runbooks are included. New organizations start on the free plan's limits; as the operator, you can move them to Pro.
               </p>
           <div class="border border-line bg-surface" data-tabs>
             <div class="flex border-b border-line text-sm" role="tablist">
               <button role="tab" aria-selected="true" aria-controls="source" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">From source</button>
-              <button role="tab" aria-selected="false" aria-controls="compose" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">Docker Compose</button>
+              <button role="tab" aria-selected="false" aria-controls="server" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">On a server</button>
               <button type="button" id="copy" class="ml-auto px-5 text-ink-dim hover:text-accent">Copy</button>
             </div>
             <pre id="source" role="tabpanel" class="p-5 text-[13px] font-mono leading-relaxed">cargo install mq-db
@@ -370,10 +370,9 @@ git clone https://github.com/harehare/marquire.git
 cd marquire
 make build
 ./bin/marquire serve</pre>
-            <pre id="compose" role="tabpanel" hidden class="p-5 text-[13px] font-mono leading-relaxed">git clone https://github.com/harehare/marquire.git
-cd marquire/deploy/compose
-cp .env.example .env   <span class="c"># fill in domain, secrets and SMTP</span>
-docker compose up -d --build</pre>
+            <pre id="server" role="tabpanel" hidden class="p-5 text-[13px] font-mono leading-relaxed">scp -r deploy/vps root@SERVER:/root/marquire-setup
+ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.0'   <span class="c"># once</span>
+deploy/vps/deploy.sh root@SERVER   <span class="c"># after filling in /etc/marquire.env</span></pre>
           </div>
           <p class="text-sm text-ink-faint mt-4">
             Before inviting users, work through the

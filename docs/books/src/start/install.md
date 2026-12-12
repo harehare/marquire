@@ -22,4 +22,4 @@ If `mq-db` is not on your `PATH`, `marquire serve` falls back to a local fake pr
 
 ## Docker
 
-`Dockerfile` builds an image with `marquire` and `mq-db`. See [Operating](../reference/operating.md) to run it with PostgreSQL and HTTPS.
+`Dockerfile` builds an image with `marquire` and `mq-db`. See [Operating](../reference/operating.md) to run it on a server.

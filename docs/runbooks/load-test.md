@@ -42,5 +42,5 @@ Scale to zero is not covered by these: the test wakes the database before it sta
 ## If a run fails
 
 1. Read the table first. All `429`: expected past the per-database limit; lower `-c`, or spread over more databases. `503` or transport errors: read the service log for `gateway: upstream error`, and check `ulimit -n` and `net.ipv4.ip_local_port_range` on the host.
-2. High latency with no errors: look at the dashboard (`deploy/observability`) for CPU, the database host's disk, and `marquire_gateway_*`. A `mixed` p99 that is much worse than `query` means writes are blocking reads: that is mq-db, not the gateway.
+2. High latency with no errors: look at CPU, the database host's disk, and `marquire_gateway_*`. A `mixed` p99 that is much worse than `query` means writes are blocking reads: that is mq-db, not the gateway.
 3. Compare with the last run. A change of more than 20% in throughput or p99 on the same hardware deserves an explanation before release.

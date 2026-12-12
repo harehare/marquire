@@ -135,7 +135,7 @@ The database and the mailer are chosen by URL scheme ([ADR-0011](docs/adr/0011-s
 
 ## Deploy
 
-`Dockerfile` builds an image with `marquire` and `mq-db`. [deploy/compose](deploy/compose/) runs it with PostgreSQL and automatic HTTPS. The steps and a launch checklist are in [docs/deployment.md](docs/deployment.md).
+[deploy/vps](deploy/vps/) runs Marquire on one small server under systemd, serving HTTPS itself. The steps and a launch checklist are in [docs/deployment.md](docs/deployment.md). `Dockerfile` builds an image with `marquire` and `mq-db`.
 
 ## Try it locally
 
@@ -156,7 +156,7 @@ The database and the mailer are chosen by URL scheme ([ADR-0011](docs/adr/0011-s
 | Synthetic monitoring | `./bin/marquire probe --url http://<addr> --token-file <file>` prints create, query and delete timings as JSON |
 | Agent mTLS | `marquire pki init/issue`, then `serve --tls-cert --tls-key --agent-client-ca` and `agent -tls-ca -client-cert -client-key` ([runbook](docs/runbooks/mtls.md)) |
 | Store outage, overload, failures | `go test ./internal/gateway ./internal/jobs`: failure injection, clock control, workers dying mid-job |
-| Alerts, dashboards, runbooks | `deploy/observability/` and `docs/runbooks/` (`go test ./deploy` checks that names and runbooks exist, not the rules themselves) |
+| Runbooks | `docs/runbooks/` |
 
 ## Documentation
 

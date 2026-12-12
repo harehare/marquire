@@ -28,3 +28,7 @@
 - There is no backup-freshness alert yet (backups work now: ADR-0019). Free disk space assumes node_exporter.
 - mq-db has no metrics or traces of its own (G5 to G7, G14). Data-plane SLIs are what the gateway observes.
 - The metrics sampler reads databases through a 15-second cache. The rate limiter is in-process memory (as in ADR-0010).
+
+## Later
+
+The alert rules, the Grafana dashboard and the collector configuration (`deploy/observability`) and their tests were removed: the deployment is one small server with nothing to load them. The metrics, traces and runbooks remain. Alert names in the runbooks name the condition each one is about.
