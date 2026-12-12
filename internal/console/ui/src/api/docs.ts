@@ -51,3 +51,15 @@ const sqlText = (v: string) => "'" + v.replace(/'/g, "''") + "'";
 // The blocks of one document, in reading order: (block_type, content, depth, lang).
 export const documentBlocks = (id: string, path: string) =>
   selectRows(id, `SELECT b.block_type, b.content, b.depth, b.lang FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.path = ${sqlText(path)} ORDER BY b.pre`);
+
+export const MAX_HITS = 50;
+
+export interface Hit { path: string; type: string; content: string }
+
+// The query of `mq-db find`: word matches ranked by BM25, plus substrings, which finds the words
+// inside a run of Japanese or Chinese.
+export async function findBlocks(id: string, words: string): Promise<Hit[]> {
+  const q = sqlText(words), like = sqlText("%" + words + "%");
+  const rows = await selectRows(id, `SELECT d.path, b.block_type, b.content, bm25(b.content, ${q}) AS score FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${q}) OR b.content LIKE ${like} ORDER BY score DESC, d.path LIMIT ${MAX_HITS}`);
+  return rows.map(([path, type, content]) => ({ path: String(path), type: String(type), content: String(content ?? "") }));
+}

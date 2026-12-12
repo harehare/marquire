@@ -1,3 +1,4 @@
+import { snippet } from "./search";
 import { SQL_BUILTIN_TABLES, sqlSuggestions, sqlTokens } from "./sql";
 import { extractTable, toCsv } from "./table";
 import { device, human, shortIds } from "./format";
@@ -39,5 +40,24 @@ describe("format", () => {
     expect(human(1500)).toBe("1.5 KB");
     expect(shortIds("tokens/01a26510-cc1e-72ab-87c7-314815c370d4")).toBe("tokens/01a26510…");
     expect(device("Mozilla/5.0 (Macintosh; Intel Mac OS X) Firefox/120")).toBe("Firefox on macOS");
+  });
+});
+
+describe("snippet", () => {
+  const shown = (content: string, query: string, window?: number) => snippet(content, query, window).map((s) => s.hit ? `[${s.text}]` : s.text).join("");
+
+  it("marks each word, whatever its case", () => {
+    expect(shown("Error handling\nof errors", "error HANDLING")).toBe("[Error] [handling] of [error]s");
+  });
+
+  it("finds a word inside a run of Japanese", () => {
+    expect(shown("起きたときの手順。", "手順")).toBe("起きたときの[手順]。");
+  });
+
+  it("windows a long block around the first match", () => {
+    const got = shown("a".repeat(100) + " needle " + "b".repeat(100), "needle", 40);
+    expect(got).toContain("[needle]");
+    expect(got.startsWith("…")).toBe(true);
+    expect(got.endsWith("…")).toBe(true);
   });
 });

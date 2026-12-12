@@ -14,10 +14,11 @@ import { ConnectPanel } from "./connect-panel";
 import { DocumentsPanel } from "./documents-panel";
 import { OverviewPanel } from "./overview-panel";
 import { QueryPanel } from "./query-panel";
+import { SearchPanel } from "./search-panel";
 import { useFlash } from "../../components/flash";
 import { useAction } from "../../lib/hooks";
 
-const TABS = [["overview", "Overview"], ["query", "Query"], ["documents", "Documents"], ["connect", "Connect"], ["backups", "Backups"]] as const;
+const TABS = [["overview", "Overview"], ["search", "Search"], ["query", "Query"], ["documents", "Documents"], ["connect", "Connect"], ["backups", "Backups"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 const SAMPLE_DOCS: [string, string][] = [
@@ -151,6 +152,7 @@ function DatabaseView({ id }: { id: string }) {
           <div key={k} className="tabpanel" role="tabpanel" id={"panel-" + k} aria-labelledby={"tab-" + k} hidden={tab !== k}>
             {k === "overview" && <OverviewPanel d={d} active={tab === k} onTag={(t) => { setFilter("#" + t); setTab("documents"); }} />}
             {k === "query" && <QueryPanel d={d} injected={injected} />}
+            {k === "search" && <SearchPanel d={d} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
             {k === "backups" && <><Replication d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
