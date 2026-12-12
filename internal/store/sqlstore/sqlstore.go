@@ -48,14 +48,19 @@ type Store struct {
 	db *sql.DB
 	q  queryer
 	d  dialect
+
+	w     *watch // nil inside Tx
+	dirty *bool  // inside Tx: whether to signal after the commit
 }
 
 // Open connects to "postgres://..." or "sqlite:///path/to/file.db" and applies migrations.
 func Open(ctx context.Context, rawURL string) (*Store, error) {
 	u, err := url.Parse(rawURL)
+
 	if err != nil {
 		return nil, fmt.Errorf("invalid database url: %w", err)
 	}
+
 	var (
 		db *sql.DB
 		d  dialect
@@ -91,7 +96,12 @@ func Open(ctx context.Context, rawURL string) (*Store, error) {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
 
-	s := &Store{db: db, q: db, d: d}
+	listenURL := ""
+	if d == postgres {
+		listenURL = rawURL
+	}
+
+	s := &Store{db: db, q: db, d: d, w: newWatch(listenURL)}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -104,6 +114,7 @@ func (s *Store) Close() error {
 	if s.db == nil {
 		return nil
 	}
+	s.w.stop()
 
 	return s.db.Close()
 }
@@ -118,12 +129,21 @@ func (s *Store) Tx(ctx context.Context, fn func(store.Store) error) error {
 		return err
 	}
 
-	if err := fn(&Store{q: tx, d: s.d}); err != nil {
+	dirty := false
+	if err := fn(&Store{q: tx, d: s.d, dirty: &dirty}); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+
+	if dirty {
+		s.w.broadcast()
+	}
+
+	return nil
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -190,7 +210,8 @@ func (s *Store) rebind(q string) string {
 	for _, r := range q {
 		if r == '?' {
 			n++
-			b.WriteString("$" + strconv.Itoa(n))
+			b.WriteString("$")
+			b.WriteString(strconv.Itoa(n))
 			continue
 		}
 		b.WriteRune(r)

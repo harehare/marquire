@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -59,6 +61,95 @@ func TestPostgres(t *testing.T) {
 
 		return s
 	})
+}
+
+// changes: waiters are signalled after a write is committed, and only then.
+func changes(t *testing.T, writer, waiter *sqlstore.Store) {
+	t.Helper()
+	ctx := context.Background()
+	signalled := func(ch <-chan struct{}, within time.Duration) bool {
+		select {
+		case <-ch:
+			return true
+		case <-time.After(within):
+			return false
+		}
+	}
+	run := strconv.FormatInt(time.Now().UnixNano(), 36)
+	put := func(s store.Store, id string) error {
+		id += "-" + run
+		// The PostgreSQL database may be a developer's own: leave no rows behind.
+		t.Cleanup(func() { _ = writer.DeleteOp(ctx, store.InstanceBackup, id, id) })
+		_, err := s.PutOp(ctx, store.InstanceOp{ID: id, Kind: store.InstanceBackup, AgentID: "a1", DatabaseID: id, BackupID: id, CreatedAt: time.Now()})
+		return err
+	}
+
+	// The first signal of a PostgreSQL listener says that it has started.
+	if first := waiter.Changed(); writer != waiter && !signalled(first, 5*time.Second) {
+		t.Fatal("the listener did not start")
+	}
+
+	ch := waiter.Changed()
+	if err := writer.Tx(ctx, func(tx store.Store) error {
+		if err := put(tx, "rolled-back"); err != nil {
+			return err
+		}
+
+		return errors.New("no")
+	}); err == nil {
+		t.Fatal("the transaction should fail")
+	}
+
+	if signalled(ch, 200*time.Millisecond) {
+		t.Fatal("signalled for a write that was rolled back")
+	}
+
+	if err := writer.Tx(ctx, func(tx store.Store) error {
+		if err := put(tx, "committed"); err != nil {
+			return err
+		}
+
+		if signalled(ch, 200*time.Millisecond) {
+			t.Error("signalled before the commit")
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !signalled(ch, 5*time.Second) {
+		t.Fatal("no signal after the commit")
+	}
+}
+
+func TestSQLiteSignalsChanges(t *testing.T) {
+	s, err := sqlstore.Open(context.Background(), "sqlite://"+filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	changes(t, s, s)
+}
+
+// Two connections stand for two control planes.
+func TestPostgresSignalsChangesBetweenProcesses(t *testing.T) {
+	base := os.Getenv("MARQUIRE_TEST_PG_URL")
+	if base == "" {
+		t.Skip("MARQUIRE_TEST_PG_URL not set")
+	}
+	open := func() *sqlstore.Store {
+		s, err := sqlstore.Open(context.Background(), base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+
+		return s
+	}
+
+	changes(t, open(), open())
 }
 
 func containsQuery(s string) bool {

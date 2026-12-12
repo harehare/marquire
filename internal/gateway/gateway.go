@@ -614,10 +614,8 @@ func (g *Gateway) wake(ctx context.Context, id string) (in store.Instance, cold 
 	ctx, cancel := context.WithTimeout(ctx, g.ColdStartTimeout)
 	defer cancel()
 
-	tick := time.NewTicker(g.Poll)
-	defer tick.Stop()
-
 	for {
+		changed := store.Changed(g.Store)
 		in, err = g.Store.GetInstance(ctx, id)
 		if err != nil {
 			return in, true, err
@@ -628,10 +626,8 @@ func (g *Gateway) wake(ctx context.Context, id string) (in store.Instance, cold 
 			return in, true, nil
 		}
 
-		select {
-		case <-ctx.Done():
-			return in, true, ctx.Err()
-		case <-tick.C:
+		if err := store.WaitChange(ctx, changed, g.Poll, time.Second); err != nil {
+			return in, true, err
 		}
 	}
 }

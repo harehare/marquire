@@ -105,8 +105,11 @@ type Server struct {
 	Token  string // shared secret; empty disables the API
 	Log    *slog.Logger
 	Now    func() time.Time
-	// Poll is how often a waiting request looks at the store.
+	// Poll is the shortest time between two reads of the store by a waiting request. If the store
+	// cannot signal changes (store.Watcher), it is how often the request looks.
 	Poll time.Duration
+	// Fallback is how often a waiting request looks without a signal, in case one was lost.
+	Fallback time.Duration
 	// RequireClientCert demands a client certificate verified by the TLS layer (mutual TLS) in
 	// addition to the token: either one alone is not enough.
 	RequireClientCert bool
@@ -123,6 +126,10 @@ func (s *Server) Handler() http.Handler {
 
 	if s.Poll == 0 {
 		s.Poll = 250 * time.Millisecond
+	}
+
+	if s.Fallback == 0 {
+		s.Fallback = 5 * time.Second
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /agent/v1/instances", s.list)
@@ -225,13 +232,11 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	}
 	have := r.Header.Get("If-None-Match")
 
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
-
-	tick := time.NewTicker(s.Poll)
-	defer tick.Stop()
+	waiting, cancel := context.WithTimeout(r.Context(), wait)
+	defer cancel()
 
 	for {
+		changed := store.Changed(s.Store)
 		out, etag, err := s.snapshot(r.Context(), agent)
 		if err != nil {
 			s.Log.Error("agent list", "error", err)
@@ -249,15 +254,13 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		select {
-		case <-r.Context().Done():
-			return
-		case <-deadline.C:
-			w.Header().Set("ETag", etag)
-			w.WriteHeader(http.StatusNotModified)
+		if store.WaitChange(waiting, changed, s.Poll, s.Fallback) != nil {
+			if r.Context().Err() == nil { // the wait is over, not the request
+				w.Header().Set("ETag", etag)
+				w.WriteHeader(http.StatusNotModified)
+			}
 
 			return
-		case <-tick.C:
 		}
 	}
 }

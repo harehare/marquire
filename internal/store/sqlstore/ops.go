@@ -24,13 +24,13 @@ func scanOp(r scanner) (store.InstanceOp, error) {
 
 func (s *Store) PutOp(ctx context.Context, op store.InstanceOp) (store.InstanceOp, error) {
 	// A failed op is asked for again; a pending or finished one is left as it is.
-	if _, err := s.exec(ctx, `UPDATE instance_ops SET state = 'pending', message = '', updated_at = ?
+	if _, err := s.execChange(ctx, `UPDATE instance_ops SET state = 'pending', message = '', updated_at = ?
 		WHERE kind = ? AND database_id = ? AND backup_id = ? AND state = 'failed'`,
 		micros(op.CreatedAt), op.Kind, op.DatabaseID, op.BackupID); err != nil {
 		return op, err
 	}
 
-	_, err := s.exec(ctx, `INSERT INTO instance_ops (`+iopCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, '', ?, ?)`,
+	_, err := s.execChange(ctx, `INSERT INTO instance_ops (`+iopCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, '', ?, ?)`,
 		op.ID, op.Kind, op.AgentID, op.DatabaseID, op.SourceDatabaseID, op.BackupID, op.ToTime, op.MqdbVersion, micros(op.CreatedAt), micros(op.CreatedAt))
 	if err != nil && err != store.ErrAlreadyExists {
 		return op, err
@@ -53,7 +53,7 @@ func (s *Store) ListPendingOps(ctx context.Context, agentID string) ([]store.Ins
 }
 
 func (s *Store) ReportOp(ctx context.Context, id, agentID string, state store.InstanceOpState, bytes int64, message string, at time.Time) error {
-	res, err := s.exec(ctx, `UPDATE instance_ops SET state = ?, bytes = ?, message = ?, updated_at = ? WHERE id = ? AND agent_id = ?`,
+	res, err := s.execChange(ctx, `UPDATE instance_ops SET state = ?, bytes = ?, message = ?, updated_at = ? WHERE id = ? AND agent_id = ?`,
 		state, bytes, message, micros(at), id, agentID)
 	if err != nil {
 		return err
@@ -71,12 +71,12 @@ func (s *Store) ReportOp(ctx context.Context, id, agentID string, state store.In
 }
 
 func (s *Store) DeleteBackupOps(ctx context.Context, databaseID, backupID string) error {
-	_, err := s.exec(ctx, `DELETE FROM instance_ops WHERE kind IN ('backup', 'delete_backup', 'export') AND database_id = ? AND backup_id = ?`, databaseID, backupID)
+	_, err := s.execChange(ctx, `DELETE FROM instance_ops WHERE kind IN ('backup', 'delete_backup', 'export') AND database_id = ? AND backup_id = ?`, databaseID, backupID)
 	return err
 }
 
 func (s *Store) DeleteOp(ctx context.Context, kind store.InstanceOpKind, databaseID, backupID string) error {
-	_, err := s.exec(ctx, `DELETE FROM instance_ops WHERE kind = ? AND database_id = ? AND backup_id = ?`, kind, databaseID, backupID)
+	_, err := s.execChange(ctx, `DELETE FROM instance_ops WHERE kind = ? AND database_id = ? AND backup_id = ?`, kind, databaseID, backupID)
 	return err
 }
 

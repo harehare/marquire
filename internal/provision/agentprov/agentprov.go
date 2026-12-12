@@ -38,7 +38,8 @@ type Provisioner struct {
 	ReadyTimeout time.Duration
 	// OpTimeout bounds how long Backup, Restore and DeleteBackup wait for an agent.
 	OpTimeout time.Duration
-	Poll      time.Duration
+	// Poll is the shortest time between two reads while waiting for an agent.
+	Poll time.Duration
 }
 
 func New(d provision.Deps) *Provisioner {
@@ -149,29 +150,27 @@ func (p *Provisioner) Destroy(ctx context.Context, id string) error {
 
 var errTimeout = errors.New("timed out")
 
-// wait polls cond until it holds, ReadyTimeout passes or ctx ends.
+// wait checks cond, again after each change, until it holds, ReadyTimeout passes or ctx ends.
 func (p *Provisioner) wait(ctx context.Context, cond func() (bool, error)) error {
 	return p.waitFor(ctx, p.ReadyTimeout, cond)
 }
 
 func (p *Provisioner) waitFor(ctx context.Context, timeout time.Duration, cond func() (bool, error)) error {
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-
-	tick := time.NewTicker(p.Poll)
-	defer tick.Stop()
+	waiting, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	for {
+		changed := store.Changed(p.Store)
 		if ok, err := cond(); err != nil || ok {
 			return err
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
+		if store.WaitChange(waiting, changed, p.Poll, time.Second) != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
 			return errTimeout
-		case <-tick.C:
 		}
 	}
 }
@@ -209,7 +208,6 @@ func (p *Provisioner) runOp(ctx context.Context, op store.InstanceOp) (store.Ins
 	return got, nil
 }
 
-// Backup has the agent that runs the database take one on its host and returns its size.
 func (p *Provisioner) Backup(ctx context.Context, dbID, backupID string) (int64, error) {
 	in, err := p.Store.GetInstance(ctx, dbID)
 	switch {
@@ -225,8 +223,6 @@ func (p *Provisioner) Backup(ctx context.Context, dbID, backupID string) (int64,
 	return op.Bytes, err
 }
 
-// Restore has the agent that holds the backup build the new database's store from it, then
-// creates the instance on that same agent: the backup exists only on its host.
 func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB, backupID, toTime string) error {
 	src, err := p.Store.GetOp(ctx, store.InstanceBackup, srcDB, backupID)
 	switch {
@@ -253,7 +249,6 @@ func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB, back
 	return nil
 }
 
-// DeleteBackup removes a backup from the host that holds it. A backup nobody knows is gone.
 func (p *Provisioner) DeleteBackup(ctx context.Context, dbID, backupID string) error {
 	b, err := p.Store.GetOp(ctx, store.InstanceBackup, dbID, backupID)
 	if errors.Is(err, store.ErrNotFound) {

@@ -41,7 +41,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 		return err
 	}
 	// Update first: the common case is a spec change on an existing instance.
-	res, err := s.exec(ctx, `UPDATE instances SET mqdb_version = ?, config = ?, generation = ?, traceparent = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`,
+	res, err := s.execChange(ctx, `UPDATE instances SET mqdb_version = ?, config = ?, generation = ?, traceparent = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`,
 		in.MqdbVersion, string(cfg), in.Generation, in.Traceparent, micros(in.UpdatedAt), in.DatabaseID)
 	if err != nil {
 		return err
@@ -51,7 +51,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 		return nil
 	}
 
-	_, err = s.exec(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL)`,
+	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL)`,
 		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
@@ -89,7 +89,7 @@ func collect[T any](rows *sql.Rows, scan func(scanner) (T, error)) ([]T, error) 
 }
 
 func (s *Store) ClaimInstance(ctx context.Context, id, agentID string) error {
-	res, err := s.exec(ctx, `UPDATE instances SET agent_id = ? WHERE database_id = ? AND (agent_id = '' OR agent_id = ?)`, agentID, id, agentID)
+	res, err := s.execChange(ctx, `UPDATE instances SET agent_id = ? WHERE database_id = ? AND (agent_id = '' OR agent_id = ?)`, agentID, id, agentID)
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func (s *Store) ClaimInstance(ctx context.Context, id, agentID string) error {
 }
 
 func (s *Store) ReportInstance(ctx context.Context, id, agentID string, r store.InstanceReport, at time.Time) error {
-	res, err := s.exec(ctx, `UPDATE instances SET observed_generation = ?, observed_key_epoch = ?, phase = ?, addr = ?, message = ?, reported_at = ?
+	res, err := s.execChange(ctx, `UPDATE instances SET observed_generation = ?, observed_key_epoch = ?, phase = ?, addr = ?, message = ?, reported_at = ?
 		WHERE database_id = ? AND agent_id = ?`, r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message, micros(at), id, agentID)
 	if err != nil {
 		return err
@@ -145,7 +145,7 @@ func ptrInt(n sql.NullInt64) *int64 {
 }
 
 func (s *Store) SetInstanceRun(ctx context.Context, id string, run store.RunState, at time.Time) error {
-	res, err := s.exec(ctx, `UPDATE instances SET run = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`, run, micros(at), id)
+	res, err := s.execChange(ctx, `UPDATE instances SET run = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`, run, micros(at), id)
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func (s *Store) ListIdleInstances(ctx context.Context, before time.Time, limit i
 }
 
 func (s *Store) DeleteInstance(ctx context.Context, id string) error {
-	_, err := s.exec(ctx, `DELETE FROM instances WHERE database_id = ?`, id)
+	_, err := s.execChange(ctx, `DELETE FROM instances WHERE database_id = ?`, id)
 	return err
 }
 
@@ -192,7 +192,7 @@ func (s *Store) BeginKeyRotation(ctx context.Context, id, next string, revokeOld
 		revoke = 1
 	}
 
-	res, err := s.exec(ctx, `UPDATE instances SET next_data_key = ?, revoke_old = ?, key_epoch = key_epoch + 1, updated_at = ?
+	res, err := s.execChange(ctx, `UPDATE instances SET next_data_key = ?, revoke_old = ?, key_epoch = key_epoch + 1, updated_at = ?
 		WHERE database_id = ? AND run <> 'absent' AND next_data_key = ''`, next, revoke, micros(at), id)
 	if err != nil {
 		return store.Instance{}, err
@@ -223,7 +223,7 @@ func (s *Store) PromoteStagedKeys(ctx context.Context, at time.Time) ([]string, 
 		return nil, err
 	}
 
-	return collectIDs(rows)
+	return s.changedIDs(ctx, rows)
 }
 
 func (s *Store) ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([]string, error) {
@@ -234,7 +234,17 @@ func (s *Store) ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([
 		return nil, err
 	}
 
-	return collectIDs(rows)
+	return s.changedIDs(ctx, rows)
+}
+
+// changedIDs collects the ids an UPDATE ... RETURNING wrote, and signals if there were any.
+func (s *Store) changedIDs(ctx context.Context, rows *sql.Rows) ([]string, error) {
+	ids, err := collectIDs(rows)
+	if err == nil && len(ids) > 0 {
+		s.changed(ctx)
+	}
+
+	return ids, err
 }
 
 func collectIDs(rows *sql.Rows) ([]string, error) {
