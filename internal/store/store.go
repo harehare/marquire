@@ -553,6 +553,9 @@ type Store interface {
 	CreateOrg(ctx context.Context, o Org) error
 	GetOrg(ctx context.Context, id string) (Org, error)
 	// SetOrgAllowedCIDRs replaces the organization's IP allowlist; empty removes it.
+	// LockUser holds the user's row until the transaction ends.
+	LockUser(ctx context.Context, id string) error
+	CountOwnedOrgs(ctx context.Context, userID, plan string) (int, error)
 	SetOrgRequireMFA(ctx context.Context, orgID string, require bool) error
 	// SessionAddresses lists where the user's sessions, ended ones too, were started and last used.
 	SessionAddresses(ctx context.Context, userID string) ([]string, error)

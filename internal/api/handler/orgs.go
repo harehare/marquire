@@ -3,9 +3,12 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
+	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -52,6 +55,20 @@ func (s *Server) CreateOrg(ctx context.Context, req gen.CreateOrgRequestObject) 
 	org := store.Org{ID: ids.New(), Name: req.Body.Name, Plan: "free", CreatedAt: now}
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		// Locked, so that requests made together are counted one after another.
+		if err := tx.LockUser(ctx, p.UserID); err != nil {
+			return err
+		}
+
+		owned, err := tx.CountOwnedOrgs(ctx, p.UserID, org.Plan)
+		if err != nil {
+			return err
+		}
+
+		if owned >= plan.MaxFreeOrgsPerUser {
+			return newError(403, problem.QuotaExceeded, "Forbidden", fmt.Sprintf("you can own at most %d free organizations", plan.MaxFreeOrgsPerUser))
+		}
+
 		if err := tx.CreateOrg(ctx, org); err != nil {
 			return err
 		}

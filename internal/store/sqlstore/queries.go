@@ -285,6 +285,23 @@ func (s *Store) SessionAddresses(ctx context.Context, userID string) ([]string, 
 	return out, rows.Err()
 }
 
+func (s *Store) LockUser(ctx context.Context, id string) error {
+	q := `SELECT id FROM users WHERE id = ?`
+	if s.d == postgres {
+		q += ` FOR UPDATE`
+	}
+	var got string
+
+	return notFound(s.queryRow(ctx, q, id).Scan(&got))
+}
+
+func (s *Store) CountOwnedOrgs(ctx context.Context, userID, plan string) (int, error) {
+	var n int
+	err := s.queryRow(ctx, `SELECT COUNT(*) FROM memberships m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = ? AND m.role = ? AND o.plan = ?`, userID, store.RoleOwner, plan).Scan(&n)
+
+	return n, err
+}
+
 func (s *Store) LockOrg(ctx context.Context, id string) error {
 	q := `SELECT id FROM orgs WHERE id = ?`
 	if s.d == postgres {

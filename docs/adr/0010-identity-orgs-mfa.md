@@ -29,5 +29,6 @@
 
 ## Quotas
 - Per-plan limits (`internal/plan`): free is 3 databases, 5 backups per database, 20 active tokens, 3 members. Pro is 50 / 100 / 200 / 50.
+- A person can own 3 free organizations, or the limits above could be multiplied (added 2026-12-12).
 - The check runs in a transaction that locks the organization row, so concurrent creates cannot exceed the limit (`LockOrg`). Exceeding returns 403 `quota-exceeded`. Usage and limits show in `GET /orgs/{id}` and `GET /me`.
 - A database being deleted counts until its delete job finishes. Plan changes are not built yet.

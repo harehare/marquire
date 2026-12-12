@@ -23,3 +23,7 @@ func For(name string) Limits {
 
 	return plans["free"]
 }
+
+// MaxFreeOrgsPerUser is how many free organizations one person can own; without it the limits
+// per organization could be multiplied at will.
+const MaxFreeOrgsPerUser = 3
