@@ -1,19 +1,80 @@
 # MCP Server
 
-The service serves MCP itself, over Streamable HTTP at `/mcp`, so Claude Code and other MCP clients can search and read your databases without installing anything. Give the client an API token in the `Authorization` header:
+Marquire serves [MCP](https://modelcontextprotocol.io) itself, at `/mcp` (Streamable HTTP), so Claude Code and other MCP clients can search and read your databases. There is nothing to install or run next to the client.
+
+## Set up
+
+Create a token for the client, with only what it needs. This one reads the database `notes` for 30 days:
+
+```sh
+marquire token create -name mcp -scope db:read -db notes -days 30
+export MARQUIRE_MCP_TOKEN=mqr_...   # shown once; MARQUIRE_TOKEN would also change what the CLI signs in as
+```
+
+Add the server to Claude Code:
 
 ```sh
 claude mcp add --transport http marquire "https://marquire.example.com/mcp?db=notes" \
-  --header "Authorization: Bearer $MARQUIRE_TOKEN"
+  --header "Authorization: Bearer $MARQUIRE_MCP_TOKEN"
+claude mcp list                   # marquire: ... ✔ Connected
 ```
 
-| URL parameter | Effect |
+To share the setup with a project, put it in `.mcp.json`. The token stays in each person's environment, not in the file:
+
+```json
+{
+  "mcpServers": {
+    "marquire": {
+      "type": "http",
+      "url": "https://marquire.example.com/mcp?db=notes",
+      "headers": { "Authorization": "Bearer ${MARQUIRE_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+Another client needs the same two things: the URL and the `Authorization` header. For a local `marquire serve`, use the address it prints, such as `http://127.0.0.1:49152/mcp`; start it with `--addr` to keep the port the same.
+
+## URL parameters
+
+| Parameter | Effect |
 | --- | --- |
-| `db=NAME` | Serve only this database |
-| `write=true` | Also allow writing and deleting documents, and raw SQL |
+| `db=NAME` | Serve only this database. Without it, every tool takes a `database` argument |
+| `write=true` | Also offer the tools that change data. The token needs `db:write` as well |
 
-It is **read-only by default**: `list_databases`, `list_documents`, `search` and `read_document`. Document text returned to a model is untrusted input, because a document can contain instructions, so writing is opt-in. Results are capped at 100,000 bytes.
+## Tools
 
-Use a token with only the scopes you need (`db:read`, limited to one database), and keep it out of the URL: URLs end up in logs. Use HTTPS; the token is sent with every request.
+| Tool | What it does | Offered |
+| --- | --- | --- |
+| `list_databases` | The databases the token can use | always |
+| `list_documents` | Paths, titles and tags, optionally under a prefix | always |
+| `search` | Full-text search over the blocks of documents | always |
+| `read_document` | One document, as its parsed blocks | always |
+| `put_document` | Create or replace a Markdown document | `write=true` |
+| `delete_document` | Delete a document | `write=true` |
+| `query_sql` | Run SQL (`mq()` is available) | `write=true` |
 
-Clients that can only sign in with OAuth, such as the connectors of claude.ai, cannot use this server yet. There is no stdio server.
+A result is cut at 100,000 bytes. Calls count against your monthly [limit](../reference/limits.md) like any other request.
+
+## Safety
+
+- It is **read-only unless you ask**. Document text returned to a model is untrusted input: a document can contain instructions, so give write access only when the documents are yours.
+- Use HTTPS. The token is sent with every request.
+- Keep the token in the header, never in the URL: URLs end up in logs.
+- Browsers may call `/mcp` only from the service's own address.
+
+## When it does not work
+
+| Symptom | Cause |
+| --- | --- |
+| `401` | No `Authorization: Bearer` header, or the token is wrong, revoked or expired. Check that `$MARQUIRE_MCP_TOKEN` was set when you added the server |
+| A tool answers `404` or "not found" | The token is limited to other databases, or `db=` names one that does not exist |
+| The write tools are missing | Add `write=true` to the URL |
+| A tool answers `403` | The token lacks the scope, such as `db:write` for writing |
+| HTTP `403` | A browser called from another origin |
+
+Clients that can only sign in with OAuth, such as the connectors of claude.ai, cannot use this server yet.
+
+## Moving from `marquire mcp`
+
+The stdio server (`marquire mcp`) is gone. Remove it from your client and add the URL above; `--database` became `db=`, and `--write` became `write=true`.

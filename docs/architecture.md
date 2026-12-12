@@ -45,6 +45,7 @@ All layers can live in one process (`marquire serve`) or the agent can run elsew
 - Paging with `page_size` and an opaque `page_token`.
 - Errors are RFC 9457 `application/problem+json`, with a `trace_id`.
 - Data path: `POST /v1/databases/{id}/sql`, and `PUT` or `DELETE .../documents`. They pass through the gateway to mq-db.
+- MCP: `/mcp` (Streamable HTTP, no sessions) offers the data path as tools. Every tool goes through the public API with the caller's token ([ADR-0026](adr/0026-mcp-server.md)).
 
 ## 4. Database lifecycle
 
@@ -59,7 +60,7 @@ Operations are rows in the control plane's store. Workers claim them with `FOR U
 
 ## 6. Agents
 
-Agents pull. They long-poll for a work list, claim instances, start `mq-db serve` on a free port, and report their state, size and any requested one-off operations (backup, restore, delete). Mutual TLS plus a shared token protects the agent API ([ADR-0005](adr/0005-agent-pull.md), [ADR-0013](adr/0013-agent-and-data-plane.md), [ADR-0017](adr/0017-resilience.md), [ADR-0019](adr/0019-agent-operations.md)).
+Agents pull. They long-poll for a work list, claim instances, start `mq-db serve` on a free port, and report their state, size and any requested one-off operations (backup, restore, delete). Mutual TLS plus a shared token protects the agent API; the certificate name is the agent's name, and an agent is sent the keys of the databases it has claimed, no others. An agent on another host serves mq-db over TLS, which the gateway verifies ([ADR-0005](adr/0005-agent-pull.md), [ADR-0013](adr/0013-agent-and-data-plane.md), [ADR-0017](adr/0017-resilience.md), [ADR-0019](adr/0019-agent-operations.md)).
 
 ## 7. Security model
 
@@ -88,6 +89,7 @@ OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted J
 - A failing store gives 503 with `Retry-After`, never 401. The gateway keeps serving databases it saw running for up to 10 minutes ([ADR-0017](adr/0017-resilience.md)).
 - Per-database and global concurrency limits, and a circuit breaker per database.
 - The agent retries with backoff and running databases keep running while the control plane is away.
+- A panic ends one piece of background work, not the process: it is restarted, and a job or delivery that keeps panicking is given up ([ADR-0033](adr/0033-supervision.md)).
 - Backups and point-in-time restore run through the agent. Today they live on the agent host's disk ([ADR-0019](adr/0019-agent-operations.md)).
 
 ## 10. Options we did not take

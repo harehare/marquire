@@ -14,3 +14,21 @@ Read these before inviting users:
 - [Architecture](https://github.com/harehare/marquire/blob/main/docs/architecture.md)
 - [Runbooks](https://github.com/harehare/marquire/tree/main/docs/runbooks)
 - [Decision records](https://github.com/harehare/marquire/tree/main/docs/adr)
+
+## MCP
+
+`/mcp` is on whenever the service is, with no setting. It takes API tokens like the rest of the API, so a reverse proxy in front only has to pass the `Authorization` header. See [MCP Server](../guides/mcp.md).
+
+## Agents on other hosts
+
+Run the control plane with `--no-agent` and `marquire agent` on each database host:
+
+- Use mutual TLS. An agent's certificate name must be its `-id`.
+- Give each agent a certificate for the data path (`--data-host`, `--data-cert`, `--data-key`), and give the control plane its CA (`--data-ca`). Without it a database listens only on its own host, and the gateway cannot query it.
+- When upgrading, upgrade the control plane first, then the agents.
+
+The [mTLS runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/mtls.md) has the commands.
+
+## When something fails
+
+Marquire restarts its own background work after a panic, and counts each one in `marquire_supervisor_failures_total` ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/panics.md)). The process itself needs Docker or systemd to start it again; the [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md) has a unit file for an agent. Neither notices a process that hangs, so monitor `/healthz` from outside.
