@@ -46,6 +46,7 @@ func exposed(t *testing.T) map[string]bool {
 	m.ScaledToZero.Add(ctx, 1, a)
 	m.AgentProcessRestarts.Add(ctx, 1, a)
 	m.AuditEvents.Add(ctx, 1, a)
+	m.Failures.Add(ctx, 1, a)
 	rec := &recorder{}
 	tel.MetricsHandler("t").ServeHTTP(rec, authed())
 

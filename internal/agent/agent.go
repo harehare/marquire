@@ -17,6 +17,7 @@ import (
 
 	"github.com/harehare/marquire/internal/agentapi"
 	"github.com/harehare/marquire/internal/backupstore"
+	"github.com/harehare/marquire/internal/supervise"
 	"github.com/harehare/marquire/internal/telemetry"
 )
 
@@ -66,6 +67,8 @@ type Config struct {
 	Rand func() float64
 	// Data is where the gateway reaches the databases; the zero value serves this host only.
 	Data DataPath
+	// Super restarts what panics; the zero value is ready to use.
+	Super supervise.Supervisor
 }
 
 type Agent struct {
@@ -152,6 +155,10 @@ func New(c Config) *Agent {
 		c.Log = slog.Default()
 	}
 
+	if c.Super.Log == nil {
+		c.Super.Log = c.Log
+	}
+
 	c.Data = absData(c.Data)
 
 	return &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
@@ -167,15 +174,21 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.adopt()
+	// However Run ends, it leaves no goroutine or mq-db behind: a supervisor may call it again.
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		a.wg.Wait() // workers stop their processes when ctx ends
+	}()
 
 	if a.ArchiveEvery >= 0 {
 		a.wg.Add(1)
-		go func() { defer a.wg.Done(); a.archiveLoop(ctx) }()
+		go func() { defer a.wg.Done(); a.Super.Loop(ctx, "agent archive", a.archiveLoop) }()
 	}
 
 	if a.Remote != nil {
 		a.wg.Add(1)
-		go func() { defer a.wg.Done(); a.syncLoop(ctx) }()
+		go func() { defer a.wg.Done(); a.Super.Loop(ctx, "agent backup copy", a.syncLoop) }()
 	}
 	etag := ""
 	failures := 0
@@ -200,12 +213,19 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 
 		if changed {
-			a.sync(ctx, work.Instances)
-			a.runOps(ctx, work.Ops)
+			err := a.Super.Call(ctx, "agent", func() {
+				a.sync(ctx, work.Instances)
+				a.runOps(ctx, work.Ops)
+			})
+			if err != nil {
+				failures++
+				sleep(ctx, a.ControlWait(failures)) // the old etag: the same list is tried again
+
+				continue
+			}
 			etag = tag
 		}
 	}
-	a.wg.Wait() // workers stop their processes when ctx ends
 
 	return nil
 }
@@ -237,7 +257,8 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 			a.wg.Add(1)
 			go func() {
 				defer a.wg.Done()
-				w.loop(ctx)
+				// An actor per instance: restarted, it converges again on the last state it was given.
+				a.Super.Loop(ctx, "agent instance", w.loop)
 				a.mu.Lock()
 				if a.workers[w.id] == w {
 					delete(a.workers, w.id)

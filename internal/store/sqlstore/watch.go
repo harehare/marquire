@@ -3,10 +3,10 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
-	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/harehare/marquire/internal/supervise"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -48,17 +48,8 @@ func (w *watch) listen() {
 
 	go func() {
 		defer w.wg.Done()
-
-		for w.ctx.Err() == nil {
-			if err := w.receive(); err != nil && w.ctx.Err() == nil {
-				slog.Warn("store: cannot listen for changes; polling until it works again", "error", err)
-
-				select {
-				case <-w.ctx.Done():
-				case <-time.After(5 * time.Second):
-				}
-			}
-		}
+		// Waiters fall back to their timers while the listener is away.
+		supervise.Supervisor{Min: 5 * time.Second}.Run(w.ctx, "change listener", func(context.Context) error { return w.receive() })
 	}()
 }
 

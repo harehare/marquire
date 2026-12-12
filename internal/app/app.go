@@ -41,6 +41,7 @@ import (
 	_ "github.com/harehare/marquire/internal/provision/agentprov" // registers agent:
 	"github.com/harehare/marquire/internal/store"
 	_ "github.com/harehare/marquire/internal/store/sqlstore" // registers sqlite and postgres
+	"github.com/harehare/marquire/internal/supervise"
 	"github.com/harehare/marquire/internal/telemetry"
 	"github.com/harehare/marquire/internal/webhook"
 )
@@ -326,39 +327,48 @@ func sampler(st store.Store) telemetry.Sampler {
 // handler so an API-only process (Workers < 0) and a worker-only process can be split later.
 func (a *App) RunJobs(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, w := range a.workers {
+	super := a.supervisor()
+	// Each loop is supervised on its own, so a panic in one does not take the service down.
+	start := func(name string, fn func(context.Context)) {
 		wg.Add(1)
-		go func() { defer wg.Done(); w.Run(ctx, 250*time.Millisecond) }()
+		go func() { defer wg.Done(); super.Loop(ctx, name, fn) }()
+	}
+
+	for _, w := range a.workers {
+		w.Super = super
+		start("job worker", func(ctx context.Context) { w.Run(ctx, 250*time.Millisecond) })
 	}
 
 	if a.reconciler != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); a.reconciler.Run(ctx, 5*time.Second) }()
+		start("reconciler", func(ctx context.Context) { a.reconciler.Run(ctx, 5*time.Second) })
 	}
 
 	if a.scheduler != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); a.scheduler.Run(ctx, 30*time.Second) }()
+		start("scheduler", func(ctx context.Context) { a.scheduler.Run(ctx, 30*time.Second) })
 	}
 
-	wg.Add(1)
-	go func() { defer wg.Done(); a.cleanExports(ctx, time.Hour) }()
+	start("export cleanup", func(ctx context.Context) { a.cleanExports(ctx, time.Hour) })
 
 	if a.alerter != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); a.alerter.Run(ctx, 10*time.Minute) }()
+		start("usage alerts", func(ctx context.Context) { a.alerter.Run(ctx, 10*time.Minute) })
 	}
 
 	if a.webhooks != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); a.webhooks.Run(ctx, 2*time.Second) }()
+		a.webhooks.Super = super
+		start("webhooks", func(ctx context.Context) { a.webhooks.Run(ctx, 2*time.Second) })
 	}
 
 	if a.gateway != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); a.gateway.Reap(ctx, time.Second) }()
+		start("gateway reaper", func(ctx context.Context) { a.gateway.Reap(ctx, time.Second) })
 	}
 	wg.Wait()
+}
+
+// supervisor restarts the background work of this process and counts its failures.
+func (a *App) supervisor() supervise.Supervisor {
+	return supervise.Supervisor{Log: a.log.With("component", "supervisor"), OnFailure: func(ctx context.Context, name string) {
+		a.Telemetry.M.Failures.Add(context.WithoutCancel(ctx), 1, telemetry.Attr("component", name))
+	}}
 }
 
 // runsAgent says whether this process will run an agent of its own.
@@ -413,10 +423,13 @@ func (a *App) RunAgent(ctx context.Context, baseURL string) error {
 	if err != nil {
 		return err
 	}
-	ag := agent.New(agent.Config{Remote: remote, ID: "local", Dir: filepath.Join(a.settings.DataDir, "agent"), Log: a.log.With("component", "agent"),
-		Control: &agentapi.Client{Base: baseURL, Token: a.agentToken}, Binaries: bins, Tel: a.Telemetry, ArchiveEvery: a.settings.ArchiveEvery})
+	super := a.supervisor()
+	super.Run(ctx, "in-process agent", func(ctx context.Context) error {
+		return agent.New(agent.Config{Remote: remote, ID: "local", Dir: filepath.Join(a.settings.DataDir, "agent"), Log: a.log.With("component", "agent"),
+			Control: &agentapi.Client{Base: baseURL, Token: a.agentToken}, Binaries: bins, Tel: a.Telemetry, ArchiveEvery: a.settings.ArchiveEvery, Super: super}).Run(ctx)
+	})
 
-	return ag.Run(ctx)
+	return nil
 }
 
 // Binaries maps the version an mq-db executable reports to its path.

@@ -14,6 +14,24 @@ This page describes how to run Marquire for real users on one host, with Docker 
 
 One host runs one control plane and the agent. Database files and backups live on that host's disk ([ADR-0019](adr/0019-agent-operations.md)). Running several control planes is not supported, and neither is moving a database to another host.
 
+**Keep the processes running.** Marquire restarts its own background work after a panic ([ADR-0033](adr/0033-supervision.md)), but the process itself needs something to start it again. Compose does (`restart: unless-stopped`). A `marquire agent` started by hand does not; run it under systemd, for example:
+```ini
+[Unit]
+Description=Marquire agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=marquire
+EnvironmentFile=/etc/marquire/agent.env   # MARQUIRE_AGENT_TOKEN=...
+ExecStart=/usr/local/bin/marquire agent -cp https://marquire.example.com -id db-host-1 -dir /var/lib/marquire-agent -tls-ca /etc/marquire/ca.crt -client-cert /etc/marquire/db-host-1.crt -client-key /etc/marquire/db-host-1.key
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
 **More than one database host.** Start more agents on other hosts (`marquire agent -cp https://… -id host2 -max-databases 50`, with mutual TLS and a certificate for the data path: see the [runbook](runbooks/mtls.md)). A new database is offered to every agent and the first with room claims it; an agent that has reached `-max-databases` declines, so set it on every host to spread databases by capacity (the in-process agent has no limit). A database stays on the host that took it, with its backups; restores run there too. Lowering the limit never moves anything. Placement is first come, first served, not by free disk or load.
 
 `marquire serve` and `marquire agent` refuse to start when `mq-db` is missing or older than 0.5.0, and say which one they found. The Docker image pins the version (`MQDB_VERSION` in the Dockerfile).

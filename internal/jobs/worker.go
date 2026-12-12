@@ -18,6 +18,7 @@ import (
 
 	"github.com/harehare/marquire/internal/provision"
 	"github.com/harehare/marquire/internal/store"
+	"github.com/harehare/marquire/internal/supervise"
 	"github.com/harehare/marquire/internal/telemetry"
 	"github.com/harehare/marquire/internal/webhook"
 )
@@ -38,6 +39,8 @@ type Worker struct {
 	MaxAttempts int           // forward attempts before compensating; in total, undo gets twice this and OnFail three times
 	BackoffBase time.Duration
 	BackoffMax  time.Duration
+	// Super recovers from panics; the zero value is ready to use.
+	Super supervise.Supervisor
 }
 
 func NewWorker(st store.Store, p provision.Provisioner, owner string, log *slog.Logger) *Worker {
@@ -86,13 +89,27 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	err = w.run(ctx, op)
+	if perr := w.Super.Call(ctx, "job", func() { err = w.run(ctx, op) }); perr != nil {
+		err = w.panicked(ctx, op, perr)
+	}
+
 	if errors.Is(err, store.ErrLeaseLost) {
 		w.Log.Warn("lease lost; another worker owns the operation", "operation", op.ID)
 		return true, nil
 	}
 
 	return true, err
+}
+
+// panicked counts a panic against its operation. Steps recover by themselves; this catches the
+// rest, OnFail included, so one operation that always panics is given up in the end.
+func (w *Worker) panicked(ctx context.Context, op store.Operation, perr error) error {
+	cause := errJSON(op.Step, op.Attempt, perr)
+	if op.Attempt < 3*w.MaxAttempts {
+		return w.retry(ctx, op, cause)
+	}
+
+	return w.finish(ctx, op, store.OperationFailed, cause)
 }
 
 func errJSON(step string, attempt int, err error) json.RawMessage {
@@ -129,7 +146,10 @@ func (w *Worker) run(parent context.Context, op store.Operation) error {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if err := w.Store.ExtendLease(ctx, op.ID, op.LeaseEpoch, w.Now(), w.Lease); errors.Is(err, store.ErrLeaseLost) {
+				var err error
+				_ = w.Super.Call(ctx, "job heartbeat", func() { err = w.Store.ExtendLease(ctx, op.ID, op.LeaseEpoch, w.Now(), w.Lease) })
+
+				if errors.Is(err, store.ErrLeaseLost) {
 					close(lost)
 					cancel()
 

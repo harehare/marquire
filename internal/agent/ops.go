@@ -63,7 +63,10 @@ func (a *Agent) runOps(ctx context.Context, ops []agentapi.Op) {
 			case <-ctx.Done():
 				return
 			}
-			rep := a.execute(ctx, op)
+			var rep agentapi.OpReport
+			if err := a.Super.Call(ctx, "agent op", func() { rep = a.execute(ctx, op) }); err != nil {
+				rep = agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+			}
 
 			rep.Agent = a.ID
 			if rep.State == store.InstanceOpFailed {

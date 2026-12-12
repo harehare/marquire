@@ -201,6 +201,7 @@ type Metrics struct {
 	ScaledToZero         metric.Int64Counter
 	AgentProcessRestarts metric.Int64Counter
 	AuditEvents          metric.Int64Counter
+	Failures             metric.Int64Counter
 
 	snap struct {
 		mu   sync.Mutex
@@ -236,6 +237,7 @@ func newMetrics(m metric.Meter, c Config) (*Metrics, error) {
 	hist(&x.ColdStartDuration, "marquire.gateway.cold_start.duration", "Time a request waited for a database to start", .1, .25, .5, 1, 2, 5, 10, 30)
 	counter(&x.ScaledToZero, "marquire.gateway.scaled_to_zero", "Databases stopped for being idle")
 	counter(&x.AgentProcessRestarts, "marquire.agent.process.restarts", "mq-db processes the agent restarted after a crash")
+	counter(&x.Failures, "marquire.supervisor.failures", "Panics recovered and background components that stopped with an error, by component")
 	counter(&x.AuditEvents, "marquire.audit.events", "Audit log entries by action")
 
 	if err != nil {

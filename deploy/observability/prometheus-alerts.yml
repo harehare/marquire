@@ -65,6 +65,12 @@ groups:
         annotations:
           summary: Several operations failed in the last half hour.
           runbook_url: docs/runbooks/jobs-stuck.md
+      - alert: ComponentFailing
+        expr: sum by (component) (increase(marquire_supervisor_failures_total[15m])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: A background component panicked or stopped, and was started again.
+          runbook_url: docs/runbooks/panics.md
       - alert: AgentHeartbeatLost
         expr: marquire_agents{state="lost"} > 0
         for: 2m

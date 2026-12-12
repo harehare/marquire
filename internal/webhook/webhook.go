@@ -28,6 +28,7 @@ import (
 
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
+	"github.com/harehare/marquire/internal/supervise"
 )
 
 // Event types.
@@ -234,6 +235,8 @@ type Worker struct {
 	Backoff []time.Duration
 	// Keep is how long finished deliveries are kept (default 14 days).
 	Keep time.Duration
+	// Super recovers from panics; the zero value is ready to use.
+	Super supervise.Supervisor
 }
 
 // Run sends deliveries until ctx ends.
@@ -291,7 +294,11 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 
 	done := make(chan struct{}, len(due))
 	for _, d := range due {
-		go func() { w.send(ctx, d); done <- struct{}{} }()
+		go func() {
+			// The delivery stays claimed if recording it panics, and is taken up again later.
+			_ = w.Super.Call(ctx, "webhook delivery", func() { w.send(ctx, d) })
+			done <- struct{}{}
+		}()
 	}
 
 	for range due {
@@ -302,7 +309,11 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 }
 
 func (w *Worker) send(ctx context.Context, d store.Delivery) {
-	status, errText := w.post(ctx, d)
+	var status int
+	var errText string
+	if err := w.Super.Call(ctx, "webhook delivery", func() { status, errText = w.post(ctx, d) }); err != nil {
+		errText = "internal error" // an attempt like any other, so it is given up in the end
+	}
 	now := w.now()
 	d.Attempts++
 

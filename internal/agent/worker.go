@@ -24,6 +24,7 @@ type worker struct {
 	in chan agentapi.Instance
 
 	claimed bool
+	cur     agentapi.Instance // the desired state last taken from in; it outlives a restart
 	proc    *proc
 	// epoch is the last key epoch applied: what the instance accepts now, or will at next start.
 	epoch   int64
@@ -59,11 +60,17 @@ func (w *worker) log() interface {
 
 func (w *worker) loop(ctx context.Context) {
 	defer w.stop()
-	var cur agentapi.Instance
 	var retry <-chan time.Time
 
 	tick := time.NewTicker(w.a.measureEvery())
 	defer tick.Stop()
+
+	if w.cur.ID != "" { // restarted after a panic
+		var done bool
+		if retry, done = w.converge(ctx, w.cur); done {
+			return
+		}
+	}
 
 	for {
 		var exited <-chan struct{}
@@ -75,13 +82,13 @@ func (w *worker) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case it := <-w.in:
-			cur, retry = it, nil
-			if cur.Run == "forgotten" {
+			w.cur, retry = it, nil
+			if w.cur.Run == "forgotten" {
 				return
 			}
 
 			var done bool
-			if retry, done = w.converge(ctx, cur); done {
+			if retry, done = w.converge(ctx, w.cur); done {
 				return
 			}
 		case <-exited:
@@ -91,7 +98,7 @@ func (w *worker) loop(ctx context.Context) {
 			w.a.Tel.M.AgentProcessRestarts.Add(ctx, 1)
 			msg := fmt.Sprintf("mq-db exited: %v; %s", p.exitErr(), p.tail.String())
 			w.log().Warn("process exited", "message", msg)
-			w.report(ctx, cur, store.PhaseFailed, "", msg)
+			w.report(ctx, w.cur, store.PhaseFailed, "", msg)
 
 			if time.Since(p.started) > 30*time.Second {
 				w.backoff = w.a.RestartBackoff
@@ -100,16 +107,16 @@ func (w *worker) loop(ctx context.Context) {
 			w.backoff = min(w.backoff*2, 30*time.Second)
 		case <-tick.C:
 			// Only while a process runs for the spec we last converged to.
-			if w.proc != nil && cur.Run == store.RunRunning {
+			if w.proc != nil && w.cur.Run == store.RunRunning {
 				if b, d, err := w.proc.measure(); err != nil {
 					w.log().Info("cannot measure", "error", err)
 				} else {
-					w.report(ctx, cur, store.PhaseRunning, w.proc.addr, "", func(r *agentapi.Report) { r.StoreBytes, r.Documents = &b, &d })
+					w.report(ctx, w.cur, store.PhaseRunning, w.proc.addr, "", func(r *agentapi.Report) { r.StoreBytes, r.Documents = &b, &d })
 				}
 			}
 		case <-retry:
 			var done bool
-			if retry, done = w.converge(ctx, cur); done {
+			if retry, done = w.converge(ctx, w.cur); done {
 				return
 			}
 		}
