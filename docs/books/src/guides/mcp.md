@@ -2,9 +2,24 @@
 
 Marquire serves [MCP](https://modelcontextprotocol.io) itself, at `/mcp` (Streamable HTTP), so Claude Code and other MCP clients can search and read your databases. There is nothing to install or run next to the client.
 
-## Set up
+## Sign in with OAuth
 
-Create a token for the client, with only what it needs. This one reads the database `notes` for 30 days:
+Give the client the address and nothing else. Claude Code, for example:
+
+```sh
+claude mcp add --transport http marquire "https://marquire.example.com/mcp?db=notes"
+claude                            # then /mcp, choose marquire, and sign in
+```
+
+Your browser opens the console. After signing in, you see which application asks, choose the databases it may use, and whether it may write. Writing is not ticked: tick it, and put `write=true` in the address, if the application should change documents. The application gets a token that lasts an hour and renews itself; it ends after 30 days unused, or 90 days in all.
+
+**Account → Connected applications** lists what you allowed, and disconnects it. Changing your password disconnects everything.
+
+OAuth is on when the service has a public address (`--public-url` or `MARQUIRE_PUBLIC_URL`, https except on your own computer). The token it issues works at `/mcp` only.
+
+## Sign in with an API token
+
+For scripts, CI and clients without a browser. Create a token for the client, with only what it needs. This one reads the database `notes` for 30 days:
 
 ```sh
 marquire token create -name mcp -scope db:read -db notes -days 30
@@ -67,13 +82,13 @@ A result is cut at 100,000 bytes. Calls count against your monthly [limit](../re
 
 | Symptom | Cause |
 | --- | --- |
-| `401` | No `Authorization: Bearer` header, or the token is wrong, revoked or expired. Check that `$MARQUIRE_MCP_TOKEN` was set when you added the server |
+| `401` | Signed out: sign in again from the client. With a token: no `Authorization: Bearer` header, or the token is wrong, revoked or expired. Check that `$MARQUIRE_MCP_TOKEN` was set when you added the server |
 | A tool answers `404` or "not found" | The token is limited to other databases, or `db=` names one that does not exist |
 | The write tools are missing | Add `write=true` to the URL |
 | A tool answers `403` | The token lacks the scope, such as `db:write` for writing |
 | HTTP `403` | A browser called from another origin |
 
-Clients that can only sign in with OAuth, such as the connectors of claude.ai, cannot use this server yet.
+Clients that can only sign in with OAuth, such as the connectors of claude.ai, need the service to have a public https address.
 
 ## Moving from `marquire mcp`
 

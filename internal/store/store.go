@@ -147,6 +147,8 @@ type Token struct {
 	Kind string
 	// UserAgent and IP describe where a session was created; LastUsedIP where it was last seen.
 	UserAgent, IP, LastUsedIP string
+	// GrantID is the OAuth grant of a TokenOAuth.
+	GrantID string
 }
 
 // Role is what a member may do in an org.
@@ -508,6 +510,7 @@ type Store interface {
 	// Tx runs fn atomically. The Store passed to fn must be used for all work inside it.
 	Tx(ctx context.Context, fn func(Store) error) error
 	Close() error
+	OAuthStore
 
 	CreateUser(ctx context.Context, u User) error
 	GetUser(ctx context.Context, id string) (User, error)
@@ -597,7 +600,8 @@ type Store interface {
 	GetTokenByPrefix(ctx context.Context, prefix string) (Token, error)
 	ListTokens(ctx context.Context, orgID, userID string, p Page) ([]Token, *Cursor, error)
 	RevokeToken(ctx context.Context, orgID, userID, id string, at time.Time) error
-	// RevokeUserTokens revokes every live token of the user in every org except exceptID (may be empty), and reports how many.
+	// RevokeUserTokens revokes every live token of the user in every org except exceptID (may be
+	// empty), and reports how many. It ends all of the user's OAuth grants too.
 	RevokeUserTokens(ctx context.Context, userID, exceptID string, at time.Time) (int, error)
 	// TouchToken records that the token was used at at, from ip.
 	TouchToken(ctx context.Context, id string, at time.Time, ip string) error

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api/client";
-import type { Identity, List, OrgSummary, Session } from "../api/types";
+import type { Grant, Identity, List, OrgSummary, Session } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { useConfirm } from "../components/dialog";
 import { useFlash } from "../components/flash";
@@ -125,6 +125,35 @@ function SessionsCard({ items }: { items: Session[] }) {
   );
 }
 
+// Applications allowed to use the documents, such as an assistant connected over MCP.
+function GrantsCard({ items }: { items: Grant[] }) {
+  const run = useAction();
+  const ask = useConfirm();
+
+  if (!items.length) return <div className="card"><div className="empty">No applications are connected.</div></div>;
+  return (
+    <div className="card">
+      <Table head={["Application", "Access", "Databases", "Allowed", "Last used", ""]}>
+        {items.map((g) => (
+          <tr key={g.id}>
+            <td>{g.client_name}</td>
+            <td className="muted">{g.scopes.includes("db:write") ? "read and write" : "read"}</td>
+            <td className="muted">{g.database_ids.length ? plural(g.database_ids.length, "database") : "all"}</td>
+            <td className="muted">{fmt(g.create_time)}</td>
+            <td className="muted">{fmt(g.last_use_time)}</td>
+            <td className="actions">
+              <button className="danger" onClick={async () => {
+                if (!(await ask("Disconnect this application?", `${g.client_name} loses access at once.`, "Disconnect"))) return;
+                await run(() => api("DELETE", "/grants/" + g.id), "Application disconnected.");
+              }}>Disconnect</button>
+            </td>
+          </tr>
+        ))}
+      </Table>
+    </div>
+  );
+}
+
 // The providers this account can sign in with, and links for the ones it cannot yet.
 function ProvidersCard({ identities }: { identities: Identity[] }) {
   const me = useMe();
@@ -240,6 +269,8 @@ export function AccountPage() {
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api<List<Session>>("GET", "/sessions") });
   const identities = useQuery({ queryKey: ["identities"], queryFn: () => api<List<Identity>>("GET", "/oauth/identities"), enabled: providers.length > 0 });
 
+  const grants = useQuery({ queryKey: ["grants"], queryFn: () => api<List<Grant>>("GET", "/grants") });
+
   if (sessions.isError) return <LoadError error={sessions.error} />;
 
   if (!sessions.data || (providers.length > 0 && !identities.data)) return <Loading />;
@@ -257,6 +288,8 @@ export function AccountPage() {
       {providers.length > 0 && <><h2>Sign-in providers</h2><ProvidersCard identities={identities.data?.items ?? []} /></>}
       <h2>Sessions</h2>
       <SessionsCard items={sessions.data.items} />
+      <h2>Connected applications</h2>
+      {grants.data ? <GrantsCard items={grants.data.items} /> : grants.isError ? <LoadError error={grants.error} /> : <Loading />}
       <h2>Join an organization</h2>
       <JoinCard />
       <h2>Multi-factor authentication</h2>

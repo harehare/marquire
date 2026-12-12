@@ -8,7 +8,7 @@ The control plane answers MCP over Streamable HTTP at `POST /mcp` (`mcpserver.Ha
 - `?db=NAME` pins every tool to one database and removes the argument.
 - Results are capped at 100,000 bytes. `read_document` returns Markdown from `export_markdown()`, rebuilt from blocks: inline markup is lost and formatting may differ from the uploaded file.
 - A request with a foreign `Origin` is refused (DNS rebinding).
-- Only bearer tokens. OAuth, which some clients require, is not implemented.
+- Bearer tokens: an API token, or one an application got by signing in with OAuth ([ADR-0034](0034-oauth-for-mcp.md)).
 - A stdio server (`marquire mcp`) existed first and was removed: the remote server needs no binary or saved token on the client.
 
 Claude Code: `claude mcp add --transport http marquire https://HOST/mcp --header "Authorization: Bearer TOKEN"`.

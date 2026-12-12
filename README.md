@@ -32,7 +32,7 @@ Marquire takes its name from *quire*, a bundle of sheets: it keeps your bundles 
 - **Operations**: Prometheus metrics, a tamper-evident audit log, a synthetic probe, runbooks, and mTLS between the control plane and agents
 - **Status and administration**: a public status page (`/status`) and an operator console (organizations, plan changes, failed operations) for people who run the service ([ADR-0027](docs/adr/0027-status-and-administration.md))
 - **Webhooks**: signed, retried event deliveries (operation finished or failed, member joined) with SSRF protection; `marquire webhook`, `@marquire/client` and the Go client manage them ([ADR-0025](docs/adr/0025-webhooks.md))
-- **MCP server**: the service's own `/mcp` endpoint (with an API token) lets Claude Code and other MCP clients search and read your databases (read-only unless you ask for writing) ([ADR-0026](docs/adr/0026-mcp-server.md))
+- **MCP server**: the service's own `/mcp` endpoint (sign in with OAuth, or use an API token) lets Claude Code and other MCP clients search and read your databases (read-only unless you ask for writing) ([ADR-0026](docs/adr/0026-mcp-server.md))
 
 ## Quick start
 

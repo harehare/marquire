@@ -11,6 +11,7 @@ import (
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/auth"
+	"github.com/harehare/marquire/internal/mcpserver"
 	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -204,6 +205,12 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		// can be retired once every token in use has been seen. Failing here costs nothing; the
 		// token still works and moves on its next use.
 		_ = s.cfg.Store.SetTokenHash(ctx, t.ID, s.cfg.Hasher.Hash(token))
+	}
+
+	// An application's access token is for the MCP server, whose own calls into the API are the
+	// only ones that carry this mark (ADR-0034).
+	if t.Kind == store.TokenOAuth && !mcpserver.InProcess(ctx) {
+		return nil, errUnauthorized()
 	}
 
 	now := s.cfg.Now()

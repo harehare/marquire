@@ -18,7 +18,7 @@ Every setting is a flag or an environment variable.
 | `--workers` / `MARQUIRE_WORKERS` | `2` | Concurrent operations. A negative value turns job execution off |
 | `--trusted-proxies` / `MARQUIRE_TRUSTED_PROXIES` | none | CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limits |
 | `--webhook-allow-private` / `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | off | development only: let webhooks use http and private addresses |
-| `--public-url` / `MARQUIRE_PUBLIC_URL` | none | The address browsers use, such as `https://marquire.example.com`. Needed to sign in with GitHub or Google |
+| `--public-url` / `MARQUIRE_PUBLIC_URL` | none | The address browsers use, such as `https://marquire.example.com`. Needed to sign in with GitHub or Google, and for MCP clients to sign in with OAuth |
 | `--status-url` / `MARQUIRE_STATUS_URL` | none | A status page hosted elsewhere. The console links to it instead of its own `/status`, which is down when the service is |
 | `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent |
 | `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#sign-in-with-github-or-google) |

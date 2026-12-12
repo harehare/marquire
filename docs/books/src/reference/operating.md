@@ -17,7 +17,7 @@ Read these before inviting users:
 
 ## MCP
 
-`/mcp` is on whenever the service is, with no setting. It takes API tokens like the rest of the API, so a reverse proxy in front only has to pass the `Authorization` header. See [MCP Server](../guides/mcp.md).
+`/mcp` is on whenever the service is, with no setting, and takes API tokens. Set `MARQUIRE_PUBLIC_URL` to let clients sign in with OAuth too. A reverse proxy in front has to pass the `Authorization` header, and `/.well-known/` and `/oauth/` to the service. See [MCP Server](../guides/mcp.md).
 
 ## Agents on other hosts
 

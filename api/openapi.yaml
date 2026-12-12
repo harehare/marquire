@@ -14,6 +14,7 @@ tags:
   - {name: tokens}
   - {name: sessions}
   - {name: oauth}
+  - {name: grants}
   - {name: databases}
   - {name: backups}
   - {name: operations}
@@ -449,6 +450,54 @@ paths:
       summary: Unlink a provider. Refused (409) if it is the only way left to sign in
       responses:
         '204': {description: Unlinked}
+        default: {$ref: '#/components/responses/Problem'}
+  /authorization-requests:
+    get:
+      operationId: getAuthorizationRequest
+      tags: [grants]
+      summary: What an application asks for, for the console's consent page. A signed-in person only
+      parameters:
+        - {name: request, in: query, required: true, schema: {type: string, maxLength: 8192}, description: 'The sealed request the authorization endpoint sent the browser with'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AuthorizationRequest'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /authorization-requests/decision:
+    post:
+      operationId: decideAuthorizationRequest
+      tags: [grants]
+      summary: Allow or refuse an application, and get the address to send the browser back to. A signed-in person only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request, approve]
+              additionalProperties: false
+              properties:
+                request: {type: string, maxLength: 8192}
+                approve: {type: boolean}
+                database_ids: {type: array, maxItems: 20, uniqueItems: true, items: {$ref: '#/components/schemas/Uuid'}, description: 'Empty or absent: every database of the organization'}
+                write: {type: boolean, description: 'Allow writing, if the application asked for it'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: object, required: [redirect_to], properties: {redirect_to: {type: string}}}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /grants:
+    get:
+      operationId: listGrants
+      tags: [grants]
+      summary: The applications the caller has allowed, in every organization, newest first. A signed-in person only
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/GrantList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /grants/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    delete:
+      operationId: revokeGrant
+      tags: [grants]
+      summary: End an application's access, its tokens included
+      responses:
+        '204': {description: revoked}
         default: {$ref: '#/components/responses/Problem'}
   /sessions:
     get:
@@ -1175,6 +1224,33 @@ components:
         last_used_time: {type: string, format: date-time}
         expire_time: {type: string, format: date-time}
         current: {type: boolean, description: 'This is the session that made the request'}
+    AuthorizationRequest:
+      type: object
+      required: [client_name, redirect_host, loopback, write_requested, org_id, org_name]
+      properties:
+        client_name: {type: string, description: 'As the application described itself; not verified'}
+        redirect_host: {type: string, description: 'Where the browser is sent back to'}
+        loopback: {type: boolean, description: 'The redirect goes to this computer, so any program on it could be asking'}
+        write_requested: {type: boolean}
+        database: {type: string, description: 'The database the server address names, if any'}
+        org_id: {$ref: '#/components/schemas/Uuid'}
+        org_name: {type: string}
+    Grant:
+      type: object
+      required: [id, client_name, org_id, scopes, database_ids, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        client_name: {type: string}
+        org_id: {$ref: '#/components/schemas/Uuid'}
+        scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
+        database_ids: {type: array, items: {$ref: '#/components/schemas/Uuid'}}
+        create_time: {type: string, format: date-time}
+        last_use_time: {type: string, format: date-time}
+    GrantList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Grant'}}
     SessionList:
       type: object
       required: [items]

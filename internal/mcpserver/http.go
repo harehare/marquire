@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,9 @@ type HTTPOptions struct {
 	// service sees. It is one of the two origins a browser may call from.
 	PublicURL string
 	Version   string
+	// ResourceMetadata is where an OAuth client learns how to sign in (RFC 9728). Empty when the
+	// server takes API tokens only.
+	ResourceMetadata string
 }
 
 // maxMessage caps one request: the largest document the API takes, with room for escaping.
@@ -57,12 +61,6 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 			return
 		}
 
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || token == "" {
-			unauthorized(w)
-			return
-		}
-
 		write := false
 		if v := r.URL.Query().Get("write"); v != "" {
 			b, err := strconv.ParseBool(v)
@@ -73,6 +71,12 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 			write = b
 		}
 
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || token == "" {
+			o.unauthorized(w, write, false)
+			return
+		}
+
 		c := client.New("http://mcp.internal", token)
 		c.HTTP = &http.Client{Transport: &local{api: api, from: r}}
 		c.UserAgent = "marquire-mcp"
@@ -81,7 +85,7 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 		// scope to read the account) are left to the tools.
 		var refused *client.Error
 		if _, err := c.Me(r.Context()); errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
-			unauthorized(w)
+			o.unauthorized(w, write, true)
 			return
 		}
 
@@ -108,9 +112,22 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 	})
 }
 
-func unauthorized(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="marquire"`)
-	http.Error(w, "a valid API token is required: Authorization: Bearer <token>", http.StatusUnauthorized)
+// unauthorized answers 401, telling an OAuth client where to sign in and what to ask for.
+func (o HTTPOptions) unauthorized(w http.ResponseWriter, write, invalid bool) {
+	challenge := `Bearer realm="marquire"`
+	if invalid {
+		challenge += `, error="invalid_token"`
+	}
+
+	if o.ResourceMetadata != "" {
+		scope := "db:read"
+		if write {
+			scope += " db:write"
+		}
+		challenge += `, resource_metadata="` + o.ResourceMetadata + `", scope="` + scope + `"`
+	}
+	w.Header().Set("WWW-Authenticate", challenge)
+	http.Error(w, "a valid token is required: sign in with OAuth, or send Authorization: Bearer <API token>", http.StatusUnauthorized)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -118,6 +135,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+type inProcess struct{}
+
+// InProcess reports whether a request is one the MCP server makes into the API for its caller.
+// Only this process can set it, so it cannot be claimed from outside.
+func InProcess(ctx context.Context) bool {
+	v, _ := ctx.Value(inProcess{}).(bool)
+	return v
 }
 
 // local is a transport that hands a request to the API in this process. The request keeps the
@@ -128,7 +154,7 @@ type local struct {
 }
 
 func (l *local) RoundTrip(req *http.Request) (*http.Response, error) {
-	in := req.Clone(req.Context())
+	in := req.Clone(context.WithValue(req.Context(), inProcess{}, true))
 	// Shape it as a server receives one: the API's router does not match an absolute URL.
 	in.URL = &url.URL{Path: req.URL.Path, RawPath: req.URL.RawPath, RawQuery: req.URL.RawQuery}
 	in.RemoteAddr, in.RequestURI, in.Host = l.from.RemoteAddr, in.URL.RequestURI(), l.from.Host

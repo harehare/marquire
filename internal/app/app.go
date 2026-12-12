@@ -625,7 +625,14 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("/v1/databases/{id}/import", gw.Handler())
 	root.Handle("/agent/v1/", api.Handler())
 	// Remote MCP calls the API above in process, so a token can do no more here than there.
-	root.Handle("/mcp", mcpserver.Handler(root, mcpserver.HTTPOptions{PublicURL: s.PublicURL, Version: s.Version}))
+	// With a public URL, MCP clients can also sign in with OAuth (ADR-0034).
+	authz, resourceMetadata := auth_.OAuth()
+	if authz != nil {
+		for _, pattern := range handler.OAuthPatterns {
+			root.Handle(pattern, authz)
+		}
+	}
+	root.Handle("/mcp", mcpserver.Handler(root, mcpserver.HTTPOptions{PublicURL: s.PublicURL, Version: s.Version, ResourceMetadata: resourceMetadata}))
 	root.Handle("/metrics", tel.MetricsHandler(metricsToken))
 	// Liveness for load balancers and container orchestrators. It needs no credentials and
 	// reveals nothing.

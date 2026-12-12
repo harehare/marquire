@@ -87,4 +87,28 @@ describe("console", () => {
     mount("/nowhere");
     expect(await screen.findByText(/no page at this address/)).toBeInTheDocument();
   });
+
+  it("asks before an application is allowed, limited to the database its address names", async () => {
+    sessionStorage.setItem("marquire.token", "s");
+    const calls = mockApi({
+      "GET /v1/authorization-requests": { client_name: "Claude", redirect_host: "localhost:1234", loopback: true, write_requested: false, database: "notes", org_id: "o1", org_name: "acme" },
+      "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] },
+    });
+    mount("/authorize?request=sealed");
+    expect(await screen.findByRole("button", { name: "Allow" })).toBeEnabled();
+    expect(screen.getByLabelText("notes")).toBeChecked();
+    expect(screen.queryByText(/create, change and delete/)).not.toBeInTheDocument();
+    expect(calls).not.toContain("POST /v1/authorization-requests/decision");
+  });
+
+  it("does not widen access when the named database is not there", async () => {
+    sessionStorage.setItem("marquire.token", "s");
+    mockApi({
+      "GET /v1/authorization-requests": { client_name: "Claude", redirect_host: "claude.ai", loopback: false, write_requested: true, database: "gone", org_id: "o1", org_name: "acme" },
+      "GET /v1/orgs": { items: [] },
+    });
+    mount("/authorize?request=sealed");
+    expect(await screen.findByRole("button", { name: "Allow" })).toBeDisabled();
+    expect(screen.getByLabelText(/create, change and delete/)).not.toBeChecked();
+  });
 });

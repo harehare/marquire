@@ -24,4 +24,4 @@ The console reads your data through the same gateway as the API, so its requests
 
 ## Settings
 
-Account (password, sessions, multi-factor authentication with a QR code), API tokens, and the organization's members and invitations.
+Account (password, sessions, connected applications, multi-factor authentication with a QR code), API tokens, and the organization's members and invitations.

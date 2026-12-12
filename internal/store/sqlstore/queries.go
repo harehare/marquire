@@ -312,6 +312,11 @@ func (s *Store) ListMembers(ctx context.Context, orgID string, p store.Page) ([]
 }
 
 func (s *Store) DeleteMembership(ctx context.Context, orgID, userID string) error {
+	// Joining again must not bring back the applications allowed before.
+	if _, err := s.exec(ctx, `UPDATE oauth_grants SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL`, micros(time.Now()), orgID, userID); err != nil {
+		return err
+	}
+
 	return s.one(ctx, `DELETE FROM memberships WHERE org_id = ? AND user_id = ?`, orgID, userID)
 }
 
@@ -379,7 +384,7 @@ func (s *Store) ConsumeInvitation(ctx context.Context, hash string, now time.Tim
 
 // Tokens
 
-const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip`
+const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip, grant_id`
 
 func scanToken(r scanner) (store.Token, error) {
 	var t store.Token
@@ -387,7 +392,7 @@ func scanToken(r scanner) (store.Token, error) {
 	var created int64
 
 	var exp, rev, used sql.NullInt64
-	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP); err != nil {
+	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP, &t.GrantID); err != nil {
 		return t, notFound(err)
 	}
 
@@ -406,9 +411,9 @@ func (s *Store) CreateToken(ctx context.Context, t store.Token) error {
 	if kind == "" {
 		kind = store.TokenAPI
 	}
-	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.UserID, t.OrgID, t.Name, t.Prefix, t.Hash, strings.Join(t.Scopes, ","), strings.Join(t.DatabaseIDs, ","), micros(t.CreatedAt),
-		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP)
+		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID)
 
 	return err
 }
@@ -427,6 +432,11 @@ func (s *Store) RevokeToken(ctx context.Context, orgID, userID, id string, at ti
 }
 
 func (s *Store) RevokeUserTokens(ctx context.Context, userID, exceptID string, at time.Time) (int, error) {
+	// A refresh token must not bring back what this ends.
+	if _, err := s.exec(ctx, `UPDATE oauth_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, micros(at), userID); err != nil {
+		return 0, err
+	}
+
 	res, err := s.exec(ctx, `UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id <> ?`, micros(at), userID, exceptID)
 	if err != nil {
 		return 0, err

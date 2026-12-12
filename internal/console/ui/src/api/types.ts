@@ -65,6 +65,8 @@ export interface Invitation { id: string; email: string; role: string; expire_ti
 export interface Webhook { id: string; url: string; events: string[]; enabled: boolean }
 export interface Delivery { create_time: string; event_type: string; state: string; attempts: number; last_status?: number; last_error?: string }
 export interface Session { id: string; current?: boolean; user_agent?: string; ip?: string; last_used_ip?: string; create_time: string; last_used_time?: string }
+export interface AuthorizationRequest { client_name: string; redirect_host: string; loopback: boolean; write_requested: boolean; database?: string; org_id: string; org_name: string }
+export interface Grant { id: string; client_name: string; org_id: string; scopes: string[]; database_ids: string[]; create_time: string; last_use_time?: string }
 export interface Identity { provider: string; email?: string }
 export interface Provider { id: string; name: string }
 

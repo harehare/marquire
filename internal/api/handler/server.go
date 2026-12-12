@@ -22,6 +22,7 @@ import (
 	"github.com/harehare/marquire/internal/ratelimit"
 	"github.com/harehare/marquire/internal/store"
 	"github.com/harehare/marquire/internal/telemetry"
+	"github.com/harehare/marquire/internal/webhook"
 )
 
 // RateLimiter counts failures per key. The in-memory ratelimit.Limiter satisfies it; a shared
@@ -60,6 +61,9 @@ type Config struct {
 	// provider sends the browser back to it, and the console is reached through it.
 	OAuth     []oauth.Provider
 	PublicURL string
+	// ClientMetadata fetches the metadata documents OAuth clients identify themselves with. The
+	// default refuses addresses that are not public.
+	ClientMetadata *http.Client
 }
 
 type limiters struct {
@@ -68,6 +72,9 @@ type limiters struct {
 	resetIP, resetEmail, confirmIP, pwUser, inviteOrg RateLimiter
 	// Sign-in with a provider: starts and callbacks, and wrong or reused one-time codes.
 	oauthIP, oauthExchangeIP RateLimiter
+	// The authorization server of MCP clients: registrations, authorization requests, and failed
+	// token requests.
+	oauthRegisterIP, oauthAuthorizeIP, oauthTokenIP RateLimiter
 }
 
 // Server implements gen.StrictServerInterface.
@@ -76,6 +83,7 @@ type Server struct {
 	router routers.Router
 	lim    limiters
 	status statusCache
+	issuer string // of the authorization server; "" when OAuth is off
 }
 
 // New returns the API's http.Handler.
@@ -120,6 +128,10 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 		return nil, nil, errors.New("handler: Sealer is required")
 	}
 
+	if cfg.ClientMetadata == nil {
+		cfg.ClientMetadata = webhook.NewClient(false, 5*time.Second)
+	}
+
 	spec, err := gen.GetSwagger()
 	if err != nil {
 		return nil, nil, err
@@ -144,7 +156,11 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 
 		oauthIP:         cfg.NewLimiter(40, 15*time.Minute),
 		oauthExchangeIP: cfg.NewLimiter(10, 15*time.Minute),
-	}}
+
+		oauthRegisterIP:  cfg.NewLimiter(20, time.Hour),
+		oauthAuthorizeIP: cfg.NewLimiter(40, 15*time.Minute),
+		oauthTokenIP:     cfg.NewLimiter(20, 15*time.Minute),
+	}, issuer: issuerOf(cfg.PublicURL)}
 	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  requestError,
 		ResponseErrorHandlerFunc: responseError(cfg.Logger),
