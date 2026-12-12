@@ -29,7 +29,8 @@ type HTTPOptions struct {
 // maxMessage caps one request: the largest document the API takes, with room for escaping.
 const maxMessage = 4 << 20
 
-// protocolVersions are the revisions of MCP whose Streamable HTTP transport this answers.
+// protocolVersions are the revisions with a handshake that this answers (see modern.go for the
+// one without).
 var protocolVersions = map[string]bool{protocolVersion: true, "2025-03-26": true}
 
 // Handler serves MCP over Streamable HTTP, without sessions: every POST is one message and gets
@@ -54,11 +55,6 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "use POST", http.StatusMethodNotAllowed)
 
-			return
-		}
-
-		if v := r.Header.Get("MCP-Protocol-Version"); v != "" && !protocolVersions[v] {
-			http.Error(w, "unsupported MCP-Protocol-Version", http.StatusBadRequest)
 			return
 		}
 
@@ -105,13 +101,24 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 
 		var req request
 		if err := json.Unmarshal(body, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, response(nil, nil, &rpcError{-32700, "parse error"}))
+			writeJSON(w, http.StatusBadRequest, response(nil, nil, &rpcError{Code: -32700, Message: "parse error"}))
+			return
+		}
+
+		envelope, stateless := modern(r, req)
+		if v := r.Header.Get("MCP-Protocol-Version"); !stateless && v != "" && !protocolVersions[v] {
+			http.Error(w, "unsupported MCP-Protocol-Version", http.StatusBadRequest)
 			return
 		}
 
 		// A notification, or an answer to a request this server never makes.
 		if req.ID == nil || req.Method == "" {
 			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+
+		if stateless {
+			s.serveModern(w, r, req, envelope)
 			return
 		}
 		result, rerr := s.dispatch(r.Context(), req)

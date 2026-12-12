@@ -50,6 +50,6 @@ Not yet verified: claude.ai, which needs a public https address.
 
 ## Not done
 
-- Updating the MCP transport to revision 2026-07-28. `/mcp` accepts 2025-06-18 and 2025-03-26; this is separate work.
+- The transport of revision 2026-07-28 was added afterwards ([ADR-0026](0026-mcp-server.md)).
 - Asking for more scopes during a session (step-up). A write tool without `db:write` answers with a tool error: the person chose not to grant it.
 - OAuth for the API, the CLI or the SDKs.

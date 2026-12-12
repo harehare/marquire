@@ -12,3 +12,7 @@ The control plane answers MCP over Streamable HTTP at `POST /mcp` (`mcpserver.Ha
 - A stdio server (`marquire mcp`) existed first and was removed: the remote server needs no binary or saved token on the client.
 
 Claude Code: `claude mcp add --transport http marquire https://HOST/mcp --header "Authorization: Bearer TOKEN"`.
+
+## Protocol revisions (updated 2026-12-12)
+
+`/mcp` serves 2026-07-28, which has no handshake, beside 2025-06-18 and 2025-03-26, which begin with `initialize`. A request is of the newer one when it names its revision in `_meta` or in `MCP-Protocol-Version: 2026-07-28`; the older behaviour is otherwise unchanged. In the newer one the headers `MCP-Protocol-Version`, `Mcp-Method` and, for a tool call, `Mcp-Name` must agree with the body, and `server/discover` and `tools/list` say their answers are private and good for five minutes. Claude Code 2.1.346 connects with it.
