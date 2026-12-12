@@ -90,7 +90,7 @@ func TestMCPServer(t *testing.T) {
 
 	c := client.New(srv.URL, tok)
 	if _, err := c.ImportFiles(ctx, filepath.Base(fmt.Sprint(op["resource"])), []client.File{
-		{Path: "a/one.md", Content: []byte("# One\n\nThe zebra crossing.\n")},
+		{Path: "a/one.md", Content: []byte("# One\n\nThe zebra crossing.\n\n- a\n- b\n\n```sh\nls\n```\n")},
 		{Path: "b/two.md", Content: []byte("# Two\n\nNothing here.\n")},
 	}); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestMCPServer(t *testing.T) {
 		t.Fatalf("%s %v", txt, isErr)
 	}
 
-	if txt, isErr := p.tool("read_document", map[string]any{"database": "notes", "path": "a/one.md"}); isErr || !strings.Contains(txt, "zebra") {
+	if txt, isErr := p.tool("read_document", map[string]any{"database": "notes", "path": "a/one.md"}); isErr || txt != "# One\n\nThe zebra crossing.\n\n- a\n- b\n\n```sh\nls\n```\n" {
 		t.Fatalf("%s %v", txt, isErr)
 	}
 

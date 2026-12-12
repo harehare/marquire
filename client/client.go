@@ -840,28 +840,36 @@ func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]S
 	return out, json.Unmarshal(raw, &out)
 }
 
-// ReadDocument returns a document's text, rebuilt from its blocks in order (mq-db stores blocks,
-// not the source file, so formatting can differ from what was uploaded). found is false if the
-// path does not exist.
+// ReadDocument returns a document as Markdown, rebuilt by mq-db from its blocks: inline markup
+// such as emphasis and links is not stored, so it is not restored. found is false if the path
+// does not exist.
 func (c *Client) ReadDocument(ctx context.Context, dbID, path string) (text string, found bool, err error) {
-	raw, err := c.SQL(ctx, dbID, "SELECT b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.path = "+sqlString(path)+" ORDER BY b.pre")
+	raw, err := c.SQL(ctx, dbID, "SELECT id FROM documents WHERE path = "+sqlString(path))
+	if err != nil {
+		return "", false, err
+	}
+
+	var docs []struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &docs); err != nil || len(docs) == 0 {
+		return "", false, err
+	}
+
+	// export_markdown takes one id; the path check covers a change since the lookup.
+	raw, err = c.SQL(ctx, dbID, "SELECT markdown FROM export_markdown("+strconv.FormatInt(docs[0].ID, 10)+") WHERE path = "+sqlString(path))
 	if err != nil {
 		return "", false, err
 	}
 
 	var rows []struct {
-		Content string `json:"content"`
+		Markdown string `json:"markdown"`
 	}
 	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) == 0 {
 		return "", false, err
 	}
 
-	parts := make([]string, len(rows))
-	for i, r := range rows {
-		parts[i] = r.Content
-	}
-
-	return strings.Join(parts, "\n\n"), true, nil
+	return rows[0].Markdown, true, nil
 }
 
 func (c *Client) DeleteDocument(ctx context.Context, dbID, path string) error {

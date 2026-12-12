@@ -138,7 +138,7 @@ func (s *Server) tools() []tool {
 		{"list_databases", "List the databases you can use.", map[string]any{"type": "object", "properties": map[string]any{}}},
 		{"list_documents", "List documents (path, title, tags), optionally under a path prefix.", obj(nil, map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")})},
 		{"search", "Full-text search over document blocks. Returns matching blocks with their document path.", obj([]string{"query"}, map[string]any{"query": str("Words to match"), "limit": num("Default 20")})},
-		{"read_document", "Read one document by path. The text is rebuilt from blocks, so formatting may differ from the source.", obj([]string{"path"}, map[string]any{"path": str("Document path, e.g. notes/a.md")})},
+		{"read_document", "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", obj([]string{"path"}, map[string]any{"path": str("Document path, e.g. notes/a.md")})},
 	}
 	if s.opt.Write {
 		ts = append(ts,
