@@ -71,7 +71,9 @@
           <span class="text-lg font-bold tracking-tight font-headline">Marquire</span>
         </a>
         <div class="hidden md:flex gap-7 text-sm text-ink-dim">
+          <a class="hover:text-ink" href="#how">How it works</a>
           <a class="hover:text-ink" href="#uses">What you can ask</a>
+          <a class="hover:text-ink" href="#assistant">MCP</a>
           <a class="hover:text-ink" href="#connect">Connect</a>
           <a class="hover:text-ink" href="#plans">Hosted or self-hosted</a>
           <a class="hover:text-ink" href="#faq">FAQ</a>
@@ -117,6 +119,29 @@ imported 2 documents
 ]
 <span class="p">$ </span>marquire search docs rollback
 deploy.md  [heading]  Rollback</pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="how" class="scroll-mt-14 border-b border-line py-20 bg-surface/40">
+        <div class="max-w-[1200px] mx-auto px-6">
+          <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Every block becomes a row</h2>
+          <p class="text-ink-dim leading-relaxed max-w-xl mb-10">Upload a Markdown file. Its headings, paragraphs, lists and code are rows you can filter, join and count.</p>
+          <div class="grid lg:grid-cols-[1fr_auto_1.35fr] gap-5 items-center">
+            <div class="min-w-0 border border-line bg-base">
+              <p class="border-b border-line px-4 py-2 text-xs font-mono text-ink-faint">deploy.md</p>
+              <div class="p-4 space-y-2 text-[13px] font-mono leading-relaxed"><div data-b="1" class="border-l-2 border-accent bg-accent/10 px-3 py-1.5 whitespace-pre-wrap transition"># Deploy</div><div data-b="2" class="border-l-2 border-slate-400 bg-slate-400/10 px-3 py-1.5 whitespace-pre-wrap transition">Ship the service with one command.</div><div data-b="4" class="border-l-2 border-accent bg-accent/10 px-3 py-1.5 whitespace-pre-wrap transition">## Checks</div><div data-b="5" class="border-l-2 border-emerald-400 bg-emerald-400/10 px-3 py-1.5 whitespace-pre-wrap transition">- health is green</div><div data-b="8" class="border-l-2 border-accent bg-accent/10 px-3 py-1.5 whitespace-pre-wrap transition">## Rollback</div><div data-b="9" class="border-l-2 border-sky-400 bg-sky-400/10 px-3 py-1.5 whitespace-pre-wrap transition">```sh
+./deploy.sh --rollback
+```</div></div>
+            </div>
+            <div class="text-accent text-2xl text-center rotate-90 lg:rotate-0" aria-hidden="true">&rarr;</div>
+            <div class="min-w-0 border border-line bg-base overflow-x-auto">
+              <p class="border-b border-line px-4 py-2 text-xs font-mono text-ink-faint">blocks</p>
+              <table class="w-full text-[13px] font-mono text-left">
+                <thead class="text-ink-faint"><tr><th class="px-3 py-2 font-normal">block_type</th><th class="px-3 py-2 font-normal">depth</th><th class="px-3 py-2 font-normal">lang</th><th class="px-3 py-2 font-normal">content</th></tr></thead>
+                <tbody><tr data-b="1" class="border-t border-line transition"><td class="border-l-2 border-accent bg-accent/10 px-3 py-2">heading</td><td class="px-3 py-2 text-ink-dim">1</td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2">Deploy</td></tr><tr data-b="2" class="border-t border-line transition"><td class="border-l-2 border-slate-400 bg-slate-400/10 px-3 py-2">paragraph</td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2">Ship the service with one command.</td></tr><tr data-b="4" class="border-t border-line transition"><td class="border-l-2 border-accent bg-accent/10 px-3 py-2">heading</td><td class="px-3 py-2 text-ink-dim">2</td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2">Checks</td></tr><tr data-b="5" class="border-t border-line transition"><td class="border-l-2 border-emerald-400 bg-emerald-400/10 px-3 py-2">list</td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2">health is green</td></tr><tr data-b="8" class="border-t border-line transition"><td class="border-l-2 border-accent bg-accent/10 px-3 py-2">heading</td><td class="px-3 py-2 text-ink-dim">2</td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2">Rollback</td></tr><tr data-b="9" class="border-t border-line transition"><td class="border-l-2 border-sky-400 bg-sky-400/10 px-3 py-2">code</td><td class="px-3 py-2 text-ink-dim"></td><td class="px-3 py-2 text-ink-dim">sh</td><td class="px-3 py-2">./deploy.sh --rollback</td></tr></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -206,20 +231,44 @@ Content-Type: application/json
         </div>
       </section>
 
+      <section id="assistant" class="scroll-mt-14 border-b border-line py-20">
+        <div class="max-w-[1200px] mx-auto px-6 grid lg:grid-cols-2 gap-12 items-start">
+          <div class="min-w-0">
+            <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Your assistant can read your docs</h2>
+            <p class="text-ink-dim leading-relaxed mb-6">Marquire is an MCP server. Give your assistant a token and it searches and reads your documents. It is read-only unless you say otherwise, and a token can be limited to one database.</p>
+            <pre class="border border-line bg-surface p-5 text-xs font-mono leading-relaxed overflow-x-auto"><span class="c"># a read-only token for one database</span>
+marquire token create -name mcp -scope db:read -db notes
+export MARQUIRE_MCP_TOKEN=mqr_...
+
+claude mcp add --transport http marquire \
+  "https://marquire.example.com/mcp?db=notes" \
+  --header "Authorization: Bearer $MARQUIRE_MCP_TOKEN"</pre>
+          </div>
+          <div class="min-w-0 border border-line bg-surface p-5 space-y-4 text-sm">
+            <p class="text-xs text-ink-faint">An example conversation</p>
+            <p class="ml-auto w-fit max-w-[85%] border border-accent/45 bg-accent/10 px-4 py-2.5">How do we roll back a deploy?</p>
+            <div class="font-mono text-xs space-y-2">
+              <p class="border border-line bg-base px-3 py-2"><span class="text-accent">search</span> <span class="s">"rollback"</span> <span class="text-ink-faint">&rarr; deploy.md, heading</span></p>
+              <p class="border border-line bg-base px-3 py-2"><span class="text-accent">read_document</span> <span class="s">"deploy.md"</span> <span class="text-ink-faint">&rarr; 6 blocks</span></p>
+            </div>
+            <div class="border border-line bg-base px-4 py-3 leading-relaxed">Run this, from <code class="font-mono text-accent">deploy.md</code> under Rollback:
+              <pre class="mt-2 font-mono text-xs text-ink-dim">./deploy.sh --rollback</pre></div>
+          </div>
+        </div>
+      </section>
+
       <section id="connect" class="scroll-mt-14 border-b border-line py-20 bg-surface/40">
         <div class="max-w-[1200px] mx-auto px-6 grid lg:grid-cols-[1fr_1.4fr] gap-12">
           <div>
-            <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Use it from your code, or your assistant</h2>
+            <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">Use it from your code</h2>
             <p class="text-ink-dim leading-relaxed">
-              A REST API with an OpenAPI document, clients for TypeScript and Go, and an MCP server
-              that is read-only unless you say otherwise.
+              A REST API with an OpenAPI document, and clients for TypeScript and Go.
             </p>
           </div>
           <div class="min-w-0 border border-line bg-base" data-tabs>
             <div class="flex border-b border-line text-sm" role="tablist">
               <button role="tab" aria-selected="true" aria-controls="ts" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">TypeScript</button>
               <button role="tab" aria-selected="false" aria-controls="go" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">Go</button>
-              <button role="tab" aria-selected="false" aria-controls="mcp" class="px-5 py-3 border-b-2 border-transparent text-ink-dim aria-selected:border-accent aria-selected:text-ink">MCP</button>
             </div>
             <pre id="ts" role="tabpanel" class="p-5 text-xs sm:text-[13px] font-mono leading-relaxed">import { Marquire } from <span class="s">"@marquire/client"</span>;
 
@@ -234,9 +283,6 @@ db, err := c.CreateDatabase(ctx, <span class="s">"notes"</span>)
 <span class="c">// handle err</span>
 err = c.PutDocument(ctx, db.ID, <span class="s">"hello.md"</span>, <span class="s">"# Hello"</span>)
 rows, err := c.SQL(ctx, db.ID, <span class="s">"SELECT path FROM documents"</span>)</pre>
-            <pre id="mcp" role="tabpanel" hidden class="p-5 text-xs sm:text-[13px] font-mono leading-relaxed"><span class="c"># Claude Code: search and read the "notes" database</span>
-claude mcp add --transport http marquire "https://marquire.example.com/mcp?db=notes" \
-  --header "Authorization: Bearer $MARQUIRE_TOKEN"</pre>
           </div>
         </div>
       </section>
@@ -399,6 +445,12 @@ docker compose up -d --build</pre>
             }
           });
         }
+      }
+      // hovering a block or its row lights up both
+      for (const el of document.querySelectorAll("#how [data-b]")) {
+        const all = () => document.querySelectorAll("#how [data-b]");
+        el.addEventListener("mouseenter", () => { for (const o of all()) o.style.opacity = o.dataset.b === el.dataset.b ? 1 : 0.3; });
+        el.addEventListener("mouseleave", () => { for (const o of all()) o.style.opacity = 1; });
       }
       const copy = document.getElementById("copy");
       copy.addEventListener("click", async () => {
