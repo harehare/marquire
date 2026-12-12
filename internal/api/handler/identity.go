@@ -189,18 +189,22 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 		return nil, bad
 	}
 
-	emailKey := email
+	// The tight limit is per address and caller, so that someone guessing does not lock the
+	// owner out. The one per address alone only stops guessing spread over many callers.
+	emailKey, from := email, rateKey(ip)
+	pair := emailKey + " " + from
 	for _, l := range []struct {
 		lim RateLimiter
 		key string
-	}{{s.lim.loginEmail, emailKey}, {s.lim.loginIP, ip}} {
+	}{{s.lim.loginPair, pair}, {s.lim.loginEmail, emailKey}, {s.lim.loginIP, from}} {
 		if ok, wait := l.lim.Allow(l.key); !ok {
 			return nil, errTooMany(wait)
 		}
 	}
 	fail := func(e *Error) error {
+		s.lim.loginPair.Fail(pair)
 		s.lim.loginEmail.Fail(emailKey)
-		s.lim.loginIP.Fail(ip)
+		s.lim.loginIP.Fail(from)
 
 		if aerr := s.audit(ctx, s.cfg.Store, "", "anonymous", store.AuditAuthLoginFailed, emailRef(emailKey), string(e.Code)); aerr != nil {
 			s.cfg.Logger.ErrorContext(ctx, "audit", "error", aerr)
@@ -256,7 +260,7 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 		}
 		org = orgs[0]
 	}
-	s.lim.loginEmail.Reset(emailKey)
+	s.lim.loginPair.Reset(pair)
 
 	tok, err := s.startSession(ctx, s.cfg.Store, user, org)
 	if err != nil {

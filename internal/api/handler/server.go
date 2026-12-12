@@ -67,7 +67,7 @@ type Config struct {
 }
 
 type limiters struct {
-	loginEmail, loginIP, signupIP, verifyIP, mfaUser, resendUser RateLimiter
+	loginPair, loginEmail, loginIP, signupIP, verifyIP, mfaUser, resendUser RateLimiter
 	// Password reset and change, and invitations.
 	resetIP, resetEmail, confirmIP, pwUser, inviteOrg RateLimiter
 	// Sign-in with a provider: starts and callbacks, and wrong or reused one-time codes.
@@ -142,7 +142,8 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 		return nil, nil, err
 	}
 	s := &Server{cfg: cfg, router: router, lim: limiters{
-		loginEmail: cfg.NewLimiter(5, 15*time.Minute),
+		loginPair:  cfg.NewLimiter(5, 15*time.Minute),
+		loginEmail: cfg.NewLimiter(100, time.Hour),
 		loginIP:    cfg.NewLimiter(30, 15*time.Minute),
 		signupIP:   cfg.NewLimiter(10, time.Hour),
 		verifyIP:   cfg.NewLimiter(10, 15*time.Minute),

@@ -22,7 +22,7 @@
 - Later: WebAuthn, and an organization-wide MFA requirement.
 
 ## Rate limits
-- Failed logins: 5 per 15 minutes per email and 30 per 15 minutes per IP. Beyond that: 429 with `Retry-After`. A success clears the email count.
+- Failed logins: 5 per 15 minutes per email *and IP*, 30 per 15 minutes per IP, and 100 per hour per email. Beyond that: 429 with `Retry-After`. A success clears the first count. The first limit is per pair so that someone guessing cannot lock the owner out; the last bounds guessing spread over many addresses. An IPv6 /64 counts as one IP (updated 2026-12-12).
 - MFA codes: 5 per 15 minutes per user. Sign-up: 10 per hour per IP. Verification tokens: 10 failures per 15 minutes per IP.
 - The IP is the socket peer's address. Forwarding headers are not believed unless the peer is a configured trusted proxy (`--trusted-proxies` or `MARQUIRE_TRUSTED_PROXIES`, a list of CIDRs). Without that setting, a service behind a reverse proxy sees every client as the proxy and shares one limit between them. From a trusted proxy, the right-most `X-Forwarded-For` entry that is not itself a trusted proxy is the client.
 - The limiter lives in process memory (the `RateLimiter` interface). With several control planes, replace it with a shared one (PostgreSQL or Redis).

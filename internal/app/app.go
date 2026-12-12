@@ -656,7 +656,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		}
 	}
 
-	a := &App{exportDir: exportDir, TLS: tlsCfg, Handler: root, Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
+	a := &App{exportDir: exportDir, TLS: tlsCfg, Handler: limitBodyTime(secureHeaders(root, strings.HasPrefix(s.PublicURL, "https://")), bodyTime), Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
 	if s.Workers >= 0 {
 		a.webhooks = &webhook.Worker{Store: st, Unseal: sealer.Open, Client: webhook.NewClient(s.WebhookAllowPrivate, 10*time.Second), Log: log.With("component", "webhooks")}
 	}

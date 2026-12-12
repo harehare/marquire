@@ -141,6 +141,7 @@ func (s *Server) ConfirmPasswordReset(ctx context.Context, req gen.ConfirmPasswo
 		return nil, err
 	}
 	s.lim.loginEmail.Reset(user.Email)
+	s.lim.loginPair.Reset(user.Email + " " + rateKey(ip))
 	s.notifyPasswordChanged(ctx, user.Email)
 
 	return gen.ConfirmPasswordReset204Response{}, nil

@@ -56,6 +56,21 @@ func clientIP(ctx context.Context) string {
 	return ip
 }
 
+// rateKey is what a caller's address counts as. An IPv6 host usually has a whole /64 to choose
+// from, so that is one caller.
+func rateKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Unmap().Is4() {
+		return ip
+	}
+	p, err := a.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+
+	return p.String()
+}
+
 // withClientIP records the caller's address for rate limiting. Forwarding headers are ignored
 // unless the direct peer is a configured trusted proxy: otherwise a client could forge them to
 // dodge limits. From a trusted proxy, the right-most X-Forwarded-For entry that is not itself a

@@ -213,7 +213,9 @@ func serve(args []string) error {
 		}
 	}()
 
-	srv := &http.Server{Handler: a.Handler, ReadHeaderTimeout: 10 * time.Second}
+	// No ReadTimeout or WriteTimeout: they would cut long polls, cold starts and downloads.
+	// The application bounds how long a request body may take.
+	srv := &http.Server{Handler: a.Handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()

@@ -418,6 +418,13 @@ func TestLoginRateLimit(t *testing.T) {
 	if r.Header.Get("Retry-After") == "" || p.RetryAfterSeconds == nil || *p.RetryAfterSeconds < 800 || *p.RetryAfterSeconds > 900 {
 		t.Fatalf("Retry-After = %q, body %s", r.Header.Get("Retry-After"), r.Body)
 	}
+	// The owner, coming from elsewhere, is not locked out by someone else's guesses.
+	attacker := e.ip
+	e.ip = "198.51.100.77:5000"
+	if r := e.do("POST", "/login", "", map[string]string{"email": u.Email, "password": testPassword}); r.Status != 200 {
+		t.Fatalf("locked out by another caller: %d %s", r.Status, r.Body)
+	}
+	e.ip = attacker
 	// Another client is not locked out of its own account.
 	other := e.verifiedUser("b@example.com")
 	if r := e.do("POST", "/login", "", map[string]string{"email": other.Email, "password": testPassword}); r.Status != 200 {
@@ -437,6 +444,20 @@ func TestLoginRateLimit(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		problem(t, e.do("POST", "/login", "", bad), 401, "invalid-credentials")
 	}
+}
+
+// Guesses spread over many addresses are still bounded for one account.
+func TestLoginRateLimitAcrossCallers(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	bad := map[string]string{"email": u.Email, "password": "wrong password!"}
+
+	for i := 0; i < 100; i++ {
+		e.ip = fmt.Sprintf("[2001:db8:%x::1]:5000", i)
+		problem(t, e.do("POST", "/login", "", bad), 401, "invalid-credentials")
+	}
+	e.ip = "198.51.100.77:5000"
+	problem(t, e.do("POST", "/login", "", map[string]string{"email": u.Email, "password": testPassword}), 429, "too-many-requests")
 }
 
 func TestLoginRateLimitPerIP(t *testing.T) {
