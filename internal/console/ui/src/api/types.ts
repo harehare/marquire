@@ -12,6 +12,7 @@ export interface Me {
   org: Org;
   role: string;
   mfa_enabled?: boolean;
+  mfa_required?: boolean;
   platform_admin?: boolean;
 }
 

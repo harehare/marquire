@@ -9,6 +9,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/mcpserver"
 	"github.com/harehare/marquire/internal/problem"
 )
 
@@ -31,8 +32,14 @@ func (s *Server) secure(next http.Handler) http.Handler {
 				return
 			}
 
-			if p.refusedIP != "" && !allowedElsewhere(p, r.Method, route.Path) {
-				writeProblem(w, r, errAddress(p.refusedIP))
+			// The exceptions are for the console; the MCP server's calls get none.
+			method := r.Method
+			if mcpserver.InProcess(r.Context()) {
+				method = ""
+			}
+
+			if e := p.refused(method, route.Path); e != nil {
+				writeProblem(w, r, e)
 				return
 			}
 

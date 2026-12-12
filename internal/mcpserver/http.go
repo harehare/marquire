@@ -90,7 +90,7 @@ func Handler(api http.Handler, o HTTPOptions) http.Handler {
 			case refused.Status == http.StatusUnauthorized:
 				o.unauthorized(w, write, true)
 				return
-			case strings.HasSuffix(refused.Type, ":"+string(problem.IPNotAllowed)):
+			case strings.HasSuffix(refused.Type, ":"+string(problem.IPNotAllowed)), strings.HasSuffix(refused.Type, ":"+string(problem.OrgMFARequired)):
 				http.Error(w, refused.Detail, http.StatusForbidden)
 				return
 			}

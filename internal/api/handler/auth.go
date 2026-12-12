@@ -27,6 +27,8 @@ type principal struct {
 	scopes map[string]bool
 	// refusedIP is set when the organization does not accept the caller's address (ADR-0035).
 	refusedIP string
+	// needsMFA is set when the organization requires a second factor the user has not set up.
+	needsMFA bool
 	// cidrs is the organization's allowlist.
 	cidrs []string
 	// dbs is the set of databases a limited token may use; nil means every database of the org.
@@ -266,6 +268,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	if !addressAllowed(org.AllowedCIDRs, ip) {
 		p.refusedIP = ip
 	}
+	p.needsMFA = org.RequireMFA && user.MFAEnabledAt == nil
 	for _, sc := range t.Scopes {
 		if allowed[sc] {
 			p.scopes[sc] = true

@@ -55,9 +55,25 @@ func errAddress(ip string) *Error {
 	return newError(http.StatusForbidden, problem.IPNotAllowed, "Forbidden", "this organization accepts requests only from its allowed addresses; yours is "+ip)
 }
 
-// allowedElsewhere are the few things someone signed in from another address may still do: see
-// who they are, move to another organization and sign out. Without them the console of a person
-// outside one organization's network could not be used for any other.
+// refused says why the caller's organization does not take this request, if it does not.
+func (p *principal) refused(method, path string) *Error {
+	switch {
+	case p.refusedIP != "" && !allowedElsewhere(p, method, path):
+		return errAddress(p.refusedIP)
+	case p.needsMFA && !allowedElsewhere(p, method, path) && !setsUpMFA(p, method, path):
+		return errOrgMFA()
+	}
+
+	return nil
+}
+
+func setsUpMFA(p *principal, method, path string) bool {
+	return p.Kind == store.TokenSession && method == http.MethodPost && (path == "/mfa/totp/setup" || path == "/mfa/totp/confirm")
+}
+
+// allowedElsewhere are the few things someone signed in to an organization that refuses them may
+// still do: see who they are, move to another organization and sign out. Without them the console
+// could not be used for any other.
 func allowedElsewhere(p *principal, method, path string) bool {
 	if p.Kind != store.TokenSession {
 		return false

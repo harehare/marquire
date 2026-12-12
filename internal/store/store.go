@@ -49,6 +49,8 @@ type Org struct {
 	Plan      string
 	CreatedAt time.Time
 	// AllowedCIDRs limits where the organization's tokens may be used from; empty means anywhere.
+	// RequireMFA closes the organization to members without multi-factor authentication (ADR-0036).
+	RequireMFA   bool
 	AllowedCIDRs []string
 }
 
@@ -551,6 +553,9 @@ type Store interface {
 	CreateOrg(ctx context.Context, o Org) error
 	GetOrg(ctx context.Context, id string) (Org, error)
 	// SetOrgAllowedCIDRs replaces the organization's IP allowlist; empty removes it.
+	SetOrgRequireMFA(ctx context.Context, orgID string, require bool) error
+	// SessionAddresses lists where the user's sessions, ended ones too, were started and last used.
+	SessionAddresses(ctx context.Context, userID string) ([]string, error)
 	SetOrgAllowedCIDRs(ctx context.Context, orgID string, cidrs []string) error
 	// LockOrg serializes quota checks for one org until the transaction ends.
 	LockOrg(ctx context.Context, id string) error

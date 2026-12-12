@@ -113,4 +113,15 @@ describe("console", () => {
     expect(screen.getByLabelText(/create, change and delete/)).not.toBeChecked();
     expect(screen.queryByText(/Not verified/)).not.toBeInTheDocument();
   });
+
+  it("asks for MFA setup before anything else where the organization requires it", async () => {
+    sessionStorage.setItem("marquire.token", "s");
+    const calls = mockApi({
+      "GET /v1/me": { user: { id: "u1", email: "a@example.com" }, org: { id: "o1", name: "acme" }, role: "member", mfa_enabled: false, mfa_required: true },
+      "GET /v1/orgs": { items: [] },
+    });
+    mount("/databases");
+    expect(await screen.findByRole("button", { name: "Set up MFA" })).toBeInTheDocument();
+    expect(calls).not.toContain("GET /v1/databases");
+  });
 });

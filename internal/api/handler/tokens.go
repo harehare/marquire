@@ -57,9 +57,14 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 	}
 
 	orgID, role := p.OrgID, p.Role
-	// From an address the organization refuses, only moving to another one is possible.
-	if p.refusedIP != "" && (req.Body.OrgId == nil || *req.Body.OrgId == p.OrgID || req.Body.Kind == nil || string(*req.Body.Kind) != store.TokenSession) {
+	// In an organization that refuses the caller, only moving to another one is possible.
+	switching := req.Body.OrgId != nil && *req.Body.OrgId != p.OrgID && req.Body.Kind != nil && string(*req.Body.Kind) == store.TokenSession
+	if p.refusedIP != "" && !switching {
 		return nil, errAddress(p.refusedIP)
+	}
+
+	if p.needsMFA && !switching {
+		return nil, errOrgMFA()
 	}
 
 	if req.Body.OrgId != nil && *req.Body.OrgId != p.OrgID {

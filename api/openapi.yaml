@@ -499,6 +499,26 @@ paths:
       responses:
         '204': {description: revoked}
         default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/mfa-requirement:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getMfaRequirement
+      tags: [organizations]
+      summary: Whether members must use multi-factor authentication
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/MfaRequirement'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setMfaRequirement
+      tags: [organizations]
+      summary: Require multi-factor authentication of members
+      description: The caller must have it on. Members without it can then do nothing in the organization but turn it on.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/MfaRequirement'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/MfaRequirement'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /orgs/{id}/ip-allowlist:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -944,11 +964,17 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Org'}}
         next_page_token: {type: string}
+    MfaRequirement:
+      type: object
+      required: [required]
+      properties:
+        required: {type: boolean}
     Me:
       type: object
-      required: [user, org, role, mfa_enabled]
+      required: [user, org, role, mfa_enabled, mfa_required]
       properties:
         mfa_enabled: {type: boolean}
+        mfa_required: {type: boolean, description: 'The organization requires multi-factor authentication'}
         platform_admin: {type: boolean, description: 'Whether the user operates the service and may use /admin'}
         user: {$ref: '#/components/schemas/User'}
         org: {$ref: '#/components/schemas/Org'}

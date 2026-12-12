@@ -53,6 +53,7 @@ form.row:has(>label>input[aria-label="database name"]){max-width:640px}
 .page-head:has(+.page-sub){margin-bottom:var(--s2)}
 .page-sub{margin:0 0 var(--s6);color:var(--dim);font-size:15px;max-width:60ch}
 .page-actions{display:flex;gap:var(--s2)}
+main.gate{max-width:720px}
 .crumb{display:inline-block;margin-bottom:var(--s3);font:500 13px var(--sans)}
 .card{background:var(--surface);border:1px solid var(--line);padding:var(--s5);margin:0 0 var(--s5)}
 .card.grid{gap:var(--s5)}

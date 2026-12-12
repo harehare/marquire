@@ -209,7 +209,7 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
   );
 }
 
-function YourOrganizations({ current }: { current: string }) {
+export function YourOrganizations({ current }: { current: string }) {
   const run = useAction();
   const { switchOrg } = useSession();
   const mine = useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100") });
@@ -256,6 +256,31 @@ function Activity({ o }: { o: Org }) {
         ) : <div className="empty">Nothing yet.</div>}
       </div>
     </div>
+  );
+}
+
+// Whether members must use a second factor here.
+function RequireMfa({ o }: { o: Org }) {
+  const me = useMe();
+  const setting = useQuery({ queryKey: ["mfa-requirement", o.id], queryFn: () => api<{ required: boolean }>("GET", `/orgs/${o.id}/mfa-requirement`) });
+  const run = useAction();
+
+  if (setting.isError) return <><h2>Require multi-factor authentication</h2><LoadError error={setting.error} /></>;
+
+  if (!setting.data) return null;
+  const on = setting.data.required;
+  return (
+    <>
+      <h2>Require multi-factor authentication</h2>
+      <div className="card">
+        <p>{on ? "Required of every member. Without it, their sessions, API tokens and applications are refused." : "Not required of members."}</p>
+        {!on && !me.mfa_enabled && <p className="muted">Turn it on for your own account first.</p>}
+        <button className="secondary" type="button" disabled={!on && !me.mfa_enabled}
+          onClick={() => void run(() => api("PUT", `/orgs/${o.id}/mfa-requirement`, { required: !on }), on ? "No longer required." : "Now required.")}>
+          {on ? "Stop requiring it" : "Require it of members"}
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -314,6 +339,7 @@ export function OrganizationPage() {
       <Members o={o} canAdmin={canAdmin} />
       <YourOrganizations current={o.id} />
       <WindowCard o={o} />
+      {canAdmin && <RequireMfa o={o} />}
       {canAdmin && <AllowedAddresses o={o} />}
       {canAdmin && <Webhooks o={o} />}
       {canAdmin && <Activity o={o} />}

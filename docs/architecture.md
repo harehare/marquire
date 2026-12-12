@@ -69,6 +69,7 @@ Agents pull. They long-poll for a work list, claim instances, start `mq-db serve
 - Signing in makes a session: a token that records the client and address, is listed under `GET /sessions` and can be ended one by one or all at once. Log out ends it on the server ([ADR-0029](adr/0029-sessions.md)).
 - Passwords use argon2id. TOTP multi-factor authentication seals its secret with AES-256-GCM. Rate limits apply to logins, sign-ups and verification ([ADR-0010](adr/0010-identity-orgs-mfa.md)). Behind a reverse proxy, set `--trusted-proxies`.
 - Each database has its own instance key, used only between the gateway and mq-db. The gateway picks the admin, writer or reader key from the caller's scope, so mq-db enforces permissions. Keys rotate without downtime ([ADR-0014](adr/0014-gateway.md), [ADR-0020](adr/0020-key-rotation.md)).
+- An organization can require multi-factor authentication of its members, and account owners are mailed about sign-ins from new addresses and applications they connect ([ADR-0036](adr/0036-org-mfa-and-notices.md)).
 - An organization can limit its tokens to listed addresses ([ADR-0035](adr/0035-ip-allowlist.md)).
 - Every answer carries `nosniff` and, over https, HSTS; API answers are `no-store`. A request body has a time limit.
 - Tenants are isolated by organization on every store call. Another tenant's database answers 404.

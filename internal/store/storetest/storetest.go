@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -67,6 +68,41 @@ func is(t *testing.T, got, want error) {
 // Run executes the suite. open must return a fresh, empty store each call.
 func Run(t *testing.T, open func(t *testing.T) store.Store) {
 	cases := map[string]func(*testing.T, store.Store){
+		"an organization can require MFA, and sessions say where a user has been": func(t *testing.T, s store.Store) {
+			u := newUser(t, s, "a@example.com")
+			org := ids.New()
+			if err := s.CreateOrg(ctx, store.Org{ID: org, Name: "acme", Plan: "free", CreatedAt: base}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.SetOrgRequireMFA(ctx, org, true); err != nil {
+				t.Fatal(err)
+			}
+
+			if o, err := s.GetOrg(ctx, org); err != nil || !o.RequireMFA {
+				t.Fatalf("org: %+v %v", o, err)
+			}
+
+			for i, tok := range []store.Token{{Kind: store.TokenSession, IP: "203.0.113.7"}, {Kind: store.TokenSession, IP: "203.0.113.7", LastUsedIP: "198.51.100.9"}, {Kind: store.TokenAPI, IP: "192.0.2.5"}} {
+				tok.ID, tok.UserID, tok.OrgID, tok.CreatedAt = ids.New(), u.ID, org, base
+				tok.Prefix, tok.Hash, tok.Name = fmt.Sprint("p", i), fmt.Sprint("h", i), "login"
+				if err := s.CreateToken(ctx, tok); err != nil {
+					t.Fatal(err)
+				}
+
+				if tok.LastUsedIP != "" {
+					if err := s.TouchToken(ctx, tok.ID, base, tok.LastUsedIP); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			got, err := s.SessionAddresses(ctx, u.ID)
+			slices.Sort(got)
+			if err != nil || !slices.Equal(got, []string{"198.51.100.9", "203.0.113.7"}) {
+				t.Fatalf("addresses: %v %v", got, err)
+			}
+		},
 		"user email is unique": func(t *testing.T, s store.Store) {
 			newUser(t, s, "a@example.com")
 			is(t, s.CreateUser(ctx, store.User{ID: ids.New(), Email: "a@example.com", PasswordHash: "h", CreatedAt: base}), store.ErrAlreadyExists)

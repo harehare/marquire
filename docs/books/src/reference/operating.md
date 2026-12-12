@@ -42,3 +42,9 @@ marquire operator clear-ip-allowlist <organization-id> --data /data
 ```
 
 Behind a reverse proxy, set `--trusted-proxies` first, or every request seems to come from the proxy. Applications that run on a server, such as claude.ai, connect from their own addresses, so they need to be listed too.
+
+## Requiring multi-factor authentication
+
+An owner or admin who has multi-factor authentication can require it of every member (**Organization → Require multi-factor authentication**). A member without it can then do nothing in that organization except set it up: their sessions, API tokens and connected applications answer `403`. Before turning this on, set it up for any account whose token a script or CI server uses.
+
+People are mailed when their account is signed in to from an address it has not been used from, and when they connect an application.

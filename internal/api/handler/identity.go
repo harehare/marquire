@@ -262,9 +262,15 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 	}
 	s.lim.loginPair.Reset(pair)
 
+	unfamiliar := s.newSignInSource(ctx, s.cfg.Store, user.ID, ip)
+
 	tok, err := s.startSession(ctx, s.cfg.Store, user, org)
 	if err != nil {
 		return nil, err
+	}
+
+	if unfamiliar {
+		s.notifySignIn(ctx, user.Email)
 	}
 
 	return gen.Login200JSONResponse{User: toUser(user), Org: toOrg(org.Org, org.Role), Token: tok}, nil
@@ -352,5 +358,5 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		return nil, err
 	}
 
-	return gen.GetMe200JSONResponse{User: toUser(u), Org: detail, Role: gen.Role(p.Role), MfaEnabled: u.MFAEnabledAt != nil, PlatformAdmin: &admin}, nil
+	return gen.GetMe200JSONResponse{User: toUser(u), Org: detail, Role: gen.Role(p.Role), MfaEnabled: u.MFAEnabledAt != nil, MfaRequired: o.RequireMFA, PlatformAdmin: &admin}, nil
 }

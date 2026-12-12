@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -160,6 +161,16 @@ func TestMCPSignInWithOAuth(t *testing.T) {
 	code, decided := r.json("POST", "/v1/authorization-requests/decision", session, map[string]any{"request": sealed, "approve": true, "write": true})
 	if code != 200 {
 		t.Fatalf("decision: %d %v", code, decided)
+	}
+	mails, _ := filepath.Glob(filepath.Join(dir, "mailbox", "*.txt"))
+	told := false
+	for _, f := range mails {
+		b, _ := os.ReadFile(f)
+		told = told || (strings.Contains(string(b), "An application was connected") && strings.Contains(string(b), `"Test client"`) && strings.Contains(string(b), "not verified") && strings.Contains(string(b), "to read documents"))
+	}
+
+	if !told {
+		t.Error("the owner was not told of the connection")
 	}
 	back, _ := url.Parse(decided["redirect_to"].(string))
 	if back.Port() != "9999" || back.Query().Get("state") != "xyz" || back.Query().Get("iss") != base {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/harehare/marquire/internal/api/gen"
@@ -69,16 +70,23 @@ func (s *Server) GetAuthorizationRequest(ctx context.Context, r gen.GetAuthoriza
 
 	out := gen.GetAuthorizationRequest200JSONResponse{ClientName: req.ClientName, RedirectHost: u.Host, Loopback: loopbackHost(u.Hostname()),
 		WriteRequested: req.Write, OrgId: org.ID, OrgName: org.Name}
-	// A client known by the address of its own description is at least run by that domain.
-	if c, cerr := url.Parse(req.ClientID); cerr == nil && c.Scheme == "https" {
-		out.ClientDomain = &c.Host
-	}
+	out.ClientDomain = clientDomain(req.ClientID)
 
 	if req.Database != "" {
 		out.Database = &req.Database
 	}
 
 	return out, nil
+}
+
+// clientDomain is who runs a client known by the address of its own description; nil for one
+// that registered itself.
+func clientDomain(id string) *string {
+	if u, err := url.Parse(id); err == nil && u.Scheme == "https" {
+		return &u.Host
+	}
+
+	return nil
 }
 
 func (s *Server) DecideAuthorizationRequest(ctx context.Context, r gen.DecideAuthorizationRequestRequestObject) (gen.DecideAuthorizationRequestResponseObject, error) {
@@ -135,6 +143,12 @@ func (s *Server) DecideAuthorizationRequest(ctx context.Context, r gen.DecideAut
 	if err != nil {
 		return nil, err
 	}
+
+	publisher := ""
+	if d := clientDomain(req.ClientID); d != nil {
+		publisher = *d
+	}
+	s.notifyConnected(ctx, p.UserID, p.OrgID, req.ClientName, publisher, len(databases), slices.Contains(scopes, string(gen.DbWrite)))
 
 	return gen.DecideAuthorizationRequest200JSONResponse{RedirectTo: redirectWith(s.issuer, req.RedirectURI, req.State, "code", code)}, nil
 }

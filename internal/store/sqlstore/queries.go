@@ -248,7 +248,7 @@ func (s *Store) GetOrg(ctx context.Context, id string) (store.Org, error) {
 	var o store.Org
 	var created int64
 	var cidrs string
-	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs)
+	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA)
 	o.CreatedAt = fromMicros(created)
 	if cidrs != "" {
 		o.AllowedCIDRs = strings.Split(cidrs, ",")
@@ -259,6 +259,30 @@ func (s *Store) GetOrg(ctx context.Context, id string) (store.Org, error) {
 
 func (s *Store) SetOrgAllowedCIDRs(ctx context.Context, orgID string, cidrs []string) error {
 	return s.one(ctx, `UPDATE orgs SET allowed_cidrs = ? WHERE id = ?`, strings.Join(cidrs, ","), orgID)
+}
+
+func (s *Store) SetOrgRequireMFA(ctx context.Context, orgID string, require bool) error {
+	return s.one(ctx, `UPDATE orgs SET require_mfa = ? WHERE id = ?`, require, orgID)
+}
+
+func (s *Store) SessionAddresses(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.query(ctx, `SELECT ip FROM tokens WHERE user_id = ? AND kind = ? AND ip <> '' UNION SELECT last_used_ip FROM tokens WHERE user_id = ? AND kind = ? AND last_used_ip <> ''`,
+		userID, store.TokenSession, userID, store.TokenSession)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+
+	return out, rows.Err()
 }
 
 func (s *Store) LockOrg(ctx context.Context, id string) error {

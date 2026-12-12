@@ -201,7 +201,7 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
 }
 
 // Multi-factor authentication: off, being set up (a QR code to scan), or on.
-function MfaSection() {
+export function MfaSection() {
   const me = useMe();
   const run = useAction();
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);

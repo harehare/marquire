@@ -19,7 +19,7 @@
 - Enabling takes two steps: `setup` creates a secret, then `confirm` with a 6-digit code from the authenticator enables it. 10 recovery codes are returned once (stored hashed, single-use).
 - **Replay protection**: the accepted TOTP step is recorded, and a code from the same or an older step is rejected. The code used to confirm cannot be used to log in right away.
 - When the password is right and MFA is on, login requires `mfa_code` (401 `mfa-required`). Disabling MFA and regenerating recovery codes need the password and a code.
-- Later: WebAuthn, and an organization-wide MFA requirement.
+- Later: WebAuthn. An organization can require MFA ([ADR-0036](0036-org-mfa-and-notices.md)).
 
 ## Rate limits
 - Failed logins: 5 per 15 minutes per email *and IP*, 30 per 15 minutes per IP, and 100 per hour per email. Beyond that: 429 with `Retry-After`. A success clears the first count. The first limit is per pair so that someone guessing cannot lock the owner out; the last bounds guessing spread over many addresses. An IPv6 /64 counts as one IP (updated 2026-12-12).

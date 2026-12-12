@@ -415,6 +415,7 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 	}
 	var user store.User
 	var res gen.AuthResult
+	var unfamiliar bool
 	err := s.cfg.Store.Tx(ctx, func(tx store.Store) error {
 		now := s.cfg.Now()
 
@@ -448,6 +449,8 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 			return errForbidden("this account belongs to no organization")
 		}
 
+		unfamiliar = s.newSignInSource(ctx, tx, user.ID, ip)
+
 		tok, err := s.startSession(ctx, tx, user, orgs[0])
 		if err != nil {
 			return err
@@ -467,6 +470,10 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 		return nil, err
 	case err != nil:
 		return nil, err
+	}
+
+	if unfamiliar {
+		s.notifySignIn(ctx, user.Email)
 	}
 
 	return gen.ExchangeOAuthCode200JSONResponse(res), nil

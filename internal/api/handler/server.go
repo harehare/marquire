@@ -232,6 +232,8 @@ func (a *Authenticator) Resolve(w http.ResponseWriter, r *http.Request) (Caller,
 	switch {
 	case e == nil && p.refusedIP != "":
 		e = errAddress(p.refusedIP)
+	case e == nil && p.needsMFA:
+		e = errOrgMFA()
 	case e == nil:
 		return Caller{s: a.s, UserID: p.UserID, OrgID: p.OrgID, Role: p.Role, Verified: p.Verified, p: p}, AuthOK
 	case e.Status == http.StatusServiceUnavailable:

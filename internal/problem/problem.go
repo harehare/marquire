@@ -10,6 +10,7 @@ const (
 	Unauthorized         Code = "unauthorized"
 	Forbidden            Code = "forbidden"
 	IPNotAllowed         Code = "ip-not-allowed"
+	OrgMFARequired       Code = "org-mfa-required"
 	NotFound             Code = "not-found"
 	Conflict             Code = "conflict"
 	InvalidRequest       Code = "invalid-request"

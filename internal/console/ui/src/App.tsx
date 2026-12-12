@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { AuthScreen, ResetScreen, SsoMfaScreen } from "./auth/screens";
 import { meQuery, useSession } from "./auth/session";
@@ -10,6 +10,7 @@ import { AuthorizePage } from "./pages/authorize";
 import { AdminPage } from "./pages/admin";
 import { DatabasePage } from "./pages/database";
 import { DatabasesPage } from "./pages/databases";
+import { MfaGate } from "./pages/mfa-gate";
 import { OrganizationPage } from "./pages/organization";
 import { SettingsLayout, TokensPage } from "./pages/settings";
 import { StatusPage } from "./pages/status";
@@ -24,6 +25,11 @@ function RequireAuth() {
   const { token, ssoCode, signOut } = useSession();
   const me = useQuery({ ...meQuery, enabled: token !== null });
   const { pathname, search } = useLocation();
+  // Once shown, the gate stays until the person leaves it: recovery codes appear on it.
+  const needsMfa = !!me.data?.mfa_required && !me.data.mfa_enabled;
+  const [gated, setGated] = useState(false);
+  useEffect(() => { if (needsMfa) setGated(true); }, [needsMfa]);
+  useEffect(() => { setGated(false); }, [token]);
 
   // Signing in with a provider leaves the page and comes back to /login, so a request from an
   // application is remembered for when the person is in.
@@ -35,6 +41,8 @@ function RequireAuth() {
   if (!token) return ssoCode ? <SsoMfaScreen code={ssoCode} /> : <AuthScreen mode="login" />;
 
   if (!me.data) return <Loading />;
+
+  if (needsMfa || gated) return <MfaGate onDone={() => setGated(false)} />;
   const back = sessionStorage.getItem(RETURN_TO);
 
   if (back && pathname !== "/authorize") return <Navigate to={back} replace />;
