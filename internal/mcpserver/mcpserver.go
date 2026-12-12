@@ -127,6 +127,10 @@ func (s *Server) tools() []tool {
 			req = append([]string{"database"}, req...)
 		}
 
+		if req == nil {
+			req = []string{} // JSON Schema wants an array; clients reject null
+		}
+
 		return map[string]any{"type": "object", "properties": props, "required": req}
 	}
 

@@ -60,6 +60,10 @@ func TestMCPOverHTTP(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &m); err != nil || code != 200 {
 			t.Fatalf("%d %s %v", code, body, err)
 		}
+
+		if strings.Contains(body, `"required":null`) {
+			t.Fatalf("clients reject a null required list: %s", body)
+		}
 		var names []string
 
 		for _, x := range m.Result.Tools {
