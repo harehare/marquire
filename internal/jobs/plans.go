@@ -10,28 +10,28 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-// Env is what a step may touch.
-type Env struct {
+// stepEnv is what a step may touch.
+type stepEnv struct {
 	Store store.Store
 	Prov  provision.Provisioner
 	Op    store.Operation
 	Now   func() time.Time
 }
 
-// Step is one unit of work. Do and Undo must be idempotent: after a crash or a lost lease the
+// opStep is one unit of work. Do and Undo must be idempotent: after a crash or a lost lease the
 // next worker re-runs the step it finds in the checkpoint.
-type Step struct {
+type opStep struct {
 	Name string
-	Do   func(ctx context.Context, e *Env) error
+	Do   func(ctx context.Context, e *stepEnv) error
 	// Undo reverses Do when the operation fails for good. nil means nothing to reverse.
-	Undo func(ctx context.Context, e *Env) error
+	Undo func(ctx context.Context, e *stepEnv) error
 }
 
-// Plan is an ordered list of steps plus what to record when the operation ends in failure.
-type Plan struct {
-	Steps []Step
+// opPlan is an ordered list of steps plus what to record when the operation ends in failure.
+type opPlan struct {
+	Steps []opStep
 	// OnFail runs once after compensation, before the operation is marked failed.
-	OnFail func(ctx context.Context, e *Env) error
+	OnFail func(ctx context.Context, e *stepEnv) error
 }
 
 func spec(d store.Database) provision.Spec {
@@ -45,7 +45,7 @@ func backupID(op store.Operation) string { return strings.TrimPrefix(op.Resource
 // converge applies the database's current desired state and records what was applied. The
 // generation is read once, so the recorded value is exactly what was applied; a change made
 // meanwhile leaves the database drifted and the reconciler schedules another run.
-func converge(ctx context.Context, e *Env) error {
+func converge(ctx context.Context, e *stepEnv) error {
 	d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
 	if err != nil {
 		return err
@@ -70,7 +70,7 @@ func converge(ctx context.Context, e *Env) error {
 
 // Active means serving; the generation it reports is what counts as observed. If the
 // user changed the spec meanwhile, the database is drifted and the reconciler follows up.
-var activate = Step{Name: "activate", Do: func(ctx context.Context, e *Env) error {
+var activate = opStep{Name: "activate", Do: func(ctx context.Context, e *stepEnv) error {
 	d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
 	if err != nil {
 		return err
@@ -87,7 +87,7 @@ var activate = Step{Name: "activate", Do: func(ctx context.Context, e *Env) erro
 // forget ends a database's deletion: its backups go with it, and setting deleted_at frees the
 // name for reuse. Each backup's artifact is removed by an operation of its own, so an agent that
 // cannot be reached does not hold up the deletion.
-func forget(ctx context.Context, e *Env) error {
+func forget(ctx context.Context, e *stepEnv) error {
 	return e.Store.Tx(ctx, func(tx store.Store) error {
 		at := e.Now()
 
@@ -131,11 +131,13 @@ func dropBackup(ctx context.Context, tx store.Store, b store.Backup, at time.Tim
 	return err
 }
 
-var plans = map[store.OperationType]Plan{
+// workerOperationPlans holds the steps for each type of operation. Worker.run looks one up by op.Type;
+// whoever creates an operation (the API, the reconciler, the scheduler) need not know them.
+var workerOperationPlans = map[store.OperationType]opPlan{
 	store.OpCreateDatabase: {
-		Steps: []Step{
+		Steps: []opStep{
 			{Name: "provision",
-				Do: func(ctx context.Context, e *Env) error {
+				Do: func(ctx context.Context, e *stepEnv) error {
 					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
 					if err != nil {
 						return err
@@ -143,18 +145,18 @@ var plans = map[store.OperationType]Plan{
 
 					return e.Prov.Ensure(ctx, spec(d))
 				},
-				Undo: func(ctx context.Context, e *Env) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
+				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
 			activate,
 		},
-		OnFail: func(ctx context.Context, e *Env) error {
+		OnFail: func(ctx context.Context, e *stepEnv) error {
 			return e.Store.SetDatabaseStatus(ctx, dbID(e.Op), store.DatabaseFailed, nil, nil, e.Now())
 		},
 	},
 	// A restore creates a new database from a backup of another; the source is never touched.
 	store.OpRestoreDatabase: {
-		Steps: []Step{
+		Steps: []opStep{
 			{Name: "restore",
-				Do: func(ctx context.Context, e *Env) error {
+				Do: func(ctx context.Context, e *stepEnv) error {
 					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
 					if err != nil {
 						return err
@@ -162,32 +164,32 @@ var plans = map[store.OperationType]Plan{
 
 					return e.Prov.Restore(ctx, spec(d), d.RestoredFromDatabase, d.RestoredFromBackup, d.RestoredToTime)
 				},
-				Undo: func(ctx context.Context, e *Env) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
+				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
 			activate,
 		},
-		OnFail: func(ctx context.Context, e *Env) error {
+		OnFail: func(ctx context.Context, e *stepEnv) error {
 			return e.Store.SetDatabaseStatus(ctx, dbID(e.Op), store.DatabaseFailed, nil, nil, e.Now())
 		},
 	},
 	// Removing a backup's artifact; its record is already gone, so this cannot be retried by hand.
 	store.OpDeleteBackup: {
-		Steps: []Step{{Name: "remove", Do: func(ctx context.Context, e *Env) error {
+		Steps: []opStep{{Name: "remove", Do: func(ctx context.Context, e *stepEnv) error {
 			return e.Prov.DeleteBackup(ctx, dbID(e.Op), backupID(e.Op))
 		}}},
 	},
 	store.OpUpdateDatabase: {
-		Steps: []Step{{Name: "apply", Do: converge}},
+		Steps: []opStep{{Name: "apply", Do: converge}},
 	},
 	store.OpDeleteDatabase: {
-		Steps: []Step{
-			{Name: "destroy", Do: func(ctx context.Context, e *Env) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
+		Steps: []opStep{
+			{Name: "destroy", Do: func(ctx context.Context, e *stepEnv) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
 			{Name: "forget", Do: forget},
 		},
 	},
 	store.OpCreateBackup: {
-		Steps: []Step{
+		Steps: []opStep{
 			{Name: "snapshot",
-				Do: func(ctx context.Context, e *Env) error {
+				Do: func(ctx context.Context, e *stepEnv) error {
 					n, err := e.Prov.Backup(ctx, dbID(e.Op), backupID(e.Op))
 					if err != nil {
 						return err
@@ -195,11 +197,11 @@ var plans = map[store.OperationType]Plan{
 
 					return e.Store.SetBackupStatus(ctx, e.Op.OrgID, backupID(e.Op), store.BackupAvailable, n)
 				},
-				Undo: func(ctx context.Context, e *Env) error {
+				Undo: func(ctx context.Context, e *stepEnv) error {
 					return e.Prov.DeleteBackup(ctx, dbID(e.Op), backupID(e.Op))
 				}},
 		},
-		OnFail: func(ctx context.Context, e *Env) error {
+		OnFail: func(ctx context.Context, e *stepEnv) error {
 			return e.Store.SetBackupStatus(ctx, e.Op.OrgID, backupID(e.Op), store.BackupFailed, 0)
 		},
 	},

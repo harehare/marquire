@@ -35,7 +35,7 @@ type Worker struct {
 	Tel *telemetry.Telemetry
 
 	Lease       time.Duration // how long a claim is valid without a heartbeat
-	MaxAttempts int           // forward attempts before compensating; compensation gets twice this in total
+	MaxAttempts int           // forward attempts before compensating; in total, undo gets twice this and OnFail three times
 	BackoffBase time.Duration
 	BackoffMax  time.Duration
 }
@@ -101,7 +101,7 @@ func errJSON(step string, attempt int, err error) json.RawMessage {
 }
 
 func (w *Worker) run(parent context.Context, op store.Operation) error {
-	plan, ok := plans[op.Type]
+	plan, ok := workerOperationPlans[op.Type]
 	if !ok {
 		return w.finish(parent, op, store.OperationFailed,
 			errJSON("", op.Attempt, fmt.Errorf("unknown operation type %q", op.Type)))
@@ -139,7 +139,7 @@ func (w *Worker) run(parent context.Context, op store.Operation) error {
 		}
 	}()
 
-	env := &Env{Store: w.Store, Prov: w.Prov, Op: op, Now: w.Now}
+	env := &stepEnv{Store: w.Store, Prov: w.Prov, Op: op, Now: w.Now}
 	n := len(plan.Steps)
 	cause := op.Error
 
@@ -168,7 +168,7 @@ func (w *Worker) run(parent context.Context, op store.Operation) error {
 
 		return store.ErrLeaseLost
 	}
-	runStep := func(name string, f func(context.Context, *Env) error) (err error) {
+	runStep := func(name string, f func(context.Context, *stepEnv) error) (err error) {
 		sctx, sp := w.Tel.Tracer.Start(ctx, "step "+name)
 
 		defer func() {
@@ -259,25 +259,39 @@ func (w *Worker) run(parent context.Context, op store.Operation) error {
 	return fail(w.finishFailed(ctx, op, env, plan, -1, cause, nil))
 }
 
-func (w *Worker) finishFailed(ctx context.Context, op store.Operation, env *Env, plan Plan, at int, cause json.RawMessage, undoErr error) error {
+func (w *Worker) finishFailed(ctx context.Context, op store.Operation, env *stepEnv, plan opPlan, at int, cause json.RawMessage, undoErr error) error {
 	if at >= 0 {
-		var m map[string]any
-
-		_ = json.Unmarshal(cause, &m)
-		if m == nil {
-			m = map[string]any{}
-		}
-		m["cleanup_failed"] = undoErr.Error()
-		cause, _ = json.Marshal(m)
+		cause = withDetail(cause, "cleanup_failed", undoErr)
 	}
 
 	if plan.OnFail != nil {
 		if err := plan.OnFail(ctx, env); err != nil {
-			return w.retry(ctx, op, cause)
+			// The limit is above the one for undo, so OnFail is still retried after undo gave up.
+			if op.Attempt < 3*w.MaxAttempts {
+				w.Log.WarnContext(ctx, "recording the failure failed; will retry", "operation", op.ID, "attempt", op.Attempt, "error", err)
+				return w.retry(ctx, op, cause)
+			}
+			// Ending the operation lets later ones on the same target run.
+			w.Log.ErrorContext(ctx, "recording the failure failed; manual cleanup needed", "operation", op.ID, "error", err)
+			cause = withDetail(cause, "on_fail_failed", err)
 		}
 	}
 
 	return w.finish(ctx, op, store.OperationFailed, cause)
+}
+
+// withDetail adds err to the operation's error under key.
+func withDetail(cause json.RawMessage, key string, err error) json.RawMessage {
+	var m map[string]any
+
+	_ = json.Unmarshal(cause, &m)
+	if m == nil {
+		m = map[string]any{}
+	}
+	m[key] = err.Error()
+	b, _ := json.Marshal(m)
+
+	return b
 }
 
 // finish ends the operation and records how long it took from the request.

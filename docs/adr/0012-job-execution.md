@@ -12,7 +12,7 @@ The API only writes the desired state and an operation in one transaction. Worke
 
 ## Failure handling
 - Transient failures: exponential backoff with jitter (half to full, capped). When `attempt` reaches `MaxAttempts` (5), or the error wraps `ErrPermanent`, compensation starts.
-- **Compensation**: from the failed step back to the first, run each step's `Undo` in reverse, record `OnFail` (for example, set the database to `failed`) and mark the operation `failed`. Compensation is retried too (up to `2 × MaxAttempts` in total). If something still cannot be removed, the error gets `cleanup_failed` and the operation is `failed`. **An operator cleans up what is left.**
+- **Compensation**: from the failed step back to the first, run each step's `Undo` in reverse, record `OnFail` (for example, set the database to `failed`) and mark the operation `failed`. Compensation is retried too (up to `2 × MaxAttempts` in total). If something still cannot be removed, the error gets `cleanup_failed` and the operation is `failed`. `OnFail` is retried up to `3 × MaxAttempts` in total; after that the error gets `on_fail_failed` and the operation is `failed` anyway, so that it does not block later operations on the same target. The database or backup may then keep its old state. **An operator cleans up what is left.**
 - A crash during compensation resumes from where it stopped, because `phase=compensate` and `step_index` are kept.
 - A panic counts as a transient failure. An unknown operation kind fails at once (it is never looped).
 - On a termination signal the running step stops, nothing is written, and the operation resumes after its lease expires.

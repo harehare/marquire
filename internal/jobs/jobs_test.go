@@ -265,6 +265,35 @@ func TestUndoFailureIsRetriedThenReportedAsLeak(t *testing.T) {
 	}
 }
 
+// noStatus is a store that cannot record that a database failed.
+type noStatus struct{ store.Store }
+
+func (noStatus) SetDatabaseStatus(context.Context, string, store.DatabaseState, *int64, *time.Time, time.Time) error {
+	return errors.New("status write refused")
+}
+
+func TestOnFailIsRetriedOnlySoOften(t *testing.T) {
+	e := newEnv(t)
+	_, op := e.database("docs")
+	e.prov.Inject("Ensure", fmt.Errorf("bad spec: %w", provision.ErrPermanent))
+	w := e.worker("w1")
+	w.Store = noStatus{e.st}
+
+	for i := 0; i < 20 && e.get(op).State != "failed"; i++ {
+		e.drain(w)
+		e.clk.Add(time.Hour)
+	}
+
+	got := e.get(op)
+	if got.State != "failed" || !contains(string(got.Error), "on_fail_failed") || !contains(string(got.Error), "bad spec") {
+		t.Fatalf("operation: %+v %s", got, got.Error)
+	}
+
+	if got.Attempt != 12 { // three times MaxAttempts
+		t.Fatalf("attempt: %d", got.Attempt)
+	}
+}
+
 func TestCrashResumesFromTheCheckpoint(t *testing.T) {
 	e := newEnv(t)
 	d, op := e.database("docs")
