@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/harehare/marquire/internal/store"
@@ -129,25 +130,22 @@ func CancelMove(ctx context.Context, st store.Store, databaseID string, now time
 	return auditOperator(ctx, st, in, store.AuditDatabaseMove, "cancelled; stays on agent "+in.AgentID, now)
 }
 
-// pickAgent chooses who receives a database: the one asked for, or the one with the most room.
+// pickAgent is who receives a database: the one asked for, or the one a new one would go to.
 func pickAgent(agents []store.Agent, from, to string, now time.Time) (string, error) {
-	var best *store.Agent
-
-	for i, a := range agents {
-		usable := a.ID != from && !store.LostAgent(agents, a.ID, now) && (a.MaxDatabases == 0 || a.Databases < a.MaxDatabases)
-		if usable && (to == "" || a.ID == to) && (best == nil || a.FreeBytes > best.FreeBytes) {
-			best = &agents[i]
+	if to == "" {
+		if best := store.Place(agents, from, now); best != "" {
+			return best, nil
 		}
+
+		return "", errors.New("no other agent is in touch and has room")
 	}
 
-	switch {
-	case best == nil && to == "":
-		return "", errors.New("no other agent is in touch and has room")
-	case best == nil:
+	only := slices.DeleteFunc(slices.Clone(agents), func(a store.Agent) bool { return a.ID != to })
+	if store.Place(only, from, now) == "" {
 		return "", fmt.Errorf("agent %s cannot take it: it must be another one, in touch and with room", to)
 	}
 
-	return best.ID, nil
+	return to, nil
 }
 
 func changedMeanwhile(err error) error {

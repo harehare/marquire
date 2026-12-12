@@ -267,3 +267,48 @@ func TestOnlyTheOwningAgentCanReportAnOpAndTheReportIsChecked(t *testing.T) {
 		t.Fatalf("a bad report changed the op: %+v", got)
 	}
 }
+
+// New databases are offered to one agent each, spread by free disk; one left unclaimed is soon
+// offered to everyone.
+func TestNewDatabasesAreOfferedByRoom(t *testing.T) {
+	st, _, c := setup(t, "secret")
+	now := time.Now()
+
+	for id, free := range map[string]int64{"small": 10 << 30, "big": 30 << 30} {
+		if err := st.TouchAgent(ctx, id, now); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := st.SetAgentCapacity(ctx, id, free, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for range 4 {
+		put(t, st)
+	}
+	offered := func(agent string) int {
+		t.Helper()
+		items, _, _, err := c.List(ctx, agent, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return len(items)
+	}
+
+	if big, small := offered("big"), offered("small"); big != 3 || small != 1 {
+		t.Fatalf("big %d, small %d", big, small)
+	}
+	old := put(t, st)
+	old.CreatedAt = now.Add(-time.Hour)
+	old.DatabaseID = ids.New()
+
+	if err := st.PutInstance(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	// The one nobody took in time is shown to both.
+	if total := offered("big") + offered("small"); total != 7 {
+		t.Fatalf("offered %d times in all", total)
+	}
+}

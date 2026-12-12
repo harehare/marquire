@@ -60,7 +60,7 @@ Operations are rows in the control plane's store. Workers claim them with `FOR U
 
 ## 6. Agents
 
-Agents pull. They long-poll for a work list, claim instances, start `mq-db serve` on a free port, and report their state, size and any requested one-off operations (backup, restore, delete). Mutual TLS plus a shared token protects the agent API; the certificate name is the agent's name, and an agent is sent the keys of the databases it has claimed, no others. An agent on another host serves mq-db over TLS, which the gateway verifies ([ADR-0005](adr/0005-agent-pull.md), [ADR-0013](adr/0013-agent-and-data-plane.md), [ADR-0017](adr/0017-resilience.md), [ADR-0019](adr/0019-agent-operations.md)).
+Agents pull. They long-poll for a work list, claim instances (a new one is offered to the agent with the most free disk for each database it holds), start `mq-db serve` on a free port, and report their state, size and any requested one-off operations (backup, restore, delete). Mutual TLS plus a shared token protects the agent API; the certificate name is the agent's name, and an agent is sent the keys of the databases it has claimed, no others. An agent on another host serves mq-db over TLS, which the gateway verifies ([ADR-0005](adr/0005-agent-pull.md), [ADR-0013](adr/0013-agent-and-data-plane.md), [ADR-0017](adr/0017-resilience.md), [ADR-0019](adr/0019-agent-operations.md)).
 
 ## 7. Security model
 

@@ -205,6 +205,10 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 	if err != nil {
 		return List{}, "", err
 	}
+
+	if rows, err = s.offered(ctx, agent, rows); err != nil {
+		return List{}, "", err
+	}
 	out := List{Instances: []Instance{}}
 
 	for _, in := range rows {

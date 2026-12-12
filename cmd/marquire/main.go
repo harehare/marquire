@@ -548,7 +548,7 @@ func operatorCmd(args []string) error {
 	fs := flag.NewFlagSet("operator "+args[0], flag.ExitOnError)
 	s := settingsFlags(fs)
 	fs.StringVar(&s.DBURL, "db", s.DBURL, "database URL (default: sqlite in the data directory)")
-	agentID := fs.String("agent", "", "move, takeover: the agent to give the database to (default: the one with the most room)")
+	agentID := fs.String("agent", "", "move, takeover: the agent to give the database to (default: chosen by free disk and databases held)")
 	force := fs.Bool("force", false, "takeover: even though its agent is still in touch")
 	cancel := fs.Bool("cancel", false, "move: call off a move that has not happened yet")
 	_ = fs.Parse(args[2:])
