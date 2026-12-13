@@ -44,7 +44,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	r := &rig{t: t, st: st, org: store.Org{ID: ids.New(), Name: "acme", Plan: "free", CreatedAt: t0}}
+	r := &rig{t: t, st: st, org: store.Org{ID: ids.NewOrgID(), Name: "acme", Plan: "free", CreatedAt: t0}}
 	r.now.Store(t0.UnixMicro())
 	u := store.User{ID: ids.New(), Email: "a@example.com", PasswordHash: "x", CreatedAt: t0}
 	must(t, st.CreateUser(ctx, u))

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"crypto/sha256"
+	"github.com/harehare/marquire/internal/ids"
 	"sync"
 	"time"
 
@@ -32,7 +33,7 @@ type memory struct {
 	mu      sync.Mutex
 	callers map[[32]byte]memCaller
 	dbs     map[string]memDB
-	insts   map[string]memInst
+	insts   map[ids.DatabaseID]memInst
 }
 
 type memCaller struct {
@@ -49,7 +50,7 @@ type memInst struct {
 }
 
 func newMemory() *memory {
-	return &memory{callers: map[[32]byte]memCaller{}, dbs: map[string]memDB{}, insts: map[string]memInst{}}
+	return &memory{callers: map[[32]byte]memCaller{}, dbs: map[string]memDB{}, insts: map[ids.DatabaseID]memInst{}}
 }
 
 func tokenKey(authorization string) [32]byte { return sha256.Sum256([]byte(authorization)) }
@@ -72,16 +73,16 @@ func (m *memory) caller(authz string, now time.Time, maxAge time.Duration) (Call
 	return e.c, ok && now.Sub(e.at) < maxAge
 }
 
-func (m *memory) putDB(org string, d store.Database, now time.Time) {
+func (m *memory) putDB(org ids.OrgID, d store.Database, now time.Time) {
 	m.mu.Lock()
-	m.dbs[org+"/"+d.ID] = memDB{d, now}
+	m.dbs[string(org)+"/"+string(d.ID)] = memDB{d, now}
 	m.mu.Unlock()
 }
 
-func (m *memory) db(org, id string, now time.Time, maxAge time.Duration) (store.Database, bool) {
+func (m *memory) db(org ids.OrgID, id ids.DatabaseID, now time.Time, maxAge time.Duration) (store.Database, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e, ok := m.dbs[org+"/"+id]
+	e, ok := m.dbs[string(org)+"/"+string(id)]
 
 	return e.d, ok && now.Sub(e.at) < maxAge
 }
@@ -92,7 +93,7 @@ func (m *memory) putInst(i store.Instance, now time.Time) {
 	m.mu.Unlock()
 }
 
-func (m *memory) inst(id string, now time.Time, maxAge time.Duration) (store.Instance, bool) {
+func (m *memory) inst(id ids.DatabaseID, now time.Time, maxAge time.Duration) (store.Instance, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.insts[id]
@@ -100,7 +101,7 @@ func (m *memory) inst(id string, now time.Time, maxAge time.Duration) (store.Ins
 	return e.i, ok && now.Sub(e.at) < maxAge
 }
 
-func (m *memory) forget(id string) {
+func (m *memory) forget(id ids.DatabaseID) {
 	m.mu.Lock()
 	delete(m.insts, id)
 	m.mu.Unlock()
@@ -134,12 +135,12 @@ type breaker struct {
 
 type breakers struct {
 	mu sync.Mutex
-	m  map[string]*breaker
+	m  map[ids.DatabaseID]*breaker
 }
 
 // allow reports whether a request may go to the instance. A request that is allowed while the
 // circuit was open is the trial; its result decides whether the circuit closes.
-func (b *breakers) allow(id string, now time.Time, threshold int) bool {
+func (b *breakers) allow(id ids.DatabaseID, now time.Time, threshold int) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -156,12 +157,12 @@ func (b *breakers) allow(id string, now time.Time, threshold int) bool {
 	return true
 }
 
-func (b *breakers) record(id string, ok bool, now time.Time, threshold int, openFor time.Duration) {
+func (b *breakers) record(id ids.DatabaseID, ok bool, now time.Time, threshold int, openFor time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	if b.m == nil {
-		b.m = map[string]*breaker{}
+		b.m = map[ids.DatabaseID]*breaker{}
 	}
 
 	c := b.m[id]

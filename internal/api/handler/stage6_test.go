@@ -12,7 +12,7 @@ import (
 )
 
 // readyBackup records a backup of a database in the given state, as a finished job would.
-func (e *env) readyBackup(u user, dbID, state string) string {
+func (e *env) readyBackup(u user, dbID ids.DatabaseID, state string) string {
 	e.t.Helper()
 
 	b := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: dbID, Kind: "manual", State: store.BackupState(state), Bytes: 10, CreatedAt: time.Now()}
@@ -96,16 +96,16 @@ func TestBackupPolicy(t *testing.T) {
 func TestMaintenanceWindow(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
-	path := "/orgs/" + u.OrgID + "/maintenance-window"
+	path := "/orgs/" + string(u.OrgID) + "/maintenance-window"
 
-	problem(t, e.do("GET", path, u.Token, nil), 404, "not-found")
+	problem(t, e.do("GET", string(path), u.Token, nil), 404, "not-found")
 
 	body := map[string]any{"days": []string{"sat", "sun"}, "start": "02:30", "duration_minutes": 90}
-	if r := e.do("PUT", path, u.Token, body); r.Status != 200 {
+	if r := e.do("PUT", string(path), u.Token, body); r.Status != 200 {
 		t.Fatalf("%d %s", r.Status, r.Body)
 	}
 	var w gen.MaintenanceWindow
-	e.do("GET", path, u.Token, nil).decode(t, &w)
+	e.do("GET", string(path), u.Token, nil).decode(t, &w)
 
 	if len(w.Days) != 2 || w.Days[0] != gen.Sun || w.Days[1] != gen.Sat || w.Start != "02:30" || w.DurationMinutes != 90 {
 		t.Fatalf("%+v", w)
@@ -123,25 +123,25 @@ func TestMaintenanceWindow(t *testing.T) {
 		"unknown day":      {"days": []string{"funday"}, "start": "02:00", "duration_minutes": 60},
 		"duplicate day":    {"days": []string{"mon", "mon"}, "start": "02:00", "duration_minutes": 60},
 	} {
-		if r := e.do("PUT", path, u.Token, bad); r.Status != 400 && r.Status != 422 {
+		if r := e.do("PUT", string(path), u.Token, bad); r.Status != 400 && r.Status != 422 {
 			t.Errorf("%s: status %d", name, r.Status)
 		}
 	}
 
 	other := e.verifiedUser("b@example.com")
-	if r := e.do("GET", path, other.Token, nil); r.Status != 403 && r.Status != 404 {
+	if r := e.do("GET", string(path), other.Token, nil); r.Status != 403 && r.Status != 404 {
 		t.Fatalf("another organization read the window: %d", r.Status)
 	}
 
-	if r := e.do("PUT", path, other.Token, body); r.Status != 403 && r.Status != 404 {
+	if r := e.do("PUT", string(path), other.Token, body); r.Status != 403 && r.Status != 404 {
 		t.Fatalf("another organization set the window: %d", r.Status)
 	}
 
-	if r := e.do("DELETE", path, u.Token, nil); r.Status != 204 {
+	if r := e.do("DELETE", string(path), u.Token, nil); r.Status != 204 {
 		t.Fatalf("%d", r.Status)
 	}
-	problem(t, e.do("GET", path, u.Token, nil), 404, "not-found")
-	problem(t, e.do("DELETE", path, u.Token, nil), 404, "not-found")
+	problem(t, e.do("GET", string(path), u.Token, nil), 404, "not-found")
+	problem(t, e.do("DELETE", string(path), u.Token, nil), 404, "not-found")
 
 	if a := e.auditActions(); !strings.Contains(a, "maintenance_window.set") || !strings.Contains(a, "maintenance_window.delete") {
 		t.Fatalf("not audited: %s", a)
@@ -152,11 +152,11 @@ func TestRestoreCreatesANewDatabaseFromABackup(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
 	src, _ := e.createDB(u.Token, "docs")
-	ready := e.readyBackup(u, src, "available")
-	pending := e.readyBackup(u, src, "pending")
-	failed := e.readyBackup(u, src, "failed")
+	ready := e.readyBackup(u, ids.DatabaseID(src), "available")
+	pending := e.readyBackup(u, ids.DatabaseID(src), "pending")
+	failed := e.readyBackup(u, ids.DatabaseID(src), "failed")
 	otherDB, _ := e.createDB(u.Token, "other")
-	foreign := e.readyBackup(u, otherDB, "available")
+	foreign := e.readyBackup(u, ids.DatabaseID(otherDB), "available")
 	restore := func(backup, name string, hdr ...string) resp {
 		return e.do("POST", "/databases/"+src+"/restore", u.Token, map[string]any{"backup_id": backup, "name": name}, append([]string{"Idempotency-Key", key()}, hdr...)...)
 	}
@@ -215,7 +215,7 @@ func TestDeletingABackupQueuesRemovalOfWhatItStored(t *testing.T) {
 	u := e.verifiedUser("a@example.com")
 	id, _ := e.createDB(u.Token, "docs")
 
-	b := e.readyBackup(u, id, "available")
+	b := e.readyBackup(u, ids.DatabaseID(id), "available")
 	if r := e.do("DELETE", "/backups/"+b, u.Token, nil); r.Status != 204 {
 		t.Fatalf("%d", r.Status)
 	}
@@ -241,7 +241,7 @@ func TestRestoreRejectsATakenName(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
 	id, _ := e.createDB(u.Token, "docs")
-	b := e.readyBackup(u, id, "available")
+	b := e.readyBackup(u, ids.DatabaseID(id), "available")
 	problem(t, e.do("POST", "/databases/"+id+"/restore", u.Token, map[string]any{"backup_id": b, "name": "docs"}, "Idempotency-Key", key()), 409, "conflict")
 }
 
@@ -271,7 +271,7 @@ func TestUsageReportAndOrgUsage(t *testing.T) {
 	id2, _ := e.createDB(u.Token, "other")
 	now := e.store // the harness clock is 2026-01-01
 	add := func(db, day string, q, er, b, s int64) {
-		if err := now.AddUsage(context.Background(), []store.UsageRow{{OrgID: u.OrgID, DatabaseID: db, Day: day, Queries: q, Errors: er, BytesOut: b, RunningSeconds: s}}); err != nil {
+		if err := now.AddUsage(context.Background(), []store.UsageRow{{OrgID: u.OrgID, DatabaseID: ids.DatabaseID(db), Day: day, Queries: q, Errors: er, BytesOut: b, RunningSeconds: s}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -328,7 +328,7 @@ func TestUsageReportAndOrgUsage(t *testing.T) {
 
 	// The org page shows the month's queries and the allowance.
 	var org gen.Org
-	e.do("GET", "/orgs/"+u.OrgID, u.Token, nil).decode(t, &org)
+	e.do("GET", "/orgs/"+string(u.OrgID), u.Token, nil).decode(t, &org)
 
 	if org.Usage.QueriesThisMonth != 17 || org.Limits.MaxQueriesPerMonth != 10000 {
 		t.Fatalf("%+v %+v", org.Usage, org.Limits)
@@ -342,7 +342,7 @@ func TestRestoreToATimeIsValidatedStoredAndShown(t *testing.T) {
 	// The test clock stands at 2026-01-01T00:00:05Z; the backup was taken just before.
 	made := time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)
 
-	b := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src, Kind: "manual", State: "available", Bytes: 10, CreatedAt: made}
+	b := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: ids.DatabaseID(src), Kind: "manual", State: "available", Bytes: 10, CreatedAt: made}
 	if err := e.store.CreateBackup(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestRestoreToATimeIsValidatedStoredAndShown(t *testing.T) {
 		t.Fatalf("the time was not kept: %+v", d.RestoredFrom)
 	}
 
-	got, _ := e.store.GetDatabaseAny(context.Background(), d.Id)
+	got, _ := e.store.GetDatabaseAny(context.Background(), ids.DatabaseID(d.Id))
 	if got.RestoredToTime != at.Format("2006-01-02T15:04:05.000Z") {
 		t.Fatalf("stored as %q", got.RestoredToTime)
 	}
@@ -394,7 +394,7 @@ func TestBackupExportNeedsAnAgentAndTheOwner(t *testing.T) {
 	alice := e.verifiedUser("alice@example.com")
 	mallory := e.verifiedUser("mallory@example.com")
 	id, _ := e.createDB(alice.Token, "docs")
-	bid := e.readyBackup(alice, id, "available")
+	bid := e.readyBackup(alice, ids.DatabaseID(id), "available")
 
 	problem(t, e.do("POST", "/backups/"+bid+"/export", alice.Token, nil), 409, "conflict")
 	problem(t, e.do("POST", "/backups/"+bid+"/export", mallory.Token, nil), 404, "not-found")
@@ -408,7 +408,7 @@ func TestBackupsCountAgainstTheStorageLimit(t *testing.T) {
 	u := e.verifiedUser("a@example.com")
 	src, _ := e.createDB(u.Token, "docs")
 
-	b := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src, Kind: "manual", State: "available", Bytes: 60_000_000, CreatedAt: time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)}
+	b := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: ids.DatabaseID(src), Kind: "manual", State: "available", Bytes: 60_000_000, CreatedAt: time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)}
 	if err := e.store.CreateBackup(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}

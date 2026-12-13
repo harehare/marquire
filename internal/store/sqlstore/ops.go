@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 
 	"github.com/harehare/marquire/internal/store"
@@ -39,7 +40,7 @@ func (s *Store) PutOp(ctx context.Context, op store.InstanceOp) (store.InstanceO
 	return s.GetOp(ctx, op.Kind, op.DatabaseID, op.BackupID)
 }
 
-func (s *Store) GetOp(ctx context.Context, kind store.InstanceOpKind, databaseID, backupID string) (store.InstanceOp, error) {
+func (s *Store) GetOp(ctx context.Context, kind store.InstanceOpKind, databaseID ids.DatabaseID, backupID string) (store.InstanceOp, error) {
 	return scanOp(s.queryRow(ctx, `SELECT `+iopCols+` FROM instance_ops WHERE kind = ? AND database_id = ? AND backup_id = ?`, kind, databaseID, backupID))
 }
 
@@ -70,12 +71,12 @@ func (s *Store) ReportOp(ctx context.Context, id, agentID string, state store.In
 	return store.ErrConflict
 }
 
-func (s *Store) DeleteBackupOps(ctx context.Context, databaseID, backupID string) error {
+func (s *Store) DeleteBackupOps(ctx context.Context, databaseID ids.DatabaseID, backupID string) error {
 	_, err := s.execChange(ctx, `DELETE FROM instance_ops WHERE kind IN ('backup', 'delete_backup', 'export') AND database_id = ? AND backup_id = ?`, databaseID, backupID)
 	return err
 }
 
-func (s *Store) DeleteOp(ctx context.Context, kind store.InstanceOpKind, databaseID, backupID string) error {
+func (s *Store) DeleteOp(ctx context.Context, kind store.InstanceOpKind, databaseID ids.DatabaseID, backupID string) error {
 	_, err := s.execChange(ctx, `DELETE FROM instance_ops WHERE kind = ? AND database_id = ? AND backup_id = ?`, kind, databaseID, backupID)
 	return err
 }

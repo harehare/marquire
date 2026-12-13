@@ -63,8 +63,8 @@ func adminCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("%+v %v %v", p2, next, err)
 			}
 
-			seen := map[string]bool{p1[0].ID: true, p1[1].ID: true, p2[0].ID: true}
-			if !seen[a.ID] || !seen[b.ID] || !seen[c.ID] {
+			seen := map[string]bool{string(p1[0].ID): true, string(p1[1].ID): true, string(p2[0].ID): true}
+			if !seen[string(a.ID)] || !seen[string(b.ID)] || !seen[string(c.ID)] {
 				t.Fatalf("missing an organization: %v", seen)
 			}
 

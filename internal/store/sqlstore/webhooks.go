@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"github.com/harehare/marquire/internal/ids"
 	"strings"
 	"time"
 
@@ -32,16 +33,16 @@ func (s *Store) CreateWebhook(ctx context.Context, w store.Webhook) error {
 	return err
 }
 
-func (s *Store) GetWebhook(ctx context.Context, orgID, id string) (store.Webhook, error) {
+func (s *Store) GetWebhook(ctx context.Context, orgID ids.OrgID, id string) (store.Webhook, error) {
 	return scanWebhook(s.queryRow(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE org_id = ? AND id = ?`, orgID, id))
 }
 
-func (s *Store) ListWebhooks(ctx context.Context, orgID string, p store.Page) ([]store.Webhook, *store.Cursor, error) {
+func (s *Store) ListWebhooks(ctx context.Context, orgID ids.OrgID, p store.Page) ([]store.Webhook, *store.Cursor, error) {
 	q, args := keyset(`SELECT `+webhookCols+` FROM webhooks WHERE org_id = ?`, []any{orgID}, p, "created_at", "id")
 	return list(s, ctx, q, args, p.Size, scanWebhook, func(w store.Webhook) store.Cursor { return store.Cursor{CreatedAt: w.CreatedAt, ID: w.ID} })
 }
 
-func (s *Store) ListEnabledWebhooks(ctx context.Context, orgID string) ([]store.Webhook, error) {
+func (s *Store) ListEnabledWebhooks(ctx context.Context, orgID ids.OrgID) ([]store.Webhook, error) {
 	rows, err := s.query(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE org_id = ? AND enabled ORDER BY created_at, id`, orgID)
 	if err != nil {
 		return nil, err
@@ -55,7 +56,7 @@ func (s *Store) UpdateWebhook(ctx context.Context, w store.Webhook) error {
 		w.URL, w.Description, strings.Join(w.Events, ","), w.Enabled, w.OrgID, w.ID)
 }
 
-func (s *Store) DeleteWebhook(ctx context.Context, orgID, id string) error {
+func (s *Store) DeleteWebhook(ctx context.Context, orgID ids.OrgID, id string) error {
 	return s.Tx(ctx, func(tx store.Store) error {
 		t := tx.(*Store)
 		if _, err := t.GetWebhook(ctx, orgID, id); err != nil {
@@ -70,7 +71,7 @@ func (s *Store) DeleteWebhook(ctx context.Context, orgID, id string) error {
 	})
 }
 
-func (s *Store) CountWebhooks(ctx context.Context, orgID string) (int, error) {
+func (s *Store) CountWebhooks(ctx context.Context, orgID ids.OrgID) (int, error) {
 	return s.count(ctx, `SELECT count(*) FROM webhooks WHERE org_id = ?`, orgID)
 }
 
@@ -97,7 +98,7 @@ func (s *Store) CreateDelivery(ctx context.Context, d store.Delivery) error {
 }
 
 // ListDeliveries pages newest first. The cursor's ID is the delivery id, which is time-ordered (UUIDv7).
-func (s *Store) ListDeliveries(ctx context.Context, orgID, webhookID string, p store.Page) ([]store.Delivery, *store.Cursor, error) {
+func (s *Store) ListDeliveries(ctx context.Context, orgID ids.OrgID, webhookID string, p store.Page) ([]store.Delivery, *store.Cursor, error) {
 	q := `SELECT ` + deliveryCols + ` FROM webhook_deliveries WHERE org_id = ? AND webhook_id = ?`
 	args := []any{orgID, webhookID}
 

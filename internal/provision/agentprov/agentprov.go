@@ -80,7 +80,7 @@ func (p *Provisioner) Ensure(ctx context.Context, s provision.Spec) error {
 
 // Ready waits for the agent to report the spec applied and the instance serving (or stopped on
 // purpose, which is how an idle database looks).
-func (p *Provisioner) Ready(ctx context.Context, id string, generation int64) (int64, error) {
+func (p *Provisioner) Ready(ctx context.Context, id ids.DatabaseID, generation int64) (int64, error) {
 	var last store.Instance
 
 	err := p.wait(ctx, func() (bool, error) {
@@ -117,7 +117,7 @@ func (p *Provisioner) notReady(in store.Instance, generation int64) error {
 }
 
 // Destroy asks the agent to remove the instance and waits until it has.
-func (p *Provisioner) Destroy(ctx context.Context, id string) error {
+func (p *Provisioner) Destroy(ctx context.Context, id ids.DatabaseID) error {
 	err := p.Store.SetInstanceRun(ctx, id, store.RunAbsent, p.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -208,7 +208,7 @@ func (p *Provisioner) runOp(ctx context.Context, op store.InstanceOp) (store.Ins
 	return got, nil
 }
 
-func (p *Provisioner) Backup(ctx context.Context, dbID, backupID string) (int64, error) {
+func (p *Provisioner) Backup(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, error) {
 	in, err := p.Store.GetInstance(ctx, dbID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -223,7 +223,7 @@ func (p *Provisioner) Backup(ctx context.Context, dbID, backupID string) (int64,
 	return op.Bytes, err
 }
 
-func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB, backupID, toTime string) error {
+func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB ids.DatabaseID, backupID, toTime string) error {
 	src, err := p.Store.GetOp(ctx, store.InstanceBackup, srcDB, backupID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -254,7 +254,7 @@ func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB, back
 	return nil
 }
 
-func (p *Provisioner) DeleteBackup(ctx context.Context, dbID, backupID string) error {
+func (p *Provisioner) DeleteBackup(ctx context.Context, dbID ids.DatabaseID, backupID string) error {
 	b, err := p.Store.GetOp(ctx, store.InstanceBackup, dbID, backupID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/store"
@@ -30,7 +31,7 @@ func (s *Server) RotateDatabaseKey(ctx context.Context, req gen.RotateDatabaseKe
 	}
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
-		d, err := tx.GetDatabase(ctx, p.OrgID, req.Id)
+		d, err := tx.GetDatabase(ctx, p.OrgID, ids.DatabaseID(req.Id))
 		if err == store.ErrNotFound {
 			return errNotFound("database")
 		}
@@ -53,7 +54,7 @@ func (s *Server) RotateDatabaseKey(ctx context.Context, req gen.RotateDatabaseKe
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseRotateKey, "databases/"+d.ID, fmt.Sprintf("revoke_previous %t", revoke))
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseRotateKey, d.ID.Resource(), fmt.Sprintf("revoke_previous %t", revoke))
 	})
 	if err != nil {
 		return nil, err

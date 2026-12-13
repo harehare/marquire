@@ -4,6 +4,7 @@ package handler
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -95,7 +96,7 @@ func (s *Server) GetIpAllowlist(ctx context.Context, req gen.GetIpAllowlistReque
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -113,7 +114,7 @@ func (s *Server) SetIpAllowlist(ctx context.Context, req gen.SetIpAllowlistReque
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -141,7 +142,7 @@ func (s *Server) SetIpAllowlist(ctx context.Context, req gen.SetIpAllowlistReque
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditOrgIPAllowlist, "orgs/"+p.OrgID, "allowed "+strings.Join(list, " "))
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditOrgIPAllowlist, p.OrgID.Resource(), "allowed "+strings.Join(list, " "))
 	})
 	if err != nil {
 		return nil, err

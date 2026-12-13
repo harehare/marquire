@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"io"
 	"net/http"
 	"path"
@@ -116,7 +117,7 @@ func isMarkdown(p string) bool {
 // file in it into the database as a document, keeping its path. A single failing file does not
 // stop the others. Query parameters: strip (leading directories to drop, such as the folder a
 // repository archive wraps everything in) and prefix (put in front of every path).
-func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID string, t target) (failed bool) {
+func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID ids.OrgID, t target) (failed bool) {
 	strip, prefix := 0, r.URL.Query().Get("prefix")
 	if v := r.URL.Query().Get("strip"); v != "" {
 		n, err := strconv.Atoi(v)

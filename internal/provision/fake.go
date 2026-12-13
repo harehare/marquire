@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,20 +67,20 @@ func (f *Fake) enter(op string) error {
 }
 
 // Exists reports whether a database is provisioned.
-func (f *Fake) Exists(id string) bool {
-	_, err := os.Stat(filepath.Join(f.root, id, "spec.json"))
+func (f *Fake) Exists(id ids.DatabaseID) bool {
+	_, err := os.Stat(filepath.Join(f.root, string(id), "spec.json"))
 	return err == nil
 }
 
 // HasBackup reports whether a backup exists.
-func (f *Fake) HasBackup(dbID, backupID string) bool {
-	_, err := os.Stat(filepath.Join(f.root, dbID, "backups", backupID+".json"))
+func (f *Fake) HasBackup(dbID ids.DatabaseID, backupID string) bool {
+	_, err := os.Stat(filepath.Join(f.root, string(dbID), "backups", backupID+".json"))
 	return err == nil
 }
 
 // Applied returns the generation last applied to a database, or 0.
-func (f *Fake) Applied(id string) int64 {
-	b, err := os.ReadFile(filepath.Join(f.root, id, "spec.json"))
+func (f *Fake) Applied(id ids.DatabaseID) int64 {
+	b, err := os.ReadFile(filepath.Join(f.root, string(id), "spec.json"))
 	if err != nil {
 		return 0
 	}
@@ -94,7 +95,7 @@ func (f *Fake) Ensure(ctx context.Context, s Spec) error {
 		return err
 	}
 
-	dir := filepath.Join(f.root, s.ID)
+	dir := filepath.Join(f.root, string(s.ID))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -103,7 +104,7 @@ func (f *Fake) Ensure(ctx context.Context, s Spec) error {
 	return writeAtomic(filepath.Join(dir, "spec.json"), b)
 }
 
-func (f *Fake) Ready(ctx context.Context, id string, generation int64) (int64, error) {
+func (f *Fake) Ready(ctx context.Context, id ids.DatabaseID, generation int64) (int64, error) {
 	if err := f.enter("Ready"); err != nil {
 		return 0, err
 	}
@@ -115,25 +116,25 @@ func (f *Fake) Ready(ctx context.Context, id string, generation int64) (int64, e
 	return f.Applied(id), nil
 }
 
-func (f *Fake) Destroy(ctx context.Context, id string) error {
+func (f *Fake) Destroy(ctx context.Context, id ids.DatabaseID) error {
 	if err := f.enter("Destroy"); err != nil {
 		return err
 	}
 
-	return os.RemoveAll(filepath.Join(f.root, id))
+	return os.RemoveAll(filepath.Join(f.root, string(id)))
 }
 
-func (f *Fake) Backup(ctx context.Context, dbID, backupID string) (int64, error) {
+func (f *Fake) Backup(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, error) {
 	if err := f.enter("Backup"); err != nil {
 		return 0, err
 	}
 
-	spec, err := os.ReadFile(filepath.Join(f.root, dbID, "spec.json"))
+	spec, err := os.ReadFile(filepath.Join(f.root, string(dbID), "spec.json"))
 	if err != nil {
 		return 0, fmt.Errorf("database %s is not provisioned: %w", dbID, err)
 	}
 
-	dir := filepath.Join(f.root, dbID, "backups")
+	dir := filepath.Join(f.root, string(dbID), "backups")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
@@ -143,17 +144,17 @@ func (f *Fake) Backup(ctx context.Context, dbID, backupID string) (int64, error)
 
 // Restore creates database s from a backup of srcDB: the backup file is copied into the new
 // database, so the source is untouched.
-func (f *Fake) Restore(ctx context.Context, s Spec, srcDB, backupID, toTime string) error {
+func (f *Fake) Restore(ctx context.Context, s Spec, srcDB ids.DatabaseID, backupID, toTime string) error {
 	if err := f.enter("Restore"); err != nil {
 		return err
 	}
 
-	body, err := os.ReadFile(filepath.Join(f.root, srcDB, "backups", backupID+".json"))
+	body, err := os.ReadFile(filepath.Join(f.root, string(srcDB), "backups", backupID+".json"))
 	if err != nil {
 		return fmt.Errorf("backup %s of %s is not available: %w", backupID, srcDB, ErrPermanent)
 	}
 
-	dir := filepath.Join(f.root, s.ID)
+	dir := filepath.Join(f.root, string(s.ID))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -173,8 +174,8 @@ func (f *Fake) Restore(ctx context.Context, s Spec, srcDB, backupID, toTime stri
 }
 
 // RestoredFrom returns the backup content a database was restored from, or nil.
-func (f *Fake) RestoredFrom(id string) []byte {
-	b, err := os.ReadFile(filepath.Join(f.root, id, "restored.json"))
+func (f *Fake) RestoredFrom(id ids.DatabaseID) []byte {
+	b, err := os.ReadFile(filepath.Join(f.root, string(id), "restored.json"))
 	if err != nil {
 		return nil
 	}
@@ -182,12 +183,12 @@ func (f *Fake) RestoredFrom(id string) []byte {
 	return b
 }
 
-func (f *Fake) DeleteBackup(ctx context.Context, dbID, backupID string) error {
+func (f *Fake) DeleteBackup(ctx context.Context, dbID ids.DatabaseID, backupID string) error {
 	if err := f.enter("DeleteBackup"); err != nil {
 		return err
 	}
 
-	err := os.Remove(filepath.Join(f.root, dbID, "backups", backupID+".json"))
+	err := os.Remove(filepath.Join(f.root, string(dbID), "backups", backupID+".json"))
 	if os.IsNotExist(err) {
 		return nil
 	}

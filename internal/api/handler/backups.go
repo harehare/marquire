@@ -17,7 +17,7 @@ import (
 )
 
 func toBackup(b store.Backup) gen.Backup {
-	out := gen.Backup{Id: b.ID, DatabaseId: b.DatabaseID, Kind: gen.BackupKind(b.Kind), State: gen.BackupState(b.State), CreateTime: b.CreatedAt}
+	out := gen.Backup{Id: b.ID, DatabaseId: string(b.DatabaseID), Kind: gen.BackupKind(b.Kind), State: gen.BackupState(b.State), CreateTime: b.CreatedAt}
 	if b.Bytes > 0 {
 		out.Bytes = &b.Bytes
 	}
@@ -36,7 +36,7 @@ func (s *Server) ListBackups(ctx context.Context, req gen.ListBackupsRequestObje
 		return nil, err
 	}
 
-	d, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, req.Id)
+	d, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, ids.DatabaseID(req.Id))
 	if err == store.ErrNotFound {
 		return nil, errNotFound("database")
 	}
@@ -65,7 +65,7 @@ func (s *Server) CreateBackup(ctx context.Context, req gen.CreateBackupRequestOb
 	}
 
 	op, err := s.idempotent(ctx, p.OrgID, req.Params.IdempotencyKey, "createBackup/"+req.Id, struct{}{}, func(tx store.Store) (operationResult, error) {
-		d, err := tx.GetDatabase(ctx, p.OrgID, req.Id)
+		d, err := tx.GetDatabase(ctx, p.OrgID, ids.DatabaseID(req.Id))
 		if err == store.ErrNotFound {
 			return operationResult{}, errNotFound("database")
 		}
@@ -111,8 +111,8 @@ func (s *Server) CreateBackup(ctx context.Context, req gen.CreateBackupRequestOb
 			return operationResult{}, err
 		}
 
-		op := newOperation(ctx, p.OrgID, store.OpCreateBackup, "databases/"+d.ID, "backups/"+b.ID, now)
-		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditBackupCreate, "backups/"+b.ID, "database "+d.ID); err != nil {
+		op := newOperation(ctx, p.OrgID, store.OpCreateBackup, d.ID.Resource(), "backups/"+b.ID, now)
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditBackupCreate, "backups/"+b.ID, "database "+string(d.ID)); err != nil {
 			return operationResult{}, err
 		}
 
@@ -163,7 +163,7 @@ func (s *Server) DeleteBackup(ctx context.Context, req gen.DeleteBackupRequestOb
 			return err
 		}
 		// What the backup stored is removed by a job, so a failure there is retried, not lost.
-		op := newOperation(ctx, p.OrgID, store.OpDeleteBackup, "databases/"+b.DatabaseID, "backups/"+b.ID, s.cfg.Now())
+		op := newOperation(ctx, p.OrgID, store.OpDeleteBackup, b.DatabaseID.Resource(), "backups/"+b.ID, s.cfg.Now())
 		if err := tx.CreateOperation(ctx, op); err != nil {
 			return err
 		}

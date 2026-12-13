@@ -34,7 +34,7 @@ func newOrg(t *testing.T, s store.Store, name string) (store.Org, store.User) {
 	t.Helper()
 	u := newUser(t, s, name+"@example.com")
 
-	o := store.Org{ID: ids.New(), Name: name, Plan: "free", CreatedAt: base}
+	o := store.Org{ID: ids.NewOrgID(), Name: name, Plan: "free", CreatedAt: base}
 	if err := s.CreateOrg(ctx, o); err != nil {
 		t.Fatalf("CreateOrg: %v", err)
 	}
@@ -46,10 +46,10 @@ func newOrg(t *testing.T, s store.Store, name string) (store.Org, store.User) {
 	return o, u
 }
 
-func newDatabase(t *testing.T, s store.Store, org, name string, at time.Time) store.Database {
+func newDatabase(t *testing.T, s store.Store, org ids.OrgID, name string, at time.Time) store.Database {
 	t.Helper()
 
-	d := store.Database{ID: ids.New(), OrgID: org, Name: name, MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: at, UpdatedAt: at}
+	d := store.Database{ID: ids.NewDatabaseID(), OrgID: org, Name: name, MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: at, UpdatedAt: at}
 	if err := s.CreateDatabase(ctx, d); err != nil {
 		t.Fatalf("CreateDatabase: %v", err)
 	}
@@ -71,20 +71,20 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		"an organization can require MFA, and sessions say where a user has been": func(t *testing.T, s store.Store) {
 			u := newUser(t, s, "a@example.com")
 			org := ids.New()
-			if err := s.CreateOrg(ctx, store.Org{ID: org, Name: "acme", Plan: "free", CreatedAt: base}); err != nil {
+			if err := s.CreateOrg(ctx, store.Org{ID: ids.OrgID(org), Name: "acme", Plan: "free", CreatedAt: base}); err != nil {
 				t.Fatal(err)
 			}
 
-			if err := s.SetOrgRequireMFA(ctx, org, true); err != nil {
+			if err := s.SetOrgRequireMFA(ctx, ids.OrgID(org), true); err != nil {
 				t.Fatal(err)
 			}
 
-			if o, err := s.GetOrg(ctx, org); err != nil || !o.RequireMFA {
+			if o, err := s.GetOrg(ctx, ids.OrgID(org)); err != nil || !o.RequireMFA {
 				t.Fatalf("org: %+v %v", o, err)
 			}
 
 			for i, tok := range []store.Token{{Kind: store.TokenSession, IP: "203.0.113.7"}, {Kind: store.TokenSession, IP: "203.0.113.7", LastUsedIP: "198.51.100.9"}, {Kind: store.TokenAPI, IP: "192.0.2.5"}} {
-				tok.ID, tok.UserID, tok.OrgID, tok.CreatedAt = ids.New(), u.ID, org, base
+				tok.ID, tok.UserID, tok.OrgID, tok.CreatedAt = ids.New(), u.ID, ids.OrgID(org), base
 				tok.Prefix, tok.Hash, tok.Name = fmt.Sprint("p", i), fmt.Sprint("h", i), "login"
 				if err := s.CreateToken(ctx, tok); err != nil {
 					t.Fatal(err)
@@ -186,7 +186,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		},
 		"org names are unique; memberships are per user": func(t *testing.T, s store.Store) {
 			o, owner := newOrg(t, s, "acme")
-			is(t, s.CreateOrg(ctx, store.Org{ID: ids.New(), Name: "acme", Plan: "free", CreatedAt: base}), store.ErrAlreadyExists)
+			is(t, s.CreateOrg(ctx, store.Org{ID: ids.NewOrgID(), Name: "acme", Plan: "free", CreatedAt: base}), store.ErrAlreadyExists)
 
 			u := newUser(t, s, "member@example.com")
 			if err := s.CreateMembership(ctx, store.Membership{OrgID: o.ID, UserID: u.ID, Role: "member", CreatedAt: base.Add(time.Second)}); err != nil {
@@ -222,7 +222,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 			a, ua := newOrg(t, s, "aaa")
 			b, ub := newOrg(t, s, "bbb")
 
-			tok := store.Token{ID: ids.New(), UserID: ua.ID, OrgID: a.ID, Name: "n", Prefix: "abcd1234", Hash: "x", Scopes: []string{"db:read", "db:write"}, DatabaseIDs: []string{"d1", "d2"}, CreatedAt: base}
+			tok := store.Token{ID: ids.New(), UserID: ua.ID, OrgID: a.ID, Name: "n", Prefix: "abcd1234", Hash: "x", Scopes: []string{"db:read", "db:write"}, DatabaseIDs: []ids.DatabaseID{"d1", "d2"}, CreatedAt: base}
 			if err := s.CreateToken(ctx, tok); err != nil {
 				t.Fatal(err)
 			}
@@ -263,7 +263,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 			b, _ := newOrg(t, s, "bbb")
 			d := newDatabase(t, s, a.ID, "docs", base)
 			newDatabase(t, s, b.ID, "docs", base)
-			is(t, s.CreateDatabase(ctx, store.Database{ID: ids.New(), OrgID: a.ID, Name: "docs", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: base, UpdatedAt: base}), store.ErrAlreadyExists)
+			is(t, s.CreateDatabase(ctx, store.Database{ID: ids.NewDatabaseID(), OrgID: a.ID, Name: "docs", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: base, UpdatedAt: base}), store.ErrAlreadyExists)
 			// Renaming onto a taken name is rejected; onto a free one it works.
 			other := newDatabase(t, s, a.ID, "other", base)
 			other.Name, other.Version = "docs", 2
@@ -284,7 +284,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 			b, _ := newOrg(t, s, "bbb")
 			d := newDatabase(t, s, a.ID, "docs", base)
 
-			op := store.Operation{ID: ids.New(), OrgID: a.ID, Type: "create_database", Target: "databases/" + d.ID, State: "pending", CreatedAt: base, UpdatedAt: base}
+			op := store.Operation{ID: ids.New(), OrgID: a.ID, Type: "create_database", Target: d.ID.Resource(), State: "pending", CreatedAt: base, UpdatedAt: base}
 			if err := s.CreateOperation(ctx, op); err != nil {
 				t.Fatal(err)
 			}

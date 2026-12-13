@@ -57,7 +57,7 @@ func sessionCases() map[string]func(*testing.T, store.Store) {
 		"a user's sessions span organizations": func(t *testing.T, s store.Store) {
 			o1, u := newOrg(t, s, "one")
 
-			o2 := store.Org{ID: ids.New(), Name: "two", Plan: "free", CreatedAt: base}
+			o2 := store.Org{ID: ids.NewOrgID(), Name: "two", Plan: "free", CreatedAt: base}
 			if err := s.CreateOrg(ctx, o2); err != nil {
 				t.Fatal(err)
 			}

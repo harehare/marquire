@@ -4,6 +4,7 @@ package handler
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ func (s *Server) notifySignIn(ctx context.Context, to string) {
 			"If this was you, there is nothing to do. If not, change your password, sign out other sessions and turn on multi-factor authentication.")
 }
 
-func (s *Server) notifyConnected(ctx context.Context, userID, orgID, name, publisher string, databases int, write bool) {
+func (s *Server) notifyConnected(ctx context.Context, userID string, orgID ids.OrgID, name, publisher string, databases int, write bool) {
 	u, err := s.cfg.Store.GetUser(ctx, userID)
 	if err != nil {
 		s.cfg.Logger.ErrorContext(ctx, "connection notice", slog.Any("err", err))

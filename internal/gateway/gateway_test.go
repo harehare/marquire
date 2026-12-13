@@ -46,9 +46,9 @@ func (auth) Authenticate(w http.ResponseWriter, r *http.Request) (gateway.Caller
 	org, scopes, _ := strings.Cut(tok, ":")
 	scopes, only, limited := strings.Cut(scopes, "@") // "<org>:<scopes>@<database id>" is limited to that database
 
-	c := gateway.Caller{OrgID: org, Can: func(s gen.Scope) bool { return strings.Contains(scopes, string(s)) }}
+	c := gateway.Caller{OrgID: ids.OrgID(org), Can: func(s gen.Scope) bool { return strings.Contains(scopes, string(s)) }}
 	if limited {
-		c.CanUseDatabase = func(id string) bool { return id == only }
+		c.CanUseDatabase = func(id ids.DatabaseID) bool { return string(id) == only }
 	}
 	c.AllowsRequest = func(r *http.Request) bool { return r.Header.Get("X-Test-From") != "outside" }
 
@@ -70,7 +70,7 @@ type rig struct {
 	st     store.Store
 	gw     *gateway.Gateway
 	srv    *httptest.Server
-	org    string
+	org    ids.OrgID
 	db     store.Database
 	up     *httptest.Server
 	mu     sync.Mutex
@@ -92,7 +92,7 @@ func newRig(t *testing.T, state, run, phase string) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	r := &rig{t: t, st: st, org: ids.New()}
+	r := &rig{t: t, st: st, org: ids.NewOrgID()}
 	r.up = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		b, _ := io.ReadAll(q.Body)
 		r.mu.Lock()
@@ -119,7 +119,7 @@ func newRig(t *testing.T, state, run, phase string) *rig {
 		t.Fatal(err)
 	}
 
-	r.db = store.Database{ID: ids.New(), OrgID: r.org, Name: "docs", MqdbVersion: "0.4.2", State: store.DatabaseState(state), Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+	r.db = store.Database{ID: ids.NewDatabaseID(), OrgID: r.org, Name: "docs", MqdbVersion: "0.4.2", State: store.DatabaseState(state), Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
 	if err := st.CreateDatabase(ctx, r.db); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func (r *rig) seenCopy() ([]http.Header, []string) {
 }
 
 func (r *rig) tok(scopes ...gen.Scope) string {
-	return r.org + ":" + strings.Join(slices.Collect(func(yield func(string) bool) {
+	return string(r.org) + ":" + strings.Join(slices.Collect(func(yield func(string) bool) {
 		for _, s := range scopes {
 			if !yield(string(s)) {
 				return
@@ -188,7 +188,7 @@ func (r *rig) tok(scopes ...gen.Scope) string {
 		}
 	}), " ")
 }
-func (r *rig) path(kind string) string { return "/v1/databases/" + r.db.ID + "/" + kind }
+func (r *rig) path(kind string) string { return "/v1/databases/" + string(r.db.ID) + "/" + kind }
 
 func TestProxiesWithThePlatformKeyAndNothingOfTheCaller(t *testing.T) {
 	r := newRig(t, "active", "running", "running")
@@ -250,12 +250,12 @@ func TestAccessRules(t *testing.T) {
 // did not exist, and nothing of the refused request reaches an instance.
 func TestALimitedTokenReachesOnlyItsDatabases(t *testing.T) {
 	r := newRig(t, "active", "running", "running")
-	if code, _, _ := r.post(r.path("sql"), r.org+":db:read@"+r.db.ID, `{}`); code != 200 {
+	if code, _, _ := r.post(r.path("sql"), string(r.org)+":db:read@"+string(r.db.ID), `{}`); code != 200 {
 		t.Fatalf("its own database: %d", code)
 	}
 
 	seen, _ := r.seenCopy()
-	if code, _, _ := r.post(r.path("sql"), r.org+":db:read@"+ids.New(), `{}`); code != 404 {
+	if code, _, _ := r.post(r.path("sql"), string(r.org)+":db:read@"+ids.New(), `{}`); code != 404 {
 		t.Fatalf("another database: %d", code)
 	}
 
@@ -574,7 +574,7 @@ func TestInstancesServingTLSAreVerified(t *testing.T) {
 		srv := httptest.NewServer(gw.Handler())
 		defer srv.Close()
 
-		req, _ := http.NewRequest("POST", srv.URL+"/v1/databases/"+r.db.ID+"/sql", strings.NewReader(`{"query":"select 1"}`))
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/databases/"+string(r.db.ID)+"/sql", strings.NewReader(`{"query":"select 1"}`))
 		req.Header.Set("Authorization", "Bearer "+r.tok(gen.DbRead))
 
 		res, err := http.DefaultClient.Do(req)

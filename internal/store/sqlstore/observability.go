@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"github.com/harehare/marquire/internal/ids"
 	"strconv"
 	"strings"
 	"time"
@@ -136,7 +137,7 @@ func (s *Store) AppendAudit(ctx context.Context, e store.AuditEvent) (store.Audi
 	return e, err
 }
 
-func (s *Store) ListOrgAudit(ctx context.Context, orgID, action string, p store.Page) ([]store.AuditEvent, *store.Cursor, error) {
+func (s *Store) ListOrgAudit(ctx context.Context, orgID ids.OrgID, action string, p store.Page) ([]store.AuditEvent, *store.Cursor, error) {
 	q := `SELECT seq, at, org_id, actor, action, target, detail, prev_hash, hash FROM audit_log WHERE org_id = ?`
 	args := []any{orgID}
 

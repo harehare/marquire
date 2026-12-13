@@ -54,7 +54,7 @@ func newEnv(t *testing.T) *env {
 		log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	u := store.User{ID: ids.New(), Email: "a@example.com", PasswordHash: "h", CreatedAt: e.clk.Now()}
 	must(t, st.CreateUser(ctx, u))
-	e.org = store.Org{ID: ids.New(), Name: "acme", Plan: "free", CreatedAt: e.clk.Now()}
+	e.org = store.Org{ID: ids.NewOrgID(), Name: "acme", Plan: "free", CreatedAt: e.clk.Now()}
 	must(t, st.CreateOrg(ctx, e.org))
 
 	return e
@@ -80,17 +80,17 @@ func (e *env) worker(owner string) *jobs.Worker {
 func (e *env) database(name string) (store.Database, store.Operation) {
 	e.t.Helper()
 	now := e.clk.Now()
-	d := store.Database{ID: ids.New(), OrgID: e.org.ID, Name: name, MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+	d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: name, MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
 	must(e.t, e.st.CreateDatabase(ctx, d))
 
-	return d, e.op("create_database", d.ID, "databases/"+d.ID)
+	return d, e.op("create_database", d.ID, d.ID.Resource())
 }
 
-func (e *env) op(typ, dbID, resource string) store.Operation {
+func (e *env) op(typ string, dbID ids.DatabaseID, resource string) store.Operation {
 	e.t.Helper()
 	e.clk.Add(time.Millisecond) // distinct creation times give a stable order
 	now := e.clk.Now()
-	op := store.Operation{ID: ids.New(), OrgID: e.org.ID, Type: store.OperationType(typ), Target: "databases/" + dbID, Resource: resource, State: "pending", Step: "queued", CreatedAt: now, UpdatedAt: now}
+	op := store.Operation{ID: ids.New(), OrgID: e.org.ID, Type: store.OperationType(typ), Target: dbID.Resource(), Resource: resource, State: "pending", Step: "queued", CreatedAt: now, UpdatedAt: now}
 	must(e.t, e.st.CreateOperation(ctx, op))
 
 	return op
@@ -268,7 +268,7 @@ func TestUndoFailureIsRetriedThenReportedAsLeak(t *testing.T) {
 // noStatus is a store that cannot record that a database failed.
 type noStatus struct{ store.Store }
 
-func (noStatus) SetDatabaseStatus(context.Context, string, store.DatabaseState, *int64, *time.Time, time.Time) error {
+func (noStatus) SetDatabaseStatus(context.Context, ids.DatabaseID, store.DatabaseState, *int64, *time.Time, time.Time) error {
 	return errors.New("status write refused")
 }
 
@@ -439,9 +439,9 @@ func TestOperationsOnOneDatabaseRunInOrderAndDeleteFreesTheName(t *testing.T) {
 	e.drain(e.worker("w"))
 	e.clk.Add(time.Second)
 	// The user renames-and-resizes, then deletes, before anything has run.
-	upd := e.op("update_database", d.ID, "databases/"+d.ID)
+	upd := e.op("update_database", d.ID, d.ID.Resource())
 	must(t, e.st.UpdateDatabase(ctx, func() store.Database { x := e.db(d); x.Version++; x.Generation++; return x }()))
-	del := e.op("delete_database", d.ID, "databases/"+d.ID)
+	del := e.op("delete_database", d.ID, d.ID.Resource())
 	must(t, e.st.SetDatabaseStatus(ctx, d.ID, "deleting", nil, nil, e.clk.Now()))
 
 	// Two workers: the delete must still wait for the update.
@@ -467,7 +467,7 @@ func TestOperationsOnOneDatabaseRunInOrderAndDeleteFreesTheName(t *testing.T) {
 		t.Fatal("unexpected id reuse")
 	}
 	// Deleting twice is harmless.
-	again := e.op("delete_database", d.ID, "databases/"+d.ID)
+	again := e.op("delete_database", d.ID, d.ID.Resource())
 	e.drain(e.worker("w"))
 
 	if e.get(again).State != "succeeded" {
@@ -563,7 +563,7 @@ func TestChangeDuringApplyIsNotMarkedObserved(t *testing.T) {
 	e := newEnv(t)
 	d, _ := e.database("docs")
 	e.drain(e.worker("w"))
-	upd := e.op("update_database", d.ID, "databases/"+d.ID)
+	upd := e.op("update_database", d.ID, d.ID.Resource())
 	x := e.db(d)
 	x.Version++
 	x.Generation++
@@ -629,7 +629,7 @@ func TestUnknownOperationTypeFailsInsteadOfLoopingForever(t *testing.T) {
 	e := newEnv(t)
 	d, _ := e.database("docs")
 	e.drain(e.worker("w"))
-	op := e.op("teleport", d.ID, "databases/"+d.ID)
+	op := e.op("teleport", d.ID, d.ID.Resource())
 	e.drain(e.worker("w"))
 
 	if got := e.get(op); got.State != "failed" || !contains(string(got.Error), "teleport") {
@@ -679,7 +679,7 @@ func TestDeletingADatabaseRemovesItsBackups(t *testing.T) {
 		b.OrgID, b.Kind, b.State, b.CreatedAt = e.org.ID, "manual", "available", e.clk.Now()
 		must(t, e.st.CreateBackup(ctx, b))
 	}
-	e.op("delete_database", d.ID, "databases/"+d.ID)
+	e.op("delete_database", d.ID, d.ID.Resource())
 	must(t, e.st.SetDatabaseStatus(ctx, d.ID, "deleting", nil, nil, e.clk.Now()))
 	e.drain(w)
 	e.clk.Add(time.Second)

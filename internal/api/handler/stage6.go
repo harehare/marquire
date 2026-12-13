@@ -23,7 +23,7 @@ func (s *Server) GetBackupPolicy(ctx context.Context, req gen.GetBackupPolicyReq
 		return nil, err
 	}
 
-	d, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, req.Id)
+	d, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, ids.DatabaseID(req.Id))
 	if err == store.ErrNotFound {
 		return nil, errNotFound("database")
 	}
@@ -57,7 +57,7 @@ func (s *Server) PutBackupPolicy(ctx context.Context, req gen.PutBackupPolicyReq
 	var out store.BackupPolicy
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
-		d, err := tx.GetDatabase(ctx, p.OrgID, req.Id)
+		d, err := tx.GetDatabase(ctx, p.OrgID, ids.DatabaseID(req.Id))
 		if err == store.ErrNotFound {
 			return errNotFound("database")
 		}
@@ -84,7 +84,7 @@ func (s *Server) PutBackupPolicy(ctx context.Context, req gen.PutBackupPolicyReq
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditBackupPolicySet, "databases/"+d.ID,
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditBackupPolicySet, d.ID.Resource(),
 			fmt.Sprintf("enabled %t every %ds retain %d", b.Enabled, b.IntervalSeconds, b.Retain))
 	})
 	if err != nil {
@@ -115,7 +115,7 @@ func (s *Server) GetMaintenanceWindow(ctx context.Context, req gen.GetMaintenanc
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -137,7 +137,7 @@ func (s *Server) PutMaintenanceWindow(ctx context.Context, req gen.PutMaintenanc
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 	b := req.Body
@@ -166,7 +166,7 @@ func (s *Server) PutMaintenanceWindow(ctx context.Context, req gen.PutMaintenanc
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMaintenanceWindowSet, "orgs/"+p.OrgID, fmt.Sprintf("%s for %d min", b.Start, w.DurationMinutes))
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMaintenanceWindowSet, p.OrgID.Resource(), fmt.Sprintf("%s for %d min", b.Start, w.DurationMinutes))
 	}); err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func (s *Server) DeleteMaintenanceWindow(ctx context.Context, req gen.DeleteMain
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -189,7 +189,7 @@ func (s *Server) DeleteMaintenanceWindow(ctx context.Context, req gen.DeleteMain
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMaintenanceWindowDelete, "orgs/"+p.OrgID, "")
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMaintenanceWindowDelete, p.OrgID.Resource(), "")
 	}); err == store.ErrNotFound {
 		return nil, errNotFound("maintenance window")
 	} else if err != nil {
@@ -209,7 +209,7 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 	b := req.Body
 
 	op, err := s.idempotent(ctx, p.OrgID, req.Params.IdempotencyKey, "restoreDatabase/"+req.Id, b, func(tx store.Store) (operationResult, error) {
-		src, err := tx.GetDatabase(ctx, p.OrgID, req.Id)
+		src, err := tx.GetDatabase(ctx, p.OrgID, ids.DatabaseID(req.Id))
 		if err == store.ErrNotFound {
 			return operationResult{}, errNotFound("database")
 		}
@@ -271,7 +271,7 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 		}
 		now := s.cfg.Now()
 
-		d := store.Database{ID: ids.New(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: src.MqdbVersion, State: store.DatabaseCreating, Config: src.Config,
+		d := store.Database{ID: ids.NewDatabaseID(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: src.MqdbVersion, State: store.DatabaseCreating, Config: src.Config,
 			Version: 1, Generation: 1, RestoredFromDatabase: src.ID, RestoredFromBackup: bk.ID, RestoredToTime: toTime, CreatedAt: now, UpdatedAt: now}
 		if err := tx.CreateDatabase(ctx, d); err == store.ErrAlreadyExists {
 			return operationResult{}, errConflict(fmt.Sprintf("database %q already exists", b.Name))
@@ -279,8 +279,8 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 			return operationResult{}, err
 		}
 
-		op := newOperation(ctx, p.OrgID, store.OpRestoreDatabase, "databases/"+d.ID, "databases/"+d.ID, now)
-		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseRestore, "databases/"+d.ID, "from backups/"+bk.ID+" of databases/"+src.ID); err != nil {
+		op := newOperation(ctx, p.OrgID, store.OpRestoreDatabase, d.ID.Resource(), d.ID.Resource(), now)
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseRestore, d.ID.Resource(), "from backups/"+bk.ID+" of databases/"+string(src.ID)); err != nil {
 			return operationResult{}, err
 		}
 

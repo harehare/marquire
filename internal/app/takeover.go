@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"slices"
 	"time"
 
@@ -20,7 +21,7 @@ type Takeover struct {
 // TakeOver hands a replicated database to another agent, which rebuilds it from the copy.
 // It is an operator's decision: a host that is only out of touch may still be
 // serving. to is chosen if empty. force takes over from an agent that is still in touch.
-func TakeOver(ctx context.Context, st store.Store, databaseID, to string, force bool, now time.Time) (Takeover, error) {
+func TakeOver(ctx context.Context, st store.Store, databaseID ids.DatabaseID, to string, force bool, now time.Time) (Takeover, error) {
 	var out Takeover
 
 	in, err := st.GetInstance(ctx, databaseID)
@@ -68,7 +69,7 @@ func TakeOver(ctx context.Context, st store.Store, databaseID, to string, force 
 // everything off, and the other rebuilds it. Nothing is lost; the database waits meanwhile. to is
 // chosen if empty. Both agents need the same backup destination. The move happens after this
 // returns.
-func Move(ctx context.Context, st store.Store, databaseID, to string, now time.Time) (Takeover, error) {
+func Move(ctx context.Context, st store.Store, databaseID ids.DatabaseID, to string, now time.Time) (Takeover, error) {
 	var out Takeover
 
 	in, err := st.GetInstance(ctx, databaseID)
@@ -109,7 +110,7 @@ func Move(ctx context.Context, st store.Store, databaseID, to string, now time.T
 }
 
 // CancelMove calls off a move that has not happened yet.
-func CancelMove(ctx context.Context, st store.Store, databaseID string, now time.Time) error {
+func CancelMove(ctx context.Context, st store.Store, databaseID ids.DatabaseID, now time.Time) error {
 	in, err := st.GetInstance(ctx, databaseID)
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("no database with the id %s", databaseID)
@@ -157,7 +158,7 @@ func changedMeanwhile(err error) error {
 }
 
 func auditOperator(ctx context.Context, st store.Store, in store.Instance, action store.AuditAction, detail string, now time.Time) error {
-	_, err := st.AppendAudit(ctx, store.AuditEvent{At: now, OrgID: in.OrgID, Actor: "operator", Action: action, Target: "databases/" + in.DatabaseID, Detail: detail})
+	_, err := st.AppendAudit(ctx, store.AuditEvent{At: now, OrgID: in.OrgID, Actor: "operator", Action: action, Target: in.DatabaseID.Resource(), Detail: detail})
 
 	return err
 }

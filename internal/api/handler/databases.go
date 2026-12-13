@@ -37,7 +37,7 @@ func errPrecondition() *Error {
 }
 
 func toDatabase(d store.Database) gen.Database {
-	out := gen.Database{Id: d.ID, Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
+	out := gen.Database{Id: string(d.ID), Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
 		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.RestoredFromBackup != "" {
@@ -45,7 +45,7 @@ func toDatabase(d store.Database) gen.Database {
 			BackupId   gen.Uuid   `json:"backup_id"`
 			DatabaseId gen.Uuid   `json:"database_id"`
 			ToTime     *time.Time `json:"to_time,omitempty"`
-		}{BackupId: d.RestoredFromBackup, DatabaseId: d.RestoredFromDatabase}
+		}{BackupId: d.RestoredFromBackup, DatabaseId: string(d.RestoredFromDatabase)}
 		if t, err := time.Parse(time.RFC3339Nano, d.RestoredToTime); err == nil {
 			out.RestoredFrom.ToTime = &t
 		}
@@ -119,7 +119,7 @@ func (s *Server) GetDatabase(ctx context.Context, req gen.GetDatabaseRequestObje
 		return nil, err
 	}
 
-	d, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, req.Id)
+	d, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, ids.DatabaseID(req.Id))
 	if err == store.ErrNotFound {
 		return nil, errNotFound("database")
 	}
@@ -176,7 +176,7 @@ func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseReque
 			ver = *b.MqdbVersion
 		}
 
-		d := store.Database{ID: ids.New(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: ver, State: store.DatabaseCreating,
+		d := store.Database{ID: ids.NewDatabaseID(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: ver, State: store.DatabaseCreating,
 			Config: fromConfig(b.Config, store.DatabaseConfig{}), Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
 		if err := tx.CreateDatabase(ctx, d); err == store.ErrAlreadyExists {
 			return operationResult{}, errConflict(fmt.Sprintf("database %q already exists", b.Name))
@@ -184,8 +184,8 @@ func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseReque
 			return operationResult{}, err
 		}
 
-		op := newOperation(ctx, p.OrgID, store.OpCreateDatabase, "databases/"+d.ID, "databases/"+d.ID, now)
-		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseCreate, "databases/"+d.ID, "name "+d.Name); err != nil {
+		op := newOperation(ctx, p.OrgID, store.OpCreateDatabase, d.ID.Resource(), d.ID.Resource(), now)
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseCreate, d.ID.Resource(), "name "+d.Name); err != nil {
 			return operationResult{}, err
 		}
 
@@ -267,13 +267,13 @@ func deref(s *string) string {
 }
 
 // mutableDatabase loads a database for change, enforcing If-Match and that it is not being deleted.
-func (s *Server) mutableDatabase(ctx context.Context, tx store.Store, orgID, name string, ifMatch *string) (store.Database, error) {
+func (s *Server) mutableDatabase(ctx context.Context, tx store.Store, orgID ids.OrgID, name string, ifMatch *string) (store.Database, error) {
 	want, perr := parseETag(ifMatch)
 	if perr != nil {
 		return store.Database{}, perr
 	}
 
-	d, err := tx.GetDatabase(ctx, orgID, name)
+	d, err := tx.GetDatabase(ctx, orgID, ids.DatabaseID(name))
 	if err == store.ErrNotFound {
 		return d, errNotFound("database")
 	}
@@ -308,8 +308,8 @@ func (s *Server) saveAndRecord(ctx context.Context, tx store.Store, d store.Data
 		return operationResult{}, err
 	}
 
-	op := newOperation(ctx, d.OrgID, opType, "databases/"+d.ID, "databases/"+d.ID, now)
-	if err := s.audit(ctx, tx, d.OrgID, actor(ctx), action, "databases/"+d.ID, "name "+d.Name); err != nil {
+	op := newOperation(ctx, d.OrgID, opType, d.ID.Resource(), d.ID.Resource(), now)
+	if err := s.audit(ctx, tx, d.OrgID, actor(ctx), action, d.ID.Resource(), "name "+d.Name); err != nil {
 		return operationResult{}, err
 	}
 

@@ -16,7 +16,7 @@ func TestRotateDatabaseKey(t *testing.T) {
 	u := e.verifiedUser("a@example.com")
 	now := e.now()
 	mk := func(state string, withInstance bool) string {
-		d := store.Database{ID: ids.New(), OrgID: u.OrgID, Name: "d" + ids.Random(6), MqdbVersion: "0.4.2", State: store.DatabaseState(state), Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+		d := store.Database{ID: ids.NewDatabaseID(), OrgID: u.OrgID, Name: "d" + ids.Random(6), MqdbVersion: "0.4.2", State: store.DatabaseState(state), Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
 		if err := e.store.CreateDatabase(ctx, d); err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +28,7 @@ func TestRotateDatabaseKey(t *testing.T) {
 			}
 		}
 
-		return d.ID
+		return string(d.ID)
 	}
 	id := mk("active", true)
 
@@ -44,7 +44,7 @@ func TestRotateDatabaseKey(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 
-	in, _ := e.store.GetInstance(ctx, id)
+	in, _ := e.store.GetInstance(ctx, ids.DatabaseID(id))
 	if in.NextDataKey == "" || in.NextDataKey == in.DataKey || !in.RevokeOld || in.KeyEpoch != 1 {
 		t.Fatalf("staged: %+v", in)
 	}
@@ -70,7 +70,7 @@ func TestRotateDatabaseKey(t *testing.T) {
 		t.Fatalf("%d %s", r.Status, r.Body)
 	}
 
-	if in, _ := e.store.GetInstance(ctx, id2); in.RevokeOld {
+	if in, _ := e.store.GetInstance(ctx, ids.DatabaseID(id2)); in.RevokeOld {
 		t.Fatal("revoke_previous must default to false")
 	}
 }

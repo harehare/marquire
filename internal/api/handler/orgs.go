@@ -14,7 +14,7 @@ import (
 
 // ownOrg returns the caller's org if id names it. A token acts in one org only, so any other
 // id looks like a missing resource.
-func ownOrg(p *principal, id string) error {
+func ownOrg(p *principal, id ids.OrgID) error {
 	if id != p.OrgID {
 		return errNotFound("organization")
 	}
@@ -52,7 +52,7 @@ func (s *Server) CreateOrg(ctx context.Context, req gen.CreateOrgRequestObject) 
 		return nil, err
 	}
 	now := s.cfg.Now()
-	org := store.Org{ID: ids.New(), Name: req.Body.Name, Plan: "free", CreatedAt: now}
+	org := store.Org{ID: ids.NewOrgID(), Name: req.Body.Name, Plan: "free", CreatedAt: now}
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
 		// Locked, so that requests made together are counted one after another.
@@ -77,7 +77,7 @@ func (s *Server) CreateOrg(ctx context.Context, req gen.CreateOrgRequestObject) 
 			return err
 		}
 
-		return s.audit(ctx, tx, org.ID, p.UserID, store.AuditOrgCreate, "orgs/"+org.ID, "name "+org.Name)
+		return s.audit(ctx, tx, org.ID, p.UserID, store.AuditOrgCreate, org.ID.Resource(), "name "+org.Name)
 	})
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return nil, errConflict("organization name " + req.Body.Name + " is taken")
@@ -96,7 +96,7 @@ func (s *Server) GetOrg(ctx context.Context, req gen.GetOrgRequestObject) (gen.G
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -123,7 +123,7 @@ func (s *Server) ListMembers(ctx context.Context, req gen.ListMembersRequestObje
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -151,7 +151,7 @@ func (s *Server) RemoveMember(ctx context.Context, req gen.RemoveMemberRequestOb
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -185,7 +185,7 @@ func (s *Server) RemoveMember(ctx context.Context, req gen.RemoveMemberRequestOb
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMemberRemove, "orgs/"+p.OrgID+"/members/"+req.UserId, "")
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMemberRemove, p.OrgID.Resource()+"/members/"+req.UserId, "")
 	})
 	if err != nil {
 		return nil, err

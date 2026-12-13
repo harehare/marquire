@@ -9,7 +9,7 @@ import (
 )
 
 func toSession(t store.Token, current string) gen.Session {
-	return gen.Session{Id: t.ID, OrgId: t.OrgID, UserAgent: t.UserAgent, Ip: t.IP, LastUsedIp: t.LastUsedIP,
+	return gen.Session{Id: t.ID, OrgId: string(t.OrgID), UserAgent: t.UserAgent, Ip: t.IP, LastUsedIp: t.LastUsedIP,
 		CreateTime: t.CreatedAt, LastUsedTime: t.LastUsedAt, ExpireTime: t.ExpiresAt, Current: t.ID == current}
 }
 

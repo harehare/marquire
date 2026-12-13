@@ -41,7 +41,7 @@ func (r *Reconciler) RunOnce(ctx context.Context) (int, error) {
 		if d.State == store.DatabaseDeleting {
 			typ = store.OpDeleteDatabase
 		}
-		target := "databases/" + d.ID
+		target := d.ID.Resource()
 		// The list is a snapshot; skip anything that got an operation since.
 		if busy, err := r.Store.HasActiveOperation(ctx, target); err != nil {
 			return n, err

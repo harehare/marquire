@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,7 +116,7 @@ func TestRealMqdbTakeover(t *testing.T) {
 		t.Fatalf("want %v: %d %s", paths, code, body)
 	}
 	takeOver := func(to string, force bool) (app.Takeover, error) {
-		return app.TakeOver(context.Background(), a.Store, id, to, force, time.Now())
+		return app.TakeOver(context.Background(), a.Store, ids.DatabaseID(id), to, force, time.Now())
 	}
 
 	put("one.md")
@@ -200,7 +201,7 @@ func TestRealMqdbTakeover(t *testing.T) {
 	on := func(agentID, dataDir string) {
 		t.Helper()
 		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			in, err := a.Store.GetInstance(context.Background(), id)
+			in, err := a.Store.GetInstance(context.Background(), ids.DatabaseID(id))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -223,7 +224,7 @@ func TestRealMqdbTakeover(t *testing.T) {
 	}
 	put("five.md")
 
-	if moving, err := app.Move(context.Background(), a.Store, id, "", time.Now()); err != nil || moving.To != "b" {
+	if moving, err := app.Move(context.Background(), a.Store, ids.DatabaseID(id), "", time.Now()); err != nil || moving.To != "b" {
 		t.Fatalf("move: %+v %v", moving, err)
 	}
 	on("b", dirB)
@@ -236,7 +237,7 @@ func TestRealMqdbTakeover(t *testing.T) {
 	}
 	put("six.md")
 
-	if _, err := app.Move(context.Background(), a.Store, id, "local", time.Now()); err != nil {
+	if _, err := app.Move(context.Background(), a.Store, ids.DatabaseID(id), "local", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	on("local", filepath.Join(dir, "agent"))

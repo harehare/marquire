@@ -66,7 +66,7 @@ func TestDeleteAccountRemovesItAndFreesTheAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A backup left over from a database that was deleted earlier.
-	d := store.Database{ID: ids.New(), OrgID: u.OrgID, Name: "old", MqdbVersion: "0.4.2", State: "deleted", Version: 1, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	d := store.Database{ID: ids.NewDatabaseID(), OrgID: u.OrgID, Name: "old", MqdbVersion: "0.4.2", State: "deleted", Version: 1, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	gone := time.Now()
 
 	d.DeletedAt = &gone

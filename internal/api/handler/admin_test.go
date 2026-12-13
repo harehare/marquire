@@ -44,7 +44,7 @@ func TestAdminEndpointsAreForPlatformAdministratorsWithMFA(t *testing.T) {
 			t.Fatalf("%s: %d %s", p, r.Status, r.Body)
 		}
 	}
-	problem(t, e.do("PATCH", "/admin/orgs/"+plain.OrgID, plain.Token, map[string]string{"plan": "pro"}), 404, "not-found")
+	problem(t, e.do("PATCH", "/admin/orgs/"+string(plain.OrgID), plain.Token, map[string]string{"plan": "pro"}), 404, "not-found")
 
 	// A token restricted to one database cannot act as the administrator, even for the right user.
 	id, _ := e.createDB(boss.Token, "docs")
@@ -76,7 +76,7 @@ func TestAdminOverviewOrgsAndPlanChange(t *testing.T) {
 	var mine *gen.AdminOrg
 
 	for i := range list.Items {
-		if list.Items[i].Id == cust.OrgID {
+		if list.Items[i].Id == string(cust.OrgID) {
 			mine = &list.Items[i]
 		}
 	}
@@ -86,18 +86,18 @@ func TestAdminOverviewOrgsAndPlanChange(t *testing.T) {
 	}
 
 	var upd gen.AdminOrg
-	r := e.do("PATCH", "/admin/orgs/"+cust.OrgID, boss.Token, map[string]string{"plan": "pro"})
+	r := e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]string{"plan": "pro"})
 	r.decode(t, &upd)
 
 	if r.Status != 200 || upd.Plan != "pro" {
 		t.Fatalf("%d %s", r.Status, r.Body)
 	}
 	// The customer sees the change and who is behind it in their own audit log.
-	log := e.do("GET", "/orgs/"+cust.OrgID+"/audit-log?action=org.plan_change", cust.Token, nil)
+	log := e.do("GET", "/orgs/"+string(cust.OrgID)+"/audit-log?action=org.plan_change", cust.Token, nil)
 	if !strings.Contains(string(log.Body), "free -") || !strings.Contains(string(log.Body), "pro (platform administrator)") {
 		t.Fatalf("audit: %s", log.Body)
 	}
-	problem(t, e.do("PATCH", "/admin/orgs/"+cust.OrgID, boss.Token, map[string]string{"plan": "enterprise"}), 400, "bad-request")
+	problem(t, e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]string{"plan": "enterprise"}), 400, "bad-request")
 	problem(t, e.do("PATCH", "/admin/orgs/0192f3b0-7c1e-7a4b-9d3e-5f6a7b8c9d0e", boss.Token, map[string]string{"plan": "pro"}), 404, "not-found")
 }
 
@@ -112,7 +112,7 @@ func TestStatusIsPublicAndReflectsBacklog(t *testing.T) {
 		t.Fatalf("%d %s", r.Status, r.Body)
 	}
 
-	if strings.Contains(string(r.Body), u.OrgID) || strings.Contains(string(r.Body), "a@example.com") {
+	if strings.Contains(string(r.Body), string(u.OrgID)) || strings.Contains(string(r.Body), "a@example.com") {
 		t.Fatalf("status leaks tenant data: %s", r.Body)
 	}
 	// A creation nobody processes for a long time makes the service degraded, then an outage.

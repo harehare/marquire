@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 	"sync"
 	"time"
 
@@ -77,7 +78,7 @@ func (s *Server) GetAdminOverview(ctx context.Context, _ gen.GetAdminOverviewReq
 		RunningInstances: o.RunningInstances, DeliveriesWaiting: o.DeliveriesDue, DeliveriesFailed: o.DeliveriesFailed}, nil
 }
 
-func (s *Server) adminOrg(ctx context.Context, o store.Org, queries map[string]int64) (gen.AdminOrg, error) {
+func (s *Server) adminOrg(ctx context.Context, o store.Org, queries map[ids.OrgID]int64) (gen.AdminOrg, error) {
 	dbs, err := s.cfg.Store.CountOrgDatabases(ctx, o.ID)
 	if err != nil {
 		return gen.AdminOrg{}, err
@@ -88,14 +89,14 @@ func (s *Server) adminOrg(ctx context.Context, o store.Org, queries map[string]i
 		return gen.AdminOrg{}, err
 	}
 
-	return gen.AdminOrg{Id: o.ID, Name: o.Name, Plan: o.Plan, Databases: dbs, Members: members, QueriesThisMonth: queries[o.ID], CreateTime: o.CreatedAt}, nil
+	return gen.AdminOrg{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Databases: dbs, Members: members, QueriesThisMonth: queries[o.ID], CreateTime: o.CreatedAt}, nil
 }
 
-func (s *Server) monthQueries(ctx context.Context) (map[string]int64, error) {
+func (s *Server) monthQueries(ctx context.Context) (map[ids.OrgID]int64, error) {
 	now := s.cfg.Now().UTC()
 	rows, err := s.cfg.Store.QueriesByOrg(ctx, now.Format("2006-01")+"-01", now.Format("2006-01-02"))
 
-	out := map[string]int64{}
+	out := map[ids.OrgID]int64{}
 	for _, r := range rows {
 		out[r.OrgID] = r.Queries
 	}
@@ -144,7 +145,7 @@ func (s *Server) UpdateAdminOrg(ctx context.Context, req gen.UpdateAdminOrgReque
 	var org store.Org
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
-		o, err := tx.GetOrg(ctx, req.Id)
+		o, err := tx.GetOrg(ctx, ids.OrgID(req.Id))
 		if errors.Is(err, store.ErrNotFound) {
 			return errNotFound("organization")
 		}
@@ -159,7 +160,7 @@ func (s *Server) UpdateAdminOrg(ctx context.Context, req gen.UpdateAdminOrgReque
 		org = o
 		org.Plan = newPlan
 		// The change is visible to the organization, with who made it.
-		return s.audit(ctx, tx, o.ID, p.UserID, store.AuditOrgPlanChange, "orgs/"+o.ID, o.Plan+" -> "+newPlan+" (platform administrator)")
+		return s.audit(ctx, tx, o.ID, p.UserID, store.AuditOrgPlanChange, o.ID.Resource(), o.Plan+" -> "+newPlan+" (platform administrator)")
 	})
 	if err != nil {
 		return nil, err
@@ -195,7 +196,7 @@ func (s *Server) ListAdminOperations(ctx context.Context, req gen.ListAdminOpera
 
 	out := gen.AdminOperationList{Items: make([]gen.AdminOperation, 0, len(ops)), NextPageToken: nextToken(next)}
 	for _, o := range ops {
-		out.Items = append(out.Items, gen.AdminOperation{OrgId: o.OrgID, Operation: toOperation(o)})
+		out.Items = append(out.Items, gen.AdminOperation{OrgId: string(o.OrgID), Operation: toOperation(o)})
 	}
 
 	return gen.ListAdminOperations200JSONResponse(out), nil

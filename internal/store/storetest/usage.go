@@ -12,7 +12,7 @@ func usageCases() map[string]func(*testing.T, store.Store) {
 		"storage used is the measured stores and the backups of one organization": func(t *testing.T, s store.Store) {
 			o1, _ := newOrg(t, s, "one")
 			o2, _ := newOrg(t, s, "two")
-			used := func(org string, want int64) {
+			used := func(org ids.OrgID, want int64) {
 				t.Helper()
 
 				if n, err := s.StorageUsed(ctx, org); err != nil || n != want {
@@ -21,7 +21,7 @@ func usageCases() map[string]func(*testing.T, store.Store) {
 			}
 			used(o1.ID, 0)
 			// keep adds a database of the given size (none if negative) with one backup.
-			keep := func(org, name string, size, backup int64) string {
+			keep := func(org ids.OrgID, name string, size, backup int64) string {
 				t.Helper()
 
 				d := newDatabase(t, s, org, name, base)
@@ -45,14 +45,14 @@ func usageCases() map[string]func(*testing.T, store.Store) {
 					t.Fatal(err)
 				}
 
-				return d.ID
+				return string(d.ID)
 			}
 			keep(o1.ID, "measured", 5<<30, 10)
 			keep(o1.ID, "unmeasured", -1, 20)
 			gone := keep(o1.ID, "gone", 1000, 0)
 			keep(o2.ID, "other", 7, 8)
 
-			if err := s.SetInstanceRun(ctx, gone, "absent", base); err != nil {
+			if err := s.SetInstanceRun(ctx, ids.DatabaseID(gone), "absent", base); err != nil {
 				t.Fatal(err)
 			}
 			used(o1.ID, 5<<30+30)
@@ -66,14 +66,14 @@ func usageCases() map[string]func(*testing.T, store.Store) {
 			add := func(o, d, day string, q, e, b, r int64) {
 				t.Helper()
 
-				if err := s.AddUsage(ctx, []store.UsageRow{{OrgID: o, DatabaseID: d, Day: day, Queries: q, Errors: e, BytesOut: b, RunningSeconds: r}}); err != nil {
+				if err := s.AddUsage(ctx, []store.UsageRow{{OrgID: ids.OrgID(o), DatabaseID: ids.DatabaseID(d), Day: day, Queries: q, Errors: e, BytesOut: b, RunningSeconds: r}}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			add(o1.ID, d1.ID, "2026-01-31", 5, 1, 100, 60)
-			add(o1.ID, d1.ID, "2026-01-31", 3, 0, 50, 30)
-			add(o1.ID, d1.ID, "2026-02-01", 7, 2, 10, 0)
-			add(o2.ID, d2.ID, "2026-01-31", 99, 0, 0, 0)
+			add(string(o1.ID), string(d1.ID), "2026-01-31", 5, 1, 100, 60)
+			add(string(o1.ID), string(d1.ID), "2026-01-31", 3, 0, 50, 30)
+			add(string(o1.ID), string(d1.ID), "2026-02-01", 7, 2, 10, 0)
+			add(string(o2.ID), string(d2.ID), "2026-01-31", 99, 0, 0, 0)
 
 			rows, err := s.ListUsage(ctx, o1.ID, "2026-01-01", "2026-01-31")
 			if err != nil || len(rows) != 1 || rows[0].Queries != 8 || rows[0].Errors != 1 || rows[0].BytesOut != 150 || rows[0].RunningSeconds != 90 {

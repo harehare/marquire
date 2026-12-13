@@ -32,7 +32,7 @@ func (e *env) mailToken(email string) string {
 func (e *env) join(owner, invitee user, email, role string) {
 	e.t.Helper()
 
-	r := e.do("POST", "/orgs/"+owner.OrgID+"/invitations", owner.Token, map[string]any{"email": email, "role": role})
+	r := e.do("POST", "/orgs/"+string(owner.OrgID)+"/invitations", owner.Token, map[string]any{"email": email, "role": role})
 	if r.Status != 201 {
 		e.t.Fatalf("invite %s: %d %s", email, r.Status, r.Body)
 	}
@@ -44,7 +44,7 @@ func (e *env) join(owner, invitee user, email, role string) {
 	var org gen.Org
 	r.decode(e.t, &org)
 
-	if org.Id != owner.OrgID {
+	if org.Id != string(owner.OrgID) {
 		e.t.Fatalf("joined %s, want %s", org.Id, owner.OrgID)
 	}
 }

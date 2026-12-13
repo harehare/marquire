@@ -280,10 +280,10 @@ func TestRestoreCreatesAnIndependentDatabase(t *testing.T) {
 	e.drain(e.worker("w"))
 
 	now := e.clk.Now()
-	cp := store.Database{ID: ids.New(), OrgID: e.org.ID, Name: "docs-restored", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1,
+	cp := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "docs-restored", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1,
 		RestoredFromDatabase: src.ID, RestoredFromBackup: b.ID, CreatedAt: now, UpdatedAt: now}
 	must(t, e.st.CreateDatabase(ctx, cp))
-	op := e.op("restore_database", cp.ID, "databases/"+cp.ID)
+	op := e.op("restore_database", cp.ID, cp.ID.Resource())
 	e.drain(e.worker("w"))
 
 	if got := e.get(op); got.State != "succeeded" {
@@ -307,10 +307,10 @@ func TestARestoreFromAMissingBackupFailsCleanlyAndLeavesTheSource(t *testing.T) 
 	e := newEnv(t)
 	src := e.activeDB("docs")
 	now := e.clk.Now()
-	cp := store.Database{ID: ids.New(), OrgID: e.org.ID, Name: "copy", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1,
+	cp := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "copy", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1,
 		RestoredFromDatabase: src.ID, RestoredFromBackup: "no-such-backup", CreatedAt: now, UpdatedAt: now}
 	must(t, e.st.CreateDatabase(ctx, cp))
-	op := e.op("restore_database", cp.ID, "databases/"+cp.ID)
+	op := e.op("restore_database", cp.ID, cp.ID.Resource())
 	e.drain(e.worker("w"))
 
 	got := e.get(op)
@@ -331,11 +331,11 @@ func TestARestoreThatFailsAfterTheCopyIsRolledBack(t *testing.T) {
 	e.op("create_backup", src.ID, "backups/"+b.ID)
 	e.drain(e.worker("w"))
 	now := e.clk.Now()
-	cp := store.Database{ID: ids.New(), OrgID: e.org.ID, Name: "copy", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1,
+	cp := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "copy", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1,
 		RestoredFromDatabase: src.ID, RestoredFromBackup: b.ID, CreatedAt: now, UpdatedAt: now}
 	must(t, e.st.CreateDatabase(ctx, cp))
 	e.prov.Inject("Ready", provision.ErrPermanent)
-	op := e.op("restore_database", cp.ID, "databases/"+cp.ID)
+	op := e.op("restore_database", cp.ID, cp.ID.Resource())
 	e.drain(e.worker("w"))
 
 	if e.get(op).State != "failed" || e.prov.Exists(cp.ID) || e.db(cp).State != "failed" {

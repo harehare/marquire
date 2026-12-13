@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"sync"
 	"time"
 
@@ -17,7 +18,7 @@ const storageReload = 10 * time.Second
 
 type storageState struct {
 	used, limit int64 // used is measured: databases and backups
-	measured    map[string]time.Time
+	measured    map[ids.DatabaseID]time.Time
 	loadedAt    time.Time
 }
 
@@ -28,20 +29,20 @@ type written struct {
 
 type storageMeter struct {
 	mu   sync.Mutex
-	orgs map[string]*storageState
+	orgs map[ids.OrgID]*storageState
 	// unmeasured is what was written to each database (by org, then ID) that no measurement
 	// has seen yet, in one entry per second.
-	unmeasured map[string]map[string][]written
+	unmeasured map[ids.OrgID]map[ids.DatabaseID][]written
 }
 
 func newStorageMeter() *storageMeter {
-	return &storageMeter{orgs: map[string]*storageState{}, unmeasured: map[string]map[string][]written{}}
+	return &storageMeter{orgs: map[ids.OrgID]*storageState{}, unmeasured: map[ids.OrgID]map[ids.DatabaseID][]written{}}
 }
 
 // reserve counts n more bytes for a database if they fit under its organization's limit; with
 // n zero it only asks whether there is any room left. A store that cannot be read admits, as
 // with the query allowance.
-func (g *Gateway) reserve(ctx context.Context, orgID, dbID string, n int64) (ok bool, limit int64) {
+func (g *Gateway) reserve(ctx context.Context, orgID ids.OrgID, dbID ids.DatabaseID, n int64) (ok bool, limit int64) {
 	now := g.Now()
 	m := g.storage
 	m.mu.Lock()
@@ -69,7 +70,7 @@ func (g *Gateway) reserve(ctx context.Context, orgID, dbID string, n int64) (ok 
 
 	if n > 0 {
 		if m.unmeasured[orgID] == nil {
-			m.unmeasured[orgID] = map[string][]written{}
+			m.unmeasured[orgID] = map[ids.DatabaseID][]written{}
 		}
 		at := now.Truncate(time.Second)
 
@@ -83,7 +84,7 @@ func (g *Gateway) reserve(ctx context.Context, orgID, dbID string, n int64) (ok 
 	return true, st.limit
 }
 
-func (g *Gateway) loadStorage(ctx context.Context, orgID string, now time.Time) *storageState {
+func (g *Gateway) loadStorage(ctx context.Context, orgID ids.OrgID, now time.Time) *storageState {
 	org, err := g.Store.GetOrg(ctx, orgID)
 	if err != nil {
 		g.Log.WarnContext(ctx, "gateway: storage limit: plan lookup failed; admitting", "error", err)
@@ -101,7 +102,7 @@ func (g *Gateway) loadStorage(ctx context.Context, orgID string, now time.Time) 
 		g.Log.WarnContext(ctx, "gateway: storage limit: size lookup failed; admitting", "error", err)
 		return nil
 	}
-	st := &storageState{used: used, limit: plan.For(org.Plan).MaxStorageBytes, measured: map[string]time.Time{}, loadedAt: now}
+	st := &storageState{used: used, limit: plan.For(org.Plan).MaxStorageBytes, measured: map[ids.DatabaseID]time.Time{}, loadedAt: now}
 
 	for _, in := range instances {
 		var at time.Time

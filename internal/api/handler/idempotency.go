@@ -25,7 +25,7 @@ type operationResult = store.Operation
 // idempotent runs fn once per (account, key). A repeat with the same request returns the first
 // Operation; a repeat with a different request is rejected. fn and the key are saved atomically,
 // so a crash never leaves a created resource without its key, or the reverse.
-func (s *Server) idempotent(ctx context.Context, orgID, key, route string, request any, fn func(tx store.Store) (operationResult, error)) (gen.Operation, error) {
+func (s *Server) idempotent(ctx context.Context, orgID ids.OrgID, key, route string, request any, fn func(tx store.Store) (operationResult, error)) (gen.Operation, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return gen.Operation{}, err
@@ -83,7 +83,7 @@ func (s *Server) idempotent(ctx context.Context, orgID, key, route string, reque
 }
 
 // newOperation records the request's trace context so the job that runs later joins its trace.
-func newOperation(ctx context.Context, orgID string, typ store.OperationType, target, resource string, now time.Time) store.Operation {
+func newOperation(ctx context.Context, orgID ids.OrgID, typ store.OperationType, target, resource string, now time.Time) store.Operation {
 	return store.Operation{ID: ids.New(), OrgID: orgID, Type: typ, Target: target, Resource: resource,
 		State: store.OperationPending, Step: "queued", Traceparent: telemetry.Traceparent(ctx), CreatedAt: now, UpdatedAt: now}
 }

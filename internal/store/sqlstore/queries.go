@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"strconv"
 	"strings"
 	"time"
@@ -244,7 +245,7 @@ func (s *Store) CreateOrg(ctx context.Context, o store.Org) error {
 	return err
 }
 
-func (s *Store) GetOrg(ctx context.Context, id string) (store.Org, error) {
+func (s *Store) GetOrg(ctx context.Context, id ids.OrgID) (store.Org, error) {
 	var o store.Org
 	var created int64
 	var cidrs string
@@ -257,11 +258,11 @@ func (s *Store) GetOrg(ctx context.Context, id string) (store.Org, error) {
 	return o, notFound(err)
 }
 
-func (s *Store) SetOrgAllowedCIDRs(ctx context.Context, orgID string, cidrs []string) error {
+func (s *Store) SetOrgAllowedCIDRs(ctx context.Context, orgID ids.OrgID, cidrs []string) error {
 	return s.one(ctx, `UPDATE orgs SET allowed_cidrs = ? WHERE id = ?`, strings.Join(cidrs, ","), orgID)
 }
 
-func (s *Store) SetOrgRequireMFA(ctx context.Context, orgID string, require bool) error {
+func (s *Store) SetOrgRequireMFA(ctx context.Context, orgID ids.OrgID, require bool) error {
 	return s.one(ctx, `UPDATE orgs SET require_mfa = ? WHERE id = ?`, require, orgID)
 }
 
@@ -302,7 +303,7 @@ func (s *Store) CountOwnedOrgs(ctx context.Context, userID, plan string) (int, e
 	return n, err
 }
 
-func (s *Store) LockOrg(ctx context.Context, id string) error {
+func (s *Store) LockOrg(ctx context.Context, id ids.OrgID) error {
 	q := `SELECT id FROM orgs WHERE id = ?`
 	if s.d == postgres {
 		q += ` FOR UPDATE`
@@ -326,7 +327,7 @@ func (s *Store) ListOrgsForUser(ctx context.Context, userID string, p store.Page
 		o.CreatedAt, o.JoinedAt = fromMicros(created), fromMicros(joined)
 
 		return o, nil
-	}, func(o store.OrgMembership) store.Cursor { return store.Cursor{CreatedAt: o.JoinedAt, ID: o.ID} })
+	}, func(o store.OrgMembership) store.Cursor { return store.Cursor{CreatedAt: o.JoinedAt, ID: string(o.ID)} })
 }
 
 func (s *Store) CreateMembership(ctx context.Context, m store.Membership) error {
@@ -334,7 +335,7 @@ func (s *Store) CreateMembership(ctx context.Context, m store.Membership) error 
 	return err
 }
 
-func (s *Store) GetMembership(ctx context.Context, orgID, userID string) (store.Membership, error) {
+func (s *Store) GetMembership(ctx context.Context, orgID ids.OrgID, userID string) (store.Membership, error) {
 	m := store.Membership{OrgID: orgID, UserID: userID}
 	var created int64
 	err := s.queryRow(ctx, `SELECT role, created_at FROM memberships WHERE org_id = ? AND user_id = ?`, orgID, userID).Scan(&m.Role, &created)
@@ -343,7 +344,7 @@ func (s *Store) GetMembership(ctx context.Context, orgID, userID string) (store.
 	return m, notFound(err)
 }
 
-func (s *Store) ListMembers(ctx context.Context, orgID string, p store.Page) ([]store.Member, *store.Cursor, error) {
+func (s *Store) ListMembers(ctx context.Context, orgID ids.OrgID, p store.Page) ([]store.Member, *store.Cursor, error) {
 	q, args := keyset(`SELECT m.user_id, u.email, m.role, m.created_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = ?`,
 		[]any{orgID}, p, "m.created_at", "m.user_id")
 
@@ -360,7 +361,7 @@ func (s *Store) ListMembers(ctx context.Context, orgID string, p store.Page) ([]
 	}, func(m store.Member) store.Cursor { return store.Cursor{CreatedAt: m.CreatedAt, ID: m.UserID} })
 }
 
-func (s *Store) DeleteMembership(ctx context.Context, orgID, userID string) error {
+func (s *Store) DeleteMembership(ctx context.Context, orgID ids.OrgID, userID string) error {
 	// Joining again must not bring back the applications allowed before.
 	if _, err := s.exec(ctx, `UPDATE oauth_grants SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL`, micros(time.Now()), orgID, userID); err != nil {
 		return err
@@ -369,11 +370,11 @@ func (s *Store) DeleteMembership(ctx context.Context, orgID, userID string) erro
 	return s.one(ctx, `DELETE FROM memberships WHERE org_id = ? AND user_id = ?`, orgID, userID)
 }
 
-func (s *Store) CountOwners(ctx context.Context, orgID string) (int, error) {
+func (s *Store) CountOwners(ctx context.Context, orgID ids.OrgID) (int, error) {
 	return s.count(ctx, `SELECT count(*) FROM memberships WHERE org_id = ? AND role = 'owner'`, orgID)
 }
 
-func (s *Store) CountMembers(ctx context.Context, orgID string) (int, error) {
+func (s *Store) CountMembers(ctx context.Context, orgID ids.OrgID) (int, error) {
 	return s.count(ctx, `SELECT count(*) FROM memberships WHERE org_id = ?`, orgID)
 }
 
@@ -401,18 +402,18 @@ func (s *Store) CreateInvitation(ctx context.Context, i store.Invitation) error 
 	return err
 }
 
-func (s *Store) ListInvitations(ctx context.Context, orgID string, now time.Time, p store.Page) ([]store.Invitation, *store.Cursor, error) {
+func (s *Store) ListInvitations(ctx context.Context, orgID ids.OrgID, now time.Time, p store.Page) ([]store.Invitation, *store.Cursor, error) {
 	q, args := keyset(`SELECT `+invCols+` FROM invitations WHERE org_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
 		[]any{orgID, micros(now)}, p, "created_at", "id")
 
 	return list(s, ctx, q, args, p.Size, scanInvitation, func(i store.Invitation) store.Cursor { return store.Cursor{CreatedAt: i.CreatedAt, ID: i.ID} })
 }
 
-func (s *Store) RevokeInvitation(ctx context.Context, orgID, id string, at time.Time) error {
+func (s *Store) RevokeInvitation(ctx context.Context, orgID ids.OrgID, id string, at time.Time) error {
 	return s.one(ctx, `UPDATE invitations SET revoked_at = ? WHERE id = ? AND org_id = ? AND accepted_at IS NULL AND revoked_at IS NULL`, micros(at), id, orgID)
 }
 
-func (s *Store) RevokePendingInvitations(ctx context.Context, orgID, email string, at time.Time) (int, error) {
+func (s *Store) RevokePendingInvitations(ctx context.Context, orgID ids.OrgID, email string, at time.Time) (int, error) {
 	res, err := s.exec(ctx, `UPDATE invitations SET revoked_at = ? WHERE org_id = ? AND email = ? AND accepted_at IS NULL AND revoked_at IS NULL`, micros(at), orgID, email)
 	if err != nil {
 		return 0, err
@@ -447,7 +448,7 @@ func scanToken(r scanner) (store.Token, error) {
 
 	t.Scopes = strings.Split(scopes, ",")
 	if dbs != "" {
-		t.DatabaseIDs = strings.Split(dbs, ",")
+		t.DatabaseIDs = ids.DatabaseIDs(strings.Split(dbs, ","))
 	}
 	t.CreatedAt = fromMicros(created)
 	t.ExpiresAt, t.RevokedAt, t.LastUsedAt = ptrTime(exp), ptrTime(rev), ptrTime(used)
@@ -461,7 +462,7 @@ func (s *Store) CreateToken(ctx context.Context, t store.Token) error {
 		kind = store.TokenAPI
 	}
 	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.UserID, t.OrgID, t.Name, t.Prefix, t.Hash, strings.Join(t.Scopes, ","), strings.Join(t.DatabaseIDs, ","), micros(t.CreatedAt),
+		t.ID, t.UserID, t.OrgID, t.Name, t.Prefix, t.Hash, strings.Join(t.Scopes, ","), strings.Join(ids.Strings(t.DatabaseIDs), ","), micros(t.CreatedAt),
 		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID)
 
 	return err
@@ -471,12 +472,12 @@ func (s *Store) GetTokenByPrefix(ctx context.Context, prefix string) (store.Toke
 	return scanToken(s.queryRow(ctx, `SELECT `+tokenCols+` FROM tokens WHERE prefix = ?`, prefix))
 }
 
-func (s *Store) ListTokens(ctx context.Context, orgID, userID string, p store.Page) ([]store.Token, *store.Cursor, error) {
+func (s *Store) ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p store.Page) ([]store.Token, *store.Cursor, error) {
 	q, args := keyset(`SELECT `+tokenCols+` FROM tokens WHERE org_id = ? AND user_id = ? AND kind = 'api' AND revoked_at IS NULL`, []any{orgID, userID}, p, "created_at", "id")
 	return list(s, ctx, q, args, p.Size, scanToken, func(t store.Token) store.Cursor { return store.Cursor{CreatedAt: t.CreatedAt, ID: t.ID} })
 }
 
-func (s *Store) RevokeToken(ctx context.Context, orgID, userID, id string, at time.Time) error {
+func (s *Store) RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error {
 	return s.one(ctx, `UPDATE tokens SET revoked_at = ? WHERE id = ? AND org_id = ? AND user_id = ? AND revoked_at IS NULL`, micros(at), id, orgID, userID)
 }
 
@@ -541,7 +542,7 @@ func (s *Store) SetTokenHash(ctx context.Context, id, hash string) error {
 	return s.one(ctx, `UPDATE tokens SET hash = ? WHERE id = ?`, hash, id)
 }
 
-func (s *Store) CountTokens(ctx context.Context, orgID string) (int, error) {
+func (s *Store) CountTokens(ctx context.Context, orgID ids.OrgID) (int, error) {
 	return s.count(ctx, `SELECT count(*) FROM tokens WHERE org_id = ? AND kind = 'api' AND revoked_at IS NULL`, orgID)
 }
 
@@ -579,13 +580,13 @@ func (s *Store) CreateDatabase(ctx context.Context, d store.Database) error {
 	return err
 }
 
-func (s *Store) GetDatabase(ctx context.Context, orgID, id string) (store.Database, error) {
+func (s *Store) GetDatabase(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID) (store.Database, error) {
 	return scanDatabase(s.queryRow(ctx, `SELECT `+dbCols+` FROM databases WHERE org_id = ? AND id = ? AND deleted_at IS NULL`, orgID, id))
 }
 
-func (s *Store) ListDatabases(ctx context.Context, orgID string, p store.Page) ([]store.Database, *store.Cursor, error) {
+func (s *Store) ListDatabases(ctx context.Context, orgID ids.OrgID, p store.Page) ([]store.Database, *store.Cursor, error) {
 	q, args := keyset(`SELECT `+dbCols+` FROM databases WHERE org_id = ? AND deleted_at IS NULL`, []any{orgID}, p, "created_at", "id")
-	return list(s, ctx, q, args, p.Size, scanDatabase, func(d store.Database) store.Cursor { return store.Cursor{CreatedAt: d.CreatedAt, ID: d.ID} })
+	return list(s, ctx, q, args, p.Size, scanDatabase, func(d store.Database) store.Cursor { return store.Cursor{CreatedAt: d.CreatedAt, ID: string(d.ID)} })
 }
 
 func (s *Store) UpdateDatabase(ctx context.Context, d store.Database) error {
@@ -609,7 +610,7 @@ func (s *Store) UpdateDatabase(ctx context.Context, d store.Database) error {
 	return nil
 }
 
-func (s *Store) CountDatabases(ctx context.Context, orgID string) (int, error) {
+func (s *Store) CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error) {
 	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL`, orgID)
 }
 
@@ -660,11 +661,11 @@ func (s *Store) CreateOperation(ctx context.Context, o store.Operation) error {
 	return err
 }
 
-func (s *Store) GetOperation(ctx context.Context, orgID, id string) (store.Operation, error) {
+func (s *Store) GetOperation(ctx context.Context, orgID ids.OrgID, id string) (store.Operation, error) {
 	return scanOperation(s.queryRow(ctx, `SELECT `+opCols+` FROM operations WHERE org_id = ? AND id = ?`, orgID, id))
 }
 
-func (s *Store) ListOperations(ctx context.Context, orgID, target string, p store.Page) ([]store.Operation, *store.Cursor, error) {
+func (s *Store) ListOperations(ctx context.Context, orgID ids.OrgID, target string, p store.Page) ([]store.Operation, *store.Cursor, error) {
 	base := `SELECT ` + opCols + ` FROM operations WHERE org_id = ?`
 	args := []any{orgID}
 
@@ -677,7 +678,7 @@ func (s *Store) ListOperations(ctx context.Context, orgID, target string, p stor
 	return list(s, ctx, q, args, p.Size, scanOperation, func(o store.Operation) store.Cursor { return store.Cursor{CreatedAt: o.CreatedAt, ID: o.ID} })
 }
 
-func (s *Store) CancelOperation(ctx context.Context, orgID, id string, at time.Time) (store.Operation, error) {
+func (s *Store) CancelOperation(ctx context.Context, orgID ids.OrgID, id string, at time.Time) (store.Operation, error) {
 	res, err := s.exec(ctx, `UPDATE operations SET state = 'cancelled', updated_at = ?, finished_at = ?
 		WHERE org_id = ? AND id = ? AND state = 'pending'`, micros(at), micros(at), orgID, id)
 	if err != nil {
@@ -719,26 +720,26 @@ func (s *Store) CreateBackup(ctx context.Context, b store.Backup) error {
 	return err
 }
 
-func (s *Store) GetBackup(ctx context.Context, orgID, id string) (store.Backup, error) {
+func (s *Store) GetBackup(ctx context.Context, orgID ids.OrgID, id string) (store.Backup, error) {
 	return scanBackup(s.queryRow(ctx, `SELECT `+backupCols+` FROM backups WHERE org_id = ? AND id = ?`, orgID, id))
 }
 
-func (s *Store) ListBackups(ctx context.Context, orgID, databaseID string, p store.Page) ([]store.Backup, *store.Cursor, error) {
+func (s *Store) ListBackups(ctx context.Context, orgID ids.OrgID, databaseID ids.DatabaseID, p store.Page) ([]store.Backup, *store.Cursor, error) {
 	q, args := keyset(`SELECT `+backupCols+` FROM backups WHERE org_id = ? AND database_id = ?`, []any{orgID, databaseID}, p, "created_at", "id")
 	return list(s, ctx, q, args, p.Size, scanBackup, func(b store.Backup) store.Cursor { return store.Cursor{CreatedAt: b.CreatedAt, ID: b.ID} })
 }
 
-func (s *Store) DeleteBackup(ctx context.Context, orgID, id string) error {
+func (s *Store) DeleteBackup(ctx context.Context, orgID ids.OrgID, id string) error {
 	return s.one(ctx, `DELETE FROM backups WHERE org_id = ? AND id = ?`, orgID, id)
 }
 
-func (s *Store) CountBackups(ctx context.Context, orgID, databaseID string) (int, error) {
+func (s *Store) CountBackups(ctx context.Context, orgID ids.OrgID, databaseID ids.DatabaseID) (int, error) {
 	return s.count(ctx, `SELECT count(*) FROM backups WHERE org_id = ? AND database_id = ?`, orgID, databaseID)
 }
 
 // Idempotency
 
-func (s *Store) GetIdempotency(ctx context.Context, orgID, key string, notBefore time.Time) (store.Idempotency, error) {
+func (s *Store) GetIdempotency(ctx context.Context, orgID ids.OrgID, key string, notBefore time.Time) (store.Idempotency, error) {
 	i := store.Idempotency{OrgID: orgID, Key: key}
 	var resp string
 	var created int64
@@ -833,7 +834,7 @@ func (s *Store) ResealSecrets(ctx context.Context, fn func(string) (string, erro
 	return st, nil
 }
 
-func (s *Store) StorageUsed(ctx context.Context, orgID string) (int64, error) {
+func (s *Store) StorageUsed(ctx context.Context, orgID ids.OrgID) (int64, error) {
 	var n int64
 	err := s.queryRow(ctx, `SELECT
 		CAST(

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 )
 
@@ -65,7 +66,7 @@ const (
 type AuditEvent struct {
 	Seq      int64
 	At       time.Time
-	OrgID    string
+	OrgID    ids.OrgID
 	Actor    string      // user id, or "system"
 	Action   AuditAction // e.g. AuditTokenCreate
 	Target   string      // e.g. "tokens/<id>"

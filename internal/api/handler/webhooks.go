@@ -20,7 +20,7 @@ func toWebhook(w store.Webhook) gen.Webhook {
 		ev[i] = gen.WebhookEvent(e)
 	}
 
-	return gen.Webhook{Id: w.ID, OrgId: w.OrgID, Url: w.URL, Description: w.Description, Events: ev, Enabled: w.Enabled, CreateTime: w.CreatedAt}
+	return gen.Webhook{Id: w.ID, OrgId: string(w.OrgID), Url: w.URL, Description: w.Description, Events: ev, Enabled: w.Enabled, CreateTime: w.CreatedAt}
 }
 
 func toDelivery(d store.Delivery) gen.WebhookDelivery {
@@ -44,7 +44,7 @@ func eventNames(in []gen.WebhookEvent) []string {
 }
 
 // webhookAdmin checks that the caller administers the organization in the path.
-func (s *Server) webhookAdmin(ctx context.Context, orgID string) (*principal, error) {
+func (s *Server) webhookAdmin(ctx context.Context, orgID ids.OrgID) (*principal, error) {
 	p, err := need(ctx, gen.OrgAdmin)
 	if err != nil {
 		return nil, err
@@ -54,7 +54,7 @@ func (s *Server) webhookAdmin(ctx context.Context, orgID string) (*principal, er
 }
 
 func (s *Server) ListWebhooks(ctx context.Context, req gen.ListWebhooksRequestObject) (gen.ListWebhooksResponseObject, error) {
-	p, err := s.webhookAdmin(ctx, req.Id)
+	p, err := s.webhookAdmin(ctx, ids.OrgID(req.Id))
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (s *Server) validateHook(url *string, events *[]gen.WebhookEvent) ([]string
 }
 
 func (s *Server) CreateWebhook(ctx context.Context, req gen.CreateWebhookRequestObject) (gen.CreateWebhookResponseObject, error) {
-	p, err := s.webhookAdmin(ctx, req.Id)
+	p, err := s.webhookAdmin(ctx, ids.OrgID(req.Id))
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req gen.CreateWebhookRequest
 			return err
 		}
 		// The URL can hold a secret of its own, so only its host goes in the log.
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditWebhookCreate, "orgs/"+p.OrgID+"/webhooks/"+w.ID, "host "+hostOf(w.URL)+" events "+strings.Join(events, ","))
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditWebhookCreate, p.OrgID.Resource()+"/webhooks/"+w.ID, "host "+hostOf(w.URL)+" events "+strings.Join(events, ","))
 	})
 	if err != nil {
 		return nil, err
@@ -153,7 +153,7 @@ func hostOf(raw string) string {
 }
 
 func (s *Server) GetWebhook(ctx context.Context, req gen.GetWebhookRequestObject) (gen.GetWebhookResponseObject, error) {
-	p, err := s.webhookAdmin(ctx, req.Id)
+	p, err := s.webhookAdmin(ctx, ids.OrgID(req.Id))
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Server) GetWebhook(ctx context.Context, req gen.GetWebhookRequestObject
 }
 
 func (s *Server) UpdateWebhook(ctx context.Context, req gen.UpdateWebhookRequestObject) (gen.UpdateWebhookResponseObject, error) {
-	p, err := s.webhookAdmin(ctx, req.Id)
+	p, err := s.webhookAdmin(ctx, ids.OrgID(req.Id))
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (s *Server) UpdateWebhook(ctx context.Context, req gen.UpdateWebhookRequest
 		}
 		out = w
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditWebhookUpdate, "orgs/"+p.OrgID+"/webhooks/"+w.ID, fmt.Sprintf("host %s enabled %v events %s", hostOf(w.URL), w.Enabled, strings.Join(w.Events, ",")))
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditWebhookUpdate, p.OrgID.Resource()+"/webhooks/"+w.ID, fmt.Sprintf("host %s enabled %v events %s", hostOf(w.URL), w.Enabled, strings.Join(w.Events, ",")))
 	})
 	if err != nil {
 		return nil, err
@@ -223,7 +223,7 @@ func (s *Server) UpdateWebhook(ctx context.Context, req gen.UpdateWebhookRequest
 }
 
 func (s *Server) DeleteWebhook(ctx context.Context, req gen.DeleteWebhookRequestObject) (gen.DeleteWebhookResponseObject, error) {
-	p, err := s.webhookAdmin(ctx, req.Id)
+	p, err := s.webhookAdmin(ctx, ids.OrgID(req.Id))
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +235,7 @@ func (s *Server) DeleteWebhook(ctx context.Context, req gen.DeleteWebhookRequest
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditWebhookDelete, "orgs/"+p.OrgID+"/webhooks/"+req.WebhookId, "")
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditWebhookDelete, p.OrgID.Resource()+"/webhooks/"+req.WebhookId, "")
 	})
 	if err != nil {
 		return nil, err
@@ -245,7 +245,7 @@ func (s *Server) DeleteWebhook(ctx context.Context, req gen.DeleteWebhookRequest
 }
 
 func (s *Server) ListWebhookDeliveries(ctx context.Context, req gen.ListWebhookDeliveriesRequestObject) (gen.ListWebhookDeliveriesResponseObject, error) {
-	p, err := s.webhookAdmin(ctx, req.Id)
+	p, err := s.webhookAdmin(ctx, ids.OrgID(req.Id))
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +275,7 @@ func (s *Server) ListWebhookDeliveries(ctx context.Context, req gen.ListWebhookD
 }
 
 func (s *Server) TestWebhook(ctx context.Context, req gen.TestWebhookRequestObject) (gen.TestWebhookResponseObject, error) {
-	p, err := s.webhookAdmin(ctx, req.Id)
+	p, err := s.webhookAdmin(ctx, ids.OrgID(req.Id))
 	if err != nil {
 		return nil, err
 	}

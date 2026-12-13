@@ -6,6 +6,7 @@ package handler
 
 import (
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -190,11 +191,12 @@ type Authenticator struct{ s *Server }
 
 // Caller is an authenticated user acting in one org.
 type Caller struct {
-	UserID, OrgID string
-	Role          store.Role
-	Verified      bool
-	p             *principal
-	s             *Server
+	UserID   string
+	OrgID    ids.OrgID
+	Role     store.Role
+	Verified bool
+	p        *principal
+	s        *Server
 }
 
 // AllowsRequest reports whether the organization accepts the address r comes from. Resolve has
@@ -207,7 +209,7 @@ func (c Caller) AllowsRequest(r *http.Request) bool {
 func (c Caller) Can(scope gen.Scope) bool { return c.p.has(scope) }
 
 // CanUseDatabase reports whether the caller's token reaches database id (a limited token does not reach others).
-func (c Caller) CanUseDatabase(id string) bool { return c.p.mayUse(id) }
+func (c Caller) CanUseDatabase(id ids.DatabaseID) bool { return c.p.mayUse(id) }
 
 // Authenticate checks the Authorization header. On failure it has already written the
 // problem+json response and returns false.

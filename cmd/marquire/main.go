@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/loadtest"
 	"log/slog"
 	"net"
@@ -561,14 +562,14 @@ func operatorCmd(args []string) error {
 
 	if args[0] == "move" {
 		if *cancel {
-			return app.CancelMove(context.Background(), st, args[1], time.Now())
+			return app.CancelMove(context.Background(), st, ids.DatabaseID(args[1]), time.Now())
 		}
 
 		return moveDatabase(st, args[1], *agentID)
 	}
 
 	if args[0] == "takeover" { // its host is lost
-		done, err := app.TakeOver(context.Background(), st, args[1], *agentID, *force, time.Now())
+		done, err := app.TakeOver(context.Background(), st, ids.DatabaseID(args[1]), *agentID, *force, time.Now())
 		if err != nil {
 			return err
 		}
@@ -579,7 +580,7 @@ func operatorCmd(args []string) error {
 	}
 
 	if args[0] == "clear-ip-allowlist" { // for an organization whose addresses changed
-		if err := st.SetOrgAllowedCIDRs(context.Background(), args[1], nil); err != nil {
+		if err := st.SetOrgAllowedCIDRs(context.Background(), ids.OrgID(args[1]), nil); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("no organization with the id %s", args[1])
 			}
@@ -612,7 +613,7 @@ func moveDatabase(st store.Store, id, to string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	moving, err := app.Move(ctx, st, id, to, time.Now())
+	moving, err := app.Move(ctx, st, ids.DatabaseID(id), to, time.Now())
 	if err != nil {
 		return err
 	}
@@ -620,7 +621,7 @@ func moveDatabase(st store.Store, id, to string) error {
 
 	said := ""
 	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); {
-		in, err := st.GetInstance(ctx, id)
+		in, err := st.GetInstance(ctx, ids.DatabaseID(id))
 		if err != nil {
 			return err
 		}

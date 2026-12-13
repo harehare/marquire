@@ -4,6 +4,7 @@ package handler
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"net/http"
 
 	"github.com/harehare/marquire/internal/api/gen"
@@ -21,7 +22,7 @@ func (s *Server) GetMfaRequirement(ctx context.Context, req gen.GetMfaRequiremen
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -39,7 +40,7 @@ func (s *Server) SetMfaRequirement(ctx context.Context, req gen.SetMfaRequiremen
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -63,7 +64,7 @@ func (s *Server) SetMfaRequirement(ctx context.Context, req gen.SetMfaRequiremen
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditOrgRequireMFA, "orgs/"+p.OrgID, what)
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditOrgRequireMFA, p.OrgID.Resource(), what)
 	})
 	if err != nil {
 		return nil, err

@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 
 	"github.com/harehare/marquire/internal/store"
@@ -26,7 +27,7 @@ func (s *Store) AddUsage(ctx context.Context, rows []store.UsageRow) error {
 	})
 }
 
-func (s *Store) ListUsage(ctx context.Context, orgID, fromDay, toDay string) ([]store.UsageRow, error) {
+func (s *Store) ListUsage(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) ([]store.UsageRow, error) {
 	rows, err := s.query(ctx, `SELECT org_id, database_id, day, queries, errors, bytes_out, running_seconds FROM usage_daily
 		WHERE org_id = ? AND day >= ? AND day <= ? ORDER BY day, database_id`, orgID, fromDay, toDay)
 	if err != nil {
@@ -41,7 +42,7 @@ func (s *Store) ListUsage(ctx context.Context, orgID, fromDay, toDay string) ([]
 	})
 }
 
-func (s *Store) CountQueries(ctx context.Context, orgID, fromDay, toDay string) (int64, error) {
+func (s *Store) CountQueries(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) (int64, error) {
 	var n int64
 	err := s.queryRow(ctx, `SELECT COALESCE(SUM(queries), 0) FROM usage_daily WHERE org_id = ? AND day >= ? AND day <= ?`, orgID, fromDay, toDay).Scan(&n)
 
@@ -72,7 +73,7 @@ func (s *Store) QueriesByOrg(ctx context.Context, fromDay, toDay string) ([]stor
 	})
 }
 
-func (s *Store) ClaimUsageAlert(ctx context.Context, orgID, month string, threshold int, now time.Time) (bool, error) {
+func (s *Store) ClaimUsageAlert(ctx context.Context, orgID ids.OrgID, month string, threshold int, now time.Time) (bool, error) {
 	res, err := s.exec(ctx, `INSERT INTO usage_alerts (org_id, month, threshold, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, orgID, month, threshold, now.UTC())
 	if err != nil {
 		return false, err
