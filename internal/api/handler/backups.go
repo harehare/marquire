@@ -96,7 +96,7 @@ func (s *Server) CreateBackup(ctx context.Context, req gen.CreateBackupRequestOb
 			return operationResult{}, errQuota("backups per database", limit)
 		}
 
-		used, err := store.StorageUsed(ctx, tx, org.ID)
+		used, err := tx.StorageUsed(ctx, org.ID)
 		if err != nil {
 			return operationResult{}, err
 		}

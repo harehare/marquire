@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/plan"
-	"github.com/harehare/marquire/internal/store"
 )
 
 // The storage limit is checked against what the agents last measured, about once a minute, plus
@@ -91,7 +90,7 @@ func (g *Gateway) loadStorage(ctx context.Context, orgID string, now time.Time) 
 		return nil
 	}
 
-	used, err := store.StorageUsed(ctx, g.Store, orgID)
+	used, err := g.Store.StorageUsed(ctx, orgID)
 	if err != nil {
 		g.Log.WarnContext(ctx, "gateway: storage limit: size lookup failed; admitting", "error", err)
 		return nil

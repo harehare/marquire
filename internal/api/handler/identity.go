@@ -67,7 +67,7 @@ func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (g
 	if err != nil {
 		return out, err
 	}
-	stored, err := store.StorageUsed(ctx, s.cfg.Store, o.ID)
+	stored, err := s.cfg.Store.StorageUsed(ctx, o.ID)
 	out.Usage = &gen.Usage{Databases: dbs, Tokens: toks, Members: mem, QueriesThisMonth: q, StorageBytes: stored}
 
 	return out, err

@@ -803,4 +803,8 @@ type Store interface {
 
 	GetIdempotency(ctx context.Context, orgID, key string, notBefore time.Time) (Idempotency, error)
 	PutIdempotency(ctx context.Context, i Idempotency) error
+
+	// StorageUsed is what an organization keeps on disk: each database's last measured store and
+	// every backup. A database that was never measured counts as empty.
+	StorageUsed(ctx context.Context, orgID string) (int64, error)
 }

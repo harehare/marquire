@@ -261,7 +261,7 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 			return operationResult{}, errQuota("databases", limit)
 		}
 
-		used, err := store.StorageUsed(ctx, tx, org.ID)
+		used, err := tx.StorageUsed(ctx, org.ID)
 		if err != nil {
 			return operationResult{}, err
 		}

@@ -832,3 +832,14 @@ func (s *Store) ResealSecrets(ctx context.Context, fn func(string) (string, erro
 
 	return st, nil
 }
+
+func (s *Store) StorageUsed(ctx context.Context, orgID string) (int64, error) {
+	var n int64
+	err := s.queryRow(ctx, `SELECT
+		CAST(
+    		(SELECT COALESCE(SUM(store_bytes), 0) FROM instances WHERE org_id = ? AND run <> 'absent')
+    		+
+			(SELECT COALESCE(SUM(bytes), 0) FROM backups WHERE org_id = ?) AS BIGINT)`, orgID, orgID).Scan(&n)
+
+	return n, err
+}
