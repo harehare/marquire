@@ -3,6 +3,7 @@
 package agent_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -60,6 +61,8 @@ type rig struct {
 	down atomic.Bool
 	// max is the agent's MaxDatabases.
 	max int
+	// measureEvery is the agent's MeasureEvery; zero is 50ms.
+	measureEvery time.Duration
 	// data is how the agent offers its databases; zero is loopback without TLS.
 	data agent.DataPath
 }
@@ -95,7 +98,7 @@ func (r *rig) start(id string, bins map[string]string) {
 	r.ctx, r.stop = context.WithCancel(context.Background())
 	r.agent = agent.New(agent.Config{ID: id, Dir: r.dir, Control: &agentapi.Client{Base: r.srv.URL, Token: token},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Binaries: bins, MaxDatabases: r.max, Data: r.data,
-		Wait: 200 * time.Millisecond, StartTimeout: 5 * time.Second, StopTimeout: 3 * time.Second, ArchiveEvery: 50 * time.Millisecond, MeasureEvery: 50 * time.Millisecond, RestartBackoff: 50 * time.Millisecond, ControlBackoff: 20 * time.Millisecond, ControlBackoffMax: 100 * time.Millisecond})
+		Wait: 200 * time.Millisecond, StartTimeout: 5 * time.Second, StopTimeout: 3 * time.Second, ArchiveEvery: 50 * time.Millisecond, MeasureEvery: cmp.Or(r.measureEvery, 50*time.Millisecond), RestartBackoff: 50 * time.Millisecond, ControlBackoff: 20 * time.Millisecond, ControlBackoffMax: 100 * time.Millisecond})
 
 	r.done = make(chan struct{})
 	go func() { _ = r.agent.Run(r.ctx); close(r.done) }()
@@ -702,6 +705,27 @@ func TestTheSizeOfARunningDatabaseIsReported(t *testing.T) {
 
 	got := r.until(in.DatabaseID, "a size reading", func(i store.Instance) bool { return i.StoreBytes != nil && i.Documents != nil && i.MeasuredAt != nil })
 	if *got.StoreBytes != 4096 || *got.Documents != 3 || got.Phase != "running" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestTheSizeIsReadOnceMoreBeforeADatabaseStops(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	r.shutdown()
+	r.measureEvery = time.Hour // no periodic reading gets in first
+	r.start("a1", bins(t))
+
+	in := r.put("running", 1, store.DatabaseConfig{})
+	if got := r.until(in.DatabaseID, "running", phase("running")); got.StoreBytes != nil {
+		t.Fatalf("measured already: %+v", got)
+	}
+
+	if err := r.st.SetInstanceRun(context.Background(), in.DatabaseID, "stopped", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	got := r.until(in.DatabaseID, "stopped", phase("stopped"))
+	if got.StoreBytes == nil || *got.StoreBytes != 4096 || got.Documents == nil || *got.Documents != 3 {
 		t.Fatalf("%+v", got)
 	}
 }

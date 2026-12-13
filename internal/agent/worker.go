@@ -125,10 +125,8 @@ func (w *worker) loop(ctx context.Context) {
 		case <-tick.C:
 			// Only while a process runs for the spec we last converged to.
 			if w.proc != nil && w.cur.Run == store.RunRunning {
-				if b, d, err := w.proc.measure(); err != nil {
-					w.log().Info("cannot measure", "error", err)
-				} else {
-					w.report(ctx, w.cur, store.PhaseRunning, w.proc.addr, "", func(r *agentapi.Report) { r.StoreBytes, r.Documents = &b, &d })
+				if size := w.size(); size != nil {
+					w.report(ctx, w.cur, store.PhaseRunning, w.proc.addr, "", size)
 				}
 			}
 		case <-retry:
@@ -245,8 +243,13 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 
 	if in.Run == store.RunStopped {
 		w.epoch = in.KeyEpoch // no process: the keys file is written at the next start
+		// The last chance to see what was written since the previous reading.
+		var last []func(*agentapi.Report)
+		if size := w.size(); size != nil && w.a.MeasureEvery >= 0 {
+			last = append(last, size)
+		}
 		w.stop()
-		w.report(ctx, in, store.PhaseStopped, "", "")
+		w.report(ctx, in, store.PhaseStopped, "", "", last...)
 
 		return nil, false
 	}
@@ -309,6 +312,22 @@ func specKey(in agentapi.Instance) string {
 func unreplicated(c store.DatabaseConfig) store.DatabaseConfig {
 	c.Replicated = nil
 	return c
+}
+
+// size reads how big the running database is, as something to add to a report; nil if no
+// process runs or it cannot say.
+func (w *worker) size() func(*agentapi.Report) {
+	if w.proc == nil {
+		return nil
+	}
+
+	b, d, err := w.proc.measure()
+	if err != nil {
+		w.log().Info("cannot measure", "error", err)
+		return nil
+	}
+
+	return func(r *agentapi.Report) { r.StoreBytes, r.Documents = &b, &d }
 }
 
 func (w *worker) stop() {
