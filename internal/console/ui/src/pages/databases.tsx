@@ -122,7 +122,7 @@ export function DatabasesPage() {
             <Stat label="Databases" value={me.org.usage.databases} of={me.org.limits.max_databases} />
             <Stat label="Documents" value={total("document_count")} />
             <Stat label="Queries this month" value={me.org.usage.queries_this_month} of={me.org.limits.max_queries_per_month} />
-            <Stat label="Stored" value={human(total("size_bytes"))} />
+            <Stat label="Stored, with backups" value={human(me.org.usage.storage_bytes)} of={human(me.org.limits.max_storage_bytes)} />
           </div>
           <div className="tiles">{list.map(tile)}</div>
           <div className="pair">

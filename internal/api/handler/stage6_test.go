@@ -402,3 +402,40 @@ func TestBackupExportNeedsAnAgentAndTheOwner(t *testing.T) {
 	problem(t, e.do("GET", "/backups/"+bid+"/download", alice.Token, nil), 404, "not-found")
 	problem(t, e.do("GET", "/backups/"+bid+"/download", mallory.Token, nil), 404, "not-found")
 }
+
+func TestBackupsCountAgainstTheStorageLimit(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	src, _ := e.createDB(u.Token, "docs")
+
+	b := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src, Kind: "manual", State: "available", Bytes: 60_000_000, CreatedAt: time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)}
+	if err := e.store.CreateBackup(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() resp {
+		return e.do("POST", "/databases/"+src+"/restore", u.Token, map[string]any{"backup_id": b.ID, "name": "copy"}, "Idempotency-Key", key())
+	}
+	backup := func() resp {
+		return e.do("POST", "/databases/"+src+"/backups", u.Token, nil, "Idempotency-Key", key())
+	}
+	// 60 MB kept and 60 MB more to restore is over 100 MB; a backup still fits.
+	problem(t, restore(), 403, "quota-exceeded")
+
+	if r := backup(); r.Status != 202 {
+		t.Fatalf("under the limit: %d %s", r.Status, r.Body)
+	}
+
+	var me gen.Me
+	e.do("GET", "/me", u.Token, nil).decode(t, &me)
+
+	if me.Org.Usage.StorageBytes != 60_000_000 || me.Org.Limits.MaxStorageBytes != 100_000_000 {
+		t.Fatalf("%+v %+v", me.Org.Usage, me.Org.Limits)
+	}
+	big := b
+	big.ID, big.Bytes = ids.New(), 40_000_000
+
+	if err := e.store.CreateBackup(context.Background(), big); err != nil {
+		t.Fatal(err)
+	}
+	problem(t, backup(), 403, "quota-exceeded")
+}

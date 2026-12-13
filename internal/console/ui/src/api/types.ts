@@ -2,8 +2,8 @@
 
 export interface List<T> { items: T[] }
 
-export interface Limits { max_databases: number; max_members: number; max_tokens: number; max_queries_per_month: number }
-export interface OrgUsage { databases: number; members: number; tokens: number; queries_this_month: number }
+export interface Limits { max_databases: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number }
+export interface OrgUsage { databases: number; members: number; tokens: number; queries_this_month: number; storage_bytes: number }
 export interface Org { id: string; name: string; plan: string; usage: OrgUsage; limits: Limits }
 export interface OrgSummary { id: string; name: string; role: string }
 

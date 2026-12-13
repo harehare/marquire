@@ -8,11 +8,13 @@ type Limits struct {
 	MaxMembers            int
 	// MaxQueriesPerMonth is the number of queries through the gateway per UTC calendar month.
 	MaxQueriesPerMonth int64
+	// MaxStorageBytes caps the databases and backups of an organization together.
+	MaxStorageBytes int64
 }
 
 var plans = map[string]Limits{
-	"free": {MaxDatabases: 3, MaxBackupsPerDatabase: 5, MaxTokens: 20, MaxMembers: 3, MaxQueriesPerMonth: 10_000},
-	"pro":  {MaxDatabases: 50, MaxBackupsPerDatabase: 100, MaxTokens: 200, MaxMembers: 50, MaxQueriesPerMonth: 1_000_000},
+	"free": {MaxDatabases: 3, MaxBackupsPerDatabase: 5, MaxTokens: 20, MaxMembers: 3, MaxQueriesPerMonth: 10_000, MaxStorageBytes: 100_000_000},
+	"pro":  {MaxDatabases: 50, MaxBackupsPerDatabase: 100, MaxTokens: 200, MaxMembers: 50, MaxQueriesPerMonth: 1_000_000, MaxStorageBytes: 10_000_000_000},
 }
 
 // For returns the limits of a plan; an unknown plan gets the free limits.

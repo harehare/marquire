@@ -62,6 +62,11 @@ func errQuota(what string, limit int) *Error {
 		fmt.Sprintf("the plan allows at most %d %s", limit, what))
 }
 
+func errStorageFull(limit int64) *Error {
+	return newError(http.StatusForbidden, problem.QuotaExceeded, "Quota Exceeded",
+		fmt.Sprintf("the plan allows at most %d bytes of databases and backups; delete a database or a backup", limit))
+}
+
 func errUnauthorized() *Error {
 	e := newError(http.StatusUnauthorized, problem.Unauthorized, "Unauthorized", "a valid bearer token is required")
 	e.Header = http.Header{"Www-Authenticate": {`Bearer realm="marquire"`}}

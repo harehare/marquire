@@ -24,10 +24,10 @@ export const Stat = ({ label, value, of }: { label: string; value: ReactNode; of
   <div><div className="muted">{label}</div><div className="stat">{value}{of != null ? <small> / {of}</small> : null}</div></div>
 );
 
-export const Meter = ({ label, used, max }: { label: string; used: number; max: number }) => (
+export const Meter = ({ label, used, max, show = String }: { label: string; used: number; max: number; show?: (n: number) => string }) => (
   <div>
     <div className="muted">{label}</div>
-    <div className="stat">{used}<small> / {max}</small></div>
+    <div className="stat">{show(used)}<small> / {show(max)}</small></div>
     <div className="meter"><i style={{ width: `${Math.min(100, (used / max) * 100)}%` }} /></div>
   </div>
 );

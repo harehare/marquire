@@ -46,7 +46,7 @@ type ImportResult struct {
 	// SkippedCount and FailedCount are complete even when the lists are cut at maxIssues.
 	SkippedCount int `json:"skipped_count"`
 	FailedCount  int `json:"failed_count"`
-	// Truncated is set when the import stopped at maxFiles or maxExpanded.
+	// Truncated is set when the import stopped early: at maxFiles, maxExpanded or the storage limit.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -116,7 +116,7 @@ func isMarkdown(p string) bool {
 // file in it into the database as a document, keeping its path. A single failing file does not
 // stop the others. Query parameters: strip (leading directories to drop, such as the folder a
 // repository archive wraps everything in) and prefix (put in front of every path).
-func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, addr, key string) (failed bool) {
+func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID string, t target) (failed bool) {
 	strip, prefix := 0, r.URL.Query().Get("prefix")
 	if v := r.URL.Query().Get("strip"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -146,12 +146,12 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, addr, ke
 		}
 		body, _ := json.Marshal(map[string]string{"path": name, "content": string(content)})
 
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPut, upstreamURL(addr, "/documents").String(), bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPut, upstreamURL(t.addr, "/documents").String(), bytes.NewReader(body))
 		if err != nil {
 			res.fail(name, err.Error())
 			return
 		}
-		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Authorization", "Bearer "+t.key)
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := g.proxy.Transport.RoundTrip(req)
@@ -231,6 +231,13 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, addr, ke
 		expanded += int64(len(content))
 		if expanded > maxExpanded {
 			res.Truncated = true
+			return false
+		}
+
+		if ok, _ := g.reserve(r.Context(), orgID, t.id, int64(len(content))); !ok {
+			res.skip(name, "the organization's storage limit is reached")
+			res.Truncated = true
+
 			return false
 		}
 		put(name, content)

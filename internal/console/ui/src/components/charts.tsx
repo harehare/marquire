@@ -1,5 +1,6 @@
 import type { Usage } from "../api/types";
 import { Note } from "./ui";
+import { human } from "../lib/format";
 import type { Org } from "../api/types";
 
 const daysIn = (month: string) => { const [y, m] = month.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
@@ -53,20 +54,21 @@ export function DayChart({ usage: u }: { usage: Usage }) {
 
 // What is close to or over a plan limit, as notices for the top of a page.
 export function LimitNotices({ org: o }: { org: Org }) {
-  const checks: [string, number, number, string][] = [
+  const checks: [string, number, number, string, ((n: number) => string)?][] = [
     ["Queries this month", o.usage.queries_this_month, o.limits.max_queries_per_month, "Over the allowance, queries are refused until next month (UTC)."],
+    ["Storage", o.usage.storage_bytes, o.limits.max_storage_bytes, "At the limit, writes, new backups and restores are refused. Delete a database or a backup.", human],
     ["Databases", o.usage.databases, o.limits.max_databases, "Delete one or change plan to add more."],
     ["Tokens", o.usage.tokens, o.limits.max_tokens, "Revoke tokens you no longer use."],
     ["Members", o.usage.members, o.limits.max_members, ""],
   ];
   return (
     <>
-      {checks.map(([label, used, max, what]) => {
+      {checks.map(([label, used, max, what, show = String]) => {
         if (!max) return null;
 
-        if (used >= max) return <Note key={label} kind="error">{`${label}: at the limit (${used} of ${max}). ${what}`}</Note>;
+        if (used >= max) return <Note key={label} kind="error">{`${label}: at the limit (${show(used)} of ${show(max)}). ${what}`}</Note>;
 
-        if (used >= max * 0.8) return <Note key={label}>{`${label}: ${used} of ${max} used. ${what}`}</Note>;
+        if (used >= max * 0.8) return <Note key={label}>{`${label}: ${show(used)} of ${show(max)} used. ${what}`}</Note>;
         return null;
       })}
     </>
