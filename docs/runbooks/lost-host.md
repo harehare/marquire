@@ -1,6 +1,6 @@
 # A database host is lost
 
-Replicated databases ([ADR-0038](../adr/0038-replicated-databases.md)) can be rebuilt on another agent. Others can only be restored from backups that reached `--backup-url`.
+Replicated databases can be rebuilt on another agent. Others can only be restored from backups that reached `--backup-url`.
 
 1. **Make sure the host is really gone.** A host that is only unreachable may still be serving and writing; what it writes after the takeover is not carried over.
 2. Check that another agent is in touch and has room (admin page, "Database hosts"). It needs the same `--backup-url` and the database's `mq-db` version.

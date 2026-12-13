@@ -2,7 +2,7 @@
 
 package agent
 
-// A takeover (ADR-0038) gives a database to another agent and raises its epoch. The new owner
+// A takeover gives a database to another agent and raises its epoch. The new owner
 // rebuilds it from the replica; an owner of an earlier epoch sets its data aside.
 
 import (

@@ -9,7 +9,7 @@ import { FlashProvider } from "./components/flash";
 
 const me = {
   user: { id: "u1", email: "a@example.com", email_verified: true },
-  org: { id: "o1", name: "acme", plan: "free", usage: { databases: 1, members: 1, tokens: 0, queries_this_month: 3 }, limits: { max_databases: 5, max_members: 3, max_tokens: 10, max_queries_per_month: 1000 } },
+  org: { id: "o1", name: "acme", plan: "free", usage: { databases: 1, members: 1, tokens: 0, queries_this_month: 3, storage_bytes: 0 }, limits: { max_databases: 5, max_members: 3, max_tokens: 10, max_queries_per_month: 1000, max_storage_bytes: 100000000 } },
   role: "owner",
 };
 const dbs = { items: [{ id: "d1", name: "notes", state: "active", mqdb_version: "0.4", create_time: "2026-01-01T00:00:00Z" }] };

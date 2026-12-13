@@ -19,7 +19,7 @@ import (
 )
 
 // A replicated database is taken over by another host and keeps its id and data; the old host
-// sets its copy aside when it comes back, and can take it over again (ADR-0038).
+// sets its copy aside when it comes back, and can take it over again.
 func TestRealMqdbTakeover(t *testing.T) {
 	bin := mqdbBin(t)
 	offsite := "file:" + t.TempDir()

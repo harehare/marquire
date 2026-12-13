@@ -1,6 +1,6 @@
 # Runbook: rotating `MARQUIRE_TOKEN_PEPPER`
 
-Do this on a schedule, or at once if the pepper may have leaked. Nobody is signed out. Back up the database first. Design: [ADR-0028](../adr/0028-pepper-rotation.md).
+Do this on a schedule, or at once if the pepper may have leaked. Nobody is signed out. Back up the database first.
 
 **1. Make a new pepper and keep the old one.**
 ```sh

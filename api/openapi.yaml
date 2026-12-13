@@ -895,13 +895,14 @@ components:
       enum: [free, pro]
     Limits:
       type: object
-      required: [max_databases, max_backups_per_database, max_tokens, max_members, max_queries_per_month]
+      required: [max_databases, max_backups_per_database, max_tokens, max_members, max_queries_per_month, max_storage_bytes]
       properties:
         max_databases: {type: integer}
         max_backups_per_database: {type: integer}
         max_tokens: {type: integer}
         max_members: {type: integer}
         max_queries_per_month: {type: integer, format: int64}
+        max_storage_bytes: {type: integer, format: int64, description: 'Databases and backups together'}
     UsageAmounts:
       type: object
       required: [queries, errors, bytes_out, running_seconds]
@@ -944,12 +945,13 @@ components:
         running_seconds: {type: integer, format: int64}
     Usage:
       type: object
-      required: [databases, tokens, members, queries_this_month]
+      required: [databases, tokens, members, queries_this_month, storage_bytes]
       properties:
         databases: {type: integer}
         tokens: {type: integer}
         members: {type: integer}
         queries_this_month: {type: integer, format: int64}
+        storage_bytes: {type: integer, format: int64, description: 'Databases as last measured, plus backups'}
     Org:
       type: object
       required: [id, name, plan, create_time]

@@ -1,6 +1,6 @@
 package handler
 
-// Per-organization IP allowlists (ADR-0035).
+// Per-organization IP allowlists.
 
 import (
 	"context"

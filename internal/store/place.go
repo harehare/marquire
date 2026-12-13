@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Place chooses the agent for a database (ADR-0038): of those in touch with room, not from,
+// Place chooses the agent for a database: of those in touch with room, not from,
 // the one with the most free disk for each database it would then hold, so that hosts fill in
 // proportion to their disks. Equal ones are told apart by name, so that everyone who asks gets
 // the same answer. Empty if there is none.

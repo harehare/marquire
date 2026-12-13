@@ -2,7 +2,7 @@
 
 package agent
 
-// A replicated database (ADR-0038) has a copy off this host that is kept up to date: a base
+// A replicated database has a copy off this host that is kept up to date: a base
 // backup and the log since, from which it can be rebuilt anywhere. It is a backup the service
 // makes for itself, held as <database>/replica-<epoch>-<n>; a takeover raises the epoch. Losing this host loses what was written after the last copy.
 

@@ -260,6 +260,15 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 		if limit := plan.For(org.Plan).MaxDatabases; n >= limit {
 			return operationResult{}, errQuota("databases", limit)
 		}
+
+		used, err := tx.StorageUsed(ctx, org.ID)
+		if err != nil {
+			return operationResult{}, err
+		}
+		// The restored copy is about the size of the backup.
+		if limit := plan.For(org.Plan).MaxStorageBytes; used+bk.Bytes > limit {
+			return operationResult{}, errStorageFull(limit)
+		}
 		now := s.cfg.Now()
 
 		d := store.Database{ID: ids.New(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: src.MqdbVersion, State: store.DatabaseCreating, Config: src.Config,

@@ -20,7 +20,7 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-// Signing in with an identity provider (ADR-0030). The browser leaves for the provider and comes
+// Signing in with an identity provider. The browser leaves for the provider and comes
 // back to /callback, which can only answer with a redirect, so it hands the console a one-time
 // code (/login?sso=CODE) that the console trades for a session with POST /oauth/exchange. The
 // session token never travels in a URL.

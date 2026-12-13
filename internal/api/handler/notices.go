@@ -1,6 +1,6 @@
 package handler
 
-// Mail that lets an account's owner notice use they did not make (ADR-0036).
+// Mail that lets an account's owner notice use they did not make.
 
 import (
 	"context"

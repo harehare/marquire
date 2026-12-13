@@ -635,7 +635,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("/v1/databases/{id}/import", gw.Handler())
 	root.Handle("/agent/v1/", api.Handler())
 	// Remote MCP calls the API above in process, so a token can do no more here than there.
-	// With a public URL, MCP clients can also sign in with OAuth (ADR-0034).
+	// With a public URL, MCP clients can also sign in with OAuth.
 	authz, resourceMetadata := auth_.OAuth()
 	if authz != nil {
 		for _, pattern := range handler.OAuthPatterns {

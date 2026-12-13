@@ -49,7 +49,7 @@ type Org struct {
 	Plan      string
 	CreatedAt time.Time
 	// AllowedCIDRs limits where the organization's tokens may be used from; empty means anywhere.
-	// RequireMFA closes the organization to members without multi-factor authentication (ADR-0036).
+	// RequireMFA closes the organization to members without multi-factor authentication.
 	RequireMFA   bool
 	AllowedCIDRs []string
 }
@@ -281,7 +281,7 @@ type DatabaseConfig struct {
 	TimeoutS     *int  `json:"timeout_s,omitempty"`
 	RateLimitRPS *int  `json:"rate_limit_rps,omitempty"`
 	AccessLog    *bool `json:"access_log,omitempty"`
-	// Replicated keeps a copy off the database's host up to date (ADR-0038).
+	// Replicated keeps a copy off the database's host up to date.
 	Replicated *bool `json:"replicated,omitempty"`
 }
 
@@ -441,7 +441,7 @@ type Instance struct {
 	UpdatedAt     time.Time
 	// ReplicatedAt is up to when a replicated database's data is off its host; nil if never.
 	ReplicatedAt *time.Time
-	// Epoch counts takeovers (ADR-0038); ReplicaEpoch is the epoch whose replica was last copied.
+	// Epoch counts takeovers; ReplicaEpoch is the epoch whose replica was last copied.
 	Epoch, ReplicaEpoch int64
 	// MoveTo is the agent the database is being moved to; empty when it is not moving.
 	MoveTo string
@@ -803,4 +803,8 @@ type Store interface {
 
 	GetIdempotency(ctx context.Context, orgID, key string, notBefore time.Time) (Idempotency, error)
 	PutIdempotency(ctx context.Context, i Idempotency) error
+
+	// StorageUsed is what an organization keeps on disk: each database's last measured store and
+	// every backup. A database that was never measured counts as empty.
+	StorageUsed(ctx context.Context, orgID string) (int64, error)
 }

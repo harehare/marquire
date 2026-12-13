@@ -1,6 +1,6 @@
 package handler
 
-// An organization that requires multi-factor authentication of its members (ADR-0036).
+// An organization that requires multi-factor authentication of its members.
 
 import (
 	"context"

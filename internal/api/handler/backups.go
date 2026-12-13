@@ -95,6 +95,15 @@ func (s *Server) CreateBackup(ctx context.Context, req gen.CreateBackupRequestOb
 		if limit := plan.For(org.Plan).MaxBackupsPerDatabase; n >= limit {
 			return operationResult{}, errQuota("backups per database", limit)
 		}
+
+		used, err := tx.StorageUsed(ctx, org.ID)
+		if err != nil {
+			return operationResult{}, err
+		}
+
+		if limit := plan.For(org.Plan).MaxStorageBytes; used >= limit {
+			return operationResult{}, errStorageFull(limit)
+		}
 		now := s.cfg.Now()
 
 		b := store.Backup{ID: ids.New(), OrgID: p.OrgID, DatabaseID: d.ID, Kind: store.BackupManual, State: store.BackupPending, CreatedAt: now}

@@ -46,7 +46,7 @@ func toOrg(o store.Org, role store.Role) gen.Org {
 func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (gen.Org, error) {
 	out := toOrg(o, role)
 	l := plan.For(o.Plan)
-	out.Limits = &gen.Limits{MaxDatabases: l.MaxDatabases, MaxBackupsPerDatabase: l.MaxBackupsPerDatabase, MaxTokens: l.MaxTokens, MaxMembers: l.MaxMembers, MaxQueriesPerMonth: l.MaxQueriesPerMonth}
+	out.Limits = &gen.Limits{MaxDatabases: l.MaxDatabases, MaxBackupsPerDatabase: l.MaxBackupsPerDatabase, MaxTokens: l.MaxTokens, MaxMembers: l.MaxMembers, MaxQueriesPerMonth: l.MaxQueriesPerMonth, MaxStorageBytes: l.MaxStorageBytes}
 
 	dbs, err := s.cfg.Store.CountDatabases(ctx, o.ID)
 	if err != nil {
@@ -64,7 +64,11 @@ func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (g
 	}
 	from, to := monthBounds(s.cfg.Now())
 	q, err := s.cfg.Store.CountQueries(ctx, o.ID, from, to)
-	out.Usage = &gen.Usage{Databases: dbs, Tokens: toks, Members: mem, QueriesThisMonth: q}
+	if err != nil {
+		return out, err
+	}
+	stored, err := s.cfg.Store.StorageUsed(ctx, o.ID)
+	out.Usage = &gen.Usage{Databases: dbs, Tokens: toks, Members: mem, QueriesThisMonth: q, StorageBytes: stored}
 
 	return out, err
 }

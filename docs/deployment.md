@@ -6,7 +6,7 @@ This page describes how to run Marquire for real users on one small server, with
 
 ## What you run
 
-One `marquire` process under systemd. It is the control plane, gateway, console and an agent, serves HTTPS itself with a certificate from Let's Encrypt ([ADR-0037](adr/0037-single-server-tls.md)), and starts `mq-db` for each database. SQLite, the database files, backups and generated secrets are in `/var/lib/marquire`.
+One `marquire` process under systemd. It is the control plane, gateway, console and an agent, serves HTTPS itself with a certificate from Let's Encrypt, and starts `mq-db` for each database. SQLite, the database files, backups and generated secrets are in `/var/lib/marquire`.
 
 One control plane is supported. Database files live on the disk of the host that runs them, so **without a backup destination, losing the host loses them**.
 
@@ -63,18 +63,18 @@ Optional. People can always sign up with an email and a password; this adds butt
 
 Put the client id and secret in `/etc/marquire.env` (`MARQUIRE_OAUTH_GITHUB_CLIENT_ID` and `_SECRET`, `MARQUIRE_OAUTH_GOOGLE_CLIENT_ID` and `_SECRET`) and `systemctl restart marquire`. Set both values of a provider or neither: the service refuses to start otherwise. Set `MARQUIRE_PUBLIC_URL` too, to the address people type, with no path.
 
-A person is recognized by the provider's own id, so changing their address there does not make a second account. A provider address that is verified and matches an existing user links to that user; otherwise an account and an organization are created. Anyone who signed up through a provider can set a password with "Forgot your password?". See [ADR-0030](adr/0030-sign-in-with-a-provider.md) for what is checked and why.
+A person is recognized by the provider's own id, so changing their address there does not make a second account. A provider address that is verified and matches an existing user links to that user; otherwise an account and an organization are created. Anyone who signed up through a provider can set a password with "Forgot your password?".
 
 ## Operating
 
 - **Health**: `GET /healthz` returns `200 ok` with no credentials.
-- **Status page**: `/status` in the console (and `GET /v1/status`, no credentials) shows whether the control plane, job processing, database hosts and webhooks work, and goes `degraded` or `outage` when work backs up or agents go quiet ([ADR-0027](adr/0027-status-and-administration.md)).
+- **Status page**: `/status` in the console (and `GET /v1/status`, no credentials) shows whether the control plane, job processing, database hosts and webhooks work, and goes `degraded` or `outage` when work backs up or agents go quiet.
 - **Monitoring from outside**: `/status` is served by Marquire itself, so nobody can read it while the service is down. Watch `/healthz` and `/v1/status` from another host or a hosted monitor, publish its status page, and set `MARQUIRE_STATUS_URL` to that page: the console's "Status" links then go there. systemd restarts a process that exits, not one that hangs.
-- **Metrics**: `/metrics` answers with the token in `/var/lib/marquire/metrics-token` ([ADR-0015](adr/0015-observability.md)). It is served on the public port too, so keep that token secret.
+- **Metrics**: `/metrics` answers with the token in `/var/lib/marquire/metrics-token`. It is served on the public port too, so keep that token secret.
 - **Operators**: `marquire operator grant you@example.com` makes a user a platform administrator (they must turn on MFA). They get an Administration page: counts, organizations (and plan changes), database hosts, failed operations.
 - **Upgrade**: `deploy/vps/deploy.sh root@SERVER`. It backs up first and puts the previous version back if the new one does not come up. Migrations run at startup and workers resume unfinished operations.
 - **Back up**: a daily job keeps the control plane's database, secrets and settings in `/var/backups/marquire`, on the same disk: copy it elsewhere regularly.
-- **Copy backups off the server**: set `MARQUIRE_BACKUP_URL` and the agent copies each backup and its log there ([ADR-0032](adr/0032-backup-copies.md)). Then turn on replication for the databases that matter ([ADR-0038](adr/0038-replicated-databases.md)).
+- **Copy backups off the server**: set `MARQUIRE_BACKUP_URL` and the agent copies each backup and its log there. Then turn on replication for the databases that matter.
   - S3 or compatible: `s3://my-bucket/marquire?region=ap-northeast-1`. For R2, MinIO and others add `&endpoint=https://...`. Credentials come from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, the AWS credentials file, or the instance role.
   - A mounted disk or share: `file:/mnt/backups`. The service may only write under its data directory until you add the path to `ReadWritePaths=` in the unit.
   - Anything else rclone reaches: `rclone:remote:path`, with rclone installed on the server.

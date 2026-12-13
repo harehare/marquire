@@ -25,7 +25,7 @@ type principal struct {
 	// Kind is the token's: a session someone signed in to, or an API token.
 	Kind   string
 	scopes map[string]bool
-	// refusedIP is set when the organization does not accept the caller's address (ADR-0035).
+	// refusedIP is set when the organization does not accept the caller's address.
 	refusedIP string
 	// needsMFA is set when the organization requires a second factor the user has not set up.
 	needsMFA bool
@@ -229,7 +229,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	}
 
 	// An application's access token is for the MCP server, whose own calls into the API are the
-	// only ones that carry this mark (ADR-0034).
+	// only ones that carry this mark.
 	if t.Kind == store.TokenOAuth && !mcpserver.InProcess(ctx) {
 		return nil, errUnauthorized()
 	}

@@ -27,12 +27,12 @@ Marquire takes its name from *quire*, a bundle of sheets: it keeps your bundles 
 - **Web console**: a dashboard of databases, usage and recent activity; per-database overview, SQL editor with completion and highlighting, document list with tag filter and preview, connection snippets and backups; tokens, MFA (QR code) and organization settings
 - **Usage and quotas**: monthly query counts, data returned, database size, per-plan limits; owners and admins get an email at 80% and 100% of the monthly query limit
 - **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](docs/runbooks/load-test.md))
-- **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs ([ADR-0031](docs/adr/0031-account-deletion.md))
+- **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs
 - **API reference**: served by the service itself at `/api` (and the OpenAPI document at `/v1/openapi.yaml`), with no sign-in
 - **Operations**: Prometheus metrics, a tamper-evident audit log, a synthetic probe, runbooks, and mTLS between the control plane and agents
-- **Status and administration**: a public status page (`/status`) and an operator console (organizations, plan changes, failed operations) for people who run the service ([ADR-0027](docs/adr/0027-status-and-administration.md))
-- **Webhooks**: signed, retried event deliveries (operation finished or failed, member joined) with SSRF protection; `marquire webhook`, `@marquire/client` and the Go client manage them ([ADR-0025](docs/adr/0025-webhooks.md))
-- **MCP server**: the service's own `/mcp` endpoint (sign in with OAuth, or use an API token) lets Claude Code and other MCP clients search and read your databases (read-only unless you ask for writing) ([ADR-0026](docs/adr/0026-mcp-server.md))
+- **Status and administration**: a public status page (`/status`) and an operator console (organizations, plan changes, failed operations) for people who run the service
+- **Webhooks**: signed, retried event deliveries (operation finished or failed, member joined) with SSRF protection; `marquire webhook`, `@marquire/client` and the Go client manage them
+- **MCP server**: the service's own `/mcp` endpoint (sign in with OAuth, or use an API token) lets Claude Code and other MCP clients search and read your databases (read-only unless you ask for writing)
 
 ## Quick start
 
@@ -125,13 +125,13 @@ Every setting is a flag or an environment variable.
 | `--webhook-allow-private` / `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | off | development only: let webhooks use http and private addresses |
 | `--public-url` / `MARQUIRE_PUBLIC_URL` | none | The address browsers use, such as `https://marquire.example.com`. Needed to sign in with GitHub or Google |
 | `--status-url` / `MARQUIRE_STATUS_URL` | none | A status page hosted elsewhere. The console links to it instead of its own `/status`, which is down when the service is |
-| `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent. Needed to replicate databases ([ADR-0038](docs/adr/0038-replicated-databases.md)): a database with `config.replicated` has a base copy and its log sent there every `MARQUIRE_ARCHIVE_EVERY` (1 minute) |
+| `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent. Needed to replicate databases: a database with `config.replicated` has a base copy and its log sent there every `MARQUIRE_ARCHIVE_EVERY` (1 minute) |
 | `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](docs/deployment.md#sign-in-with-github-or-google) |
 | `MARQUIRE_OAUTH_GOOGLE_CLIENT_ID`, `MARQUIRE_OAUTH_GOOGLE_CLIENT_SECRET` | off | Enable "Continue with Google" |
 | `MARQUIRE_TOKEN_PEPPER` | generated in `<data>/pepper` | Key for token hashes and the seal around stored secrets |
 | `MARQUIRE_TOKEN_PEPPER_PREVIOUS` | none | Peppers being retired, comma-separated; see [rotating the pepper](docs/runbooks/rotate-pepper.md) |
 
-The database and the mailer are chosen by URL scheme ([ADR-0011](docs/adr/0011-single-binary-and-pluggable-infra.md)). A new implementation is a package that calls `Register`.
+The database and the mailer are chosen by URL scheme. A new implementation is a package that calls `Register`.
 
 ## Deploy
 
@@ -163,7 +163,6 @@ The database and the mailer are chosen by URL scheme ([ADR-0011](docs/adr/0011-s
 - [Landing page](docs/index.html) and [user guide](docs/books/src/SUMMARY.md) (build with `mdbook build -d ../book docs/books`)
 - [Deployment](docs/deployment.md): running Marquire for real users
 - [Architecture](docs/architecture.md)
-- [Decision records](docs/adr/)
 - [Console design system](docs/design-system.md)
 - [HTTP API](api/openapi.yaml) (OpenAPI 3)
 - [Runbooks](docs/runbooks/)

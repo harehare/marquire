@@ -6,7 +6,7 @@ import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
 import { useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Meter, PageHead, Table, useTitle } from "../components/ui";
-import { fmt, shortIds } from "../lib/format";
+import { fmt, human, shortIds } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { useChecked } from "./settings";
 
@@ -334,6 +334,7 @@ export function OrganizationPage() {
         <Meter label="Databases" used={o.usage.databases} max={o.limits.max_databases} />
         <Meter label="Members" used={o.usage.members} max={o.limits.max_members} />
         <Meter label="Tokens" used={o.usage.tokens} max={o.limits.max_tokens} />
+        <Meter label="Storage" used={o.usage.storage_bytes} max={o.limits.max_storage_bytes} show={human} />
         <Meter label="Queries this month" used={o.usage.queries_this_month} max={o.limits.max_queries_per_month} />
       </div>
       <Members o={o} canAdmin={canAdmin} />

@@ -17,8 +17,8 @@ type Takeover struct {
 	CopiedAt time.Time
 }
 
-// TakeOver hands a replicated database to another agent, which rebuilds it from the copy
-// (ADR-0038). It is an operator's decision: a host that is only out of touch may still be
+// TakeOver hands a replicated database to another agent, which rebuilds it from the copy.
+// It is an operator's decision: a host that is only out of touch may still be
 // serving. to is chosen if empty. force takes over from an agent that is still in touch.
 func TakeOver(ctx context.Context, st store.Store, databaseID, to string, force bool, now time.Time) (Takeover, error) {
 	var out Takeover
@@ -64,7 +64,7 @@ func TakeOver(ctx context.Context, st store.Store, databaseID, to string, force 
 	return out, auditOperator(ctx, st, in, store.AuditDatabaseTakeover, "from agent "+out.From+" to "+out.To, now)
 }
 
-// Move asks the agent holding a database to hand it to another (ADR-0038): it stops, copies
+// Move asks the agent holding a database to hand it to another: it stops, copies
 // everything off, and the other rebuilds it. Nothing is lost; the database waits meanwhile. to is
 // chosen if empty. Both agents need the same backup destination. The move happens after this
 // returns.

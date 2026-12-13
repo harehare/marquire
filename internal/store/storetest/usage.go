@@ -3,11 +3,61 @@ package storetest
 import (
 	"testing"
 
+	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
 )
 
 func usageCases() map[string]func(*testing.T, store.Store) {
 	return map[string]func(*testing.T, store.Store){
+		"storage used is the measured stores and the backups of one organization": func(t *testing.T, s store.Store) {
+			o1, _ := newOrg(t, s, "one")
+			o2, _ := newOrg(t, s, "two")
+			used := func(org string, want int64) {
+				t.Helper()
+
+				if n, err := s.StorageUsed(ctx, org); err != nil || n != want {
+					t.Fatalf("used = %d, %v; want %d", n, err, want)
+				}
+			}
+			used(o1.ID, 0)
+			// keep adds a database of the given size (none if negative) with one backup.
+			keep := func(org, name string, size, backup int64) string {
+				t.Helper()
+
+				d := newDatabase(t, s, org, name, base)
+				in := store.Instance{DatabaseID: d.ID, OrgID: org, MqdbVersion: "0.4.2", Generation: 1, DataKey: "sealed", Run: "running", CreatedAt: base, UpdatedAt: base}
+				if err := s.PutInstance(ctx, in); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ClaimInstance(ctx, d.ID, "a1"); err != nil {
+					t.Fatal(err)
+				}
+
+				if size >= 0 {
+					r := store.InstanceReport{Phase: "running", Addr: "x:1", ObservedGeneration: 1, Measure: &store.Measure{StoreBytes: size, Documents: 1}}
+					if err := s.ReportInstance(ctx, d.ID, "a1", r, base); err != nil {
+						t.Fatal(err)
+					}
+				}
+				b := store.Backup{ID: ids.New(), OrgID: org, DatabaseID: d.ID, Kind: "manual", State: "available", Bytes: backup, CreatedAt: base}
+				if err := s.CreateBackup(ctx, b); err != nil {
+					t.Fatal(err)
+				}
+
+				return d.ID
+			}
+			keep(o1.ID, "measured", 5<<30, 10)
+			keep(o1.ID, "unmeasured", -1, 20)
+			gone := keep(o1.ID, "gone", 1000, 0)
+			keep(o2.ID, "other", 7, 8)
+
+			if err := s.SetInstanceRun(ctx, gone, "absent", base); err != nil {
+				t.Fatal(err)
+			}
+			used(o1.ID, 5<<30+30)
+			used(o2.ID, 15)
+		},
 		"usage is added to, not replaced, and listed by range and organization": func(t *testing.T, s store.Store) {
 			o1, _ := newOrg(t, s, "one")
 			o2, _ := newOrg(t, s, "two")

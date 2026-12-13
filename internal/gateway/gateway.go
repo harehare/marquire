@@ -79,6 +79,7 @@ type Gateway struct {
 
 	once     sync.Once
 	mem      *memory
+	storage  *storageMeter
 	meter    *meter
 	breakers breakers
 	total    int
@@ -157,6 +158,7 @@ func (g *Gateway) init() {
 		}
 		g.mem = newMemory()
 		g.meter = newMeter()
+		g.storage = newStorageMeter()
 		g.keys, g.touched, g.inflight = map[string]cachedKey{}, map[string]time.Time{}, map[string]int{}
 		g.proxy = &httputil.ReverseProxy{
 			Rewrite: func(*httputil.ProxyRequest) {}, // set per request; see serve
@@ -179,17 +181,27 @@ type route struct {
 	keepPath bool
 	// limit is the largest request body; zero means maxBody.
 	limit int64
-	// handle serves the request itself instead of proxying it. addr and key reach the instance.
+	// handle serves the request itself instead of proxying it, to the target instance.
 	// It reports whether the instance failed, which the circuit breaker counts.
-	handle func(g *Gateway, w http.ResponseWriter, r *http.Request, addr, key string) (failed bool)
+	handle func(g *Gateway, w http.ResponseWriter, r *http.Request, orgID string, t target) (failed bool)
+	// full is what becomes of the request when the organization is at its storage limit.
+	full whenFull
 }
 
+type whenFull int
+
+const (
+	fullAllows   whenFull = iota // it frees space
+	fullRefuses                  // it only adds
+	fullReadOnly                 // it may do either, so the instance gets the reader key
+)
+
 var (
-	routeSQL       = route{path: "/sql", scope: gen.DbRead}
-	routePutDoc    = route{path: "/documents", scope: gen.DbWrite}
+	routeSQL       = route{path: "/sql", scope: gen.DbRead, full: fullReadOnly}
+	routePutDoc    = route{path: "/documents", scope: gen.DbWrite, full: fullRefuses}
 	routeDeleteDoc = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
 	// routeImport unpacks an archive of Markdown files into documents (see importArchive).
-	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive}
+	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive, full: fullRefuses}
 )
 
 // Handler serves POST /v1/databases/{id}/sql and /import, and PUT and DELETE .../documents.
@@ -273,6 +285,30 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	if no != nil {
 		refuse(no)
 		return
+	}
+
+	switch {
+	case rt.full == fullRefuses:
+		// An import is counted document by document; here it only has to have some room.
+		var incoming int64
+		if rt.handle == nil {
+			incoming = max(r.ContentLength, 0)
+		}
+
+		if ok, limit := g.reserve(r.Context(), caller.OrgID, id, incoming); !ok {
+			refuse(&refusal{"storage_full", http.StatusForbidden, problem.QuotaExceeded, "Quota Exceeded",
+				fmt.Sprintf("the plan allows at most %d bytes of databases and backups; delete a database or a backup", limit), 0})
+
+			return
+		}
+	case rt.full == fullReadOnly && (caller.Can(gen.DbWrite) || caller.Can(gen.DbAdmin)):
+		if ok, _ := g.reserve(r.Context(), caller.OrgID, id, 0); !ok {
+			w.Header().Set("X-Marquire-Storage-Full", "true")
+
+			narrowed, can := *caller, caller.Can
+			narrowed.Can = func(s gen.Scope) bool { return s == gen.DbRead && can(s) }
+			caller = &narrowed
+		}
 	}
 
 	t, no := g.route(r, *caller, id)
@@ -443,7 +479,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgI
 	}
 
 	if rt.handle != nil {
-		failed = rt.handle(g, w, r, t.addr, t.key)
+		failed = rt.handle(g, w, r, orgID, t)
 		if failed {
 			g.mem.forget(t.id)
 		}
