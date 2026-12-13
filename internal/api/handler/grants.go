@@ -69,7 +69,7 @@ func (s *Server) GetAuthorizationRequest(ctx context.Context, r gen.GetAuthoriza
 	}
 
 	out := gen.GetAuthorizationRequest200JSONResponse{ClientName: req.ClientName, RedirectHost: u.Host, Loopback: loopbackHost(u.Hostname()),
-		WriteRequested: req.Write, OrgId: org.ID, OrgName: org.Name}
+		WriteRequested: req.Write, OrgId: string(org.ID), OrgName: org.Name}
 	out.ClientDomain = clientDomain(req.ClientID)
 
 	if req.Database != "" {
@@ -107,7 +107,7 @@ func (s *Server) DecideAuthorizationRequest(ctx context.Context, r gen.DecideAut
 	var databases []string
 	if r.Body.DatabaseIds != nil {
 		for _, id := range *r.Body.DatabaseIds {
-			if _, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, id); errors.Is(err, store.ErrNotFound) {
+			if _, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, ids.DatabaseID(id)); errors.Is(err, store.ErrNotFound) {
 				return nil, errInvalid("database_ids", "no such database: "+id)
 			} else if err != nil {
 				return nil, err
@@ -123,7 +123,7 @@ func (s *Server) DecideAuthorizationRequest(ctx context.Context, r gen.DecideAut
 
 	now := s.cfg.Now()
 	g := store.OAuthGrant{ID: ids.New(), UserID: p.UserID, OrgID: p.OrgID, ClientID: req.ClientID, ClientName: req.ClientName,
-		Scopes: scopes, DatabaseIDs: databases, CreatedAt: now}
+		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databases), CreatedAt: now}
 
 	var code string
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
@@ -169,7 +169,7 @@ func (s *Server) ListGrants(ctx context.Context, _ gen.ListGrantsRequestObject) 
 		if g.LastUsedAt != nil && s.cfg.Now().Sub(*g.LastUsedAt) >= grantIdle || s.cfg.Now().Sub(g.CreatedAt) >= grantMax {
 			continue // it can no longer be refreshed
 		}
-		item := gen.Grant{Id: g.ID, ClientName: g.ClientName, OrgId: g.OrgID, DatabaseIds: append([]gen.Uuid{}, g.DatabaseIDs...),
+		item := gen.Grant{Id: g.ID, ClientName: g.ClientName, OrgId: string(g.OrgID), DatabaseIds: append([]gen.Uuid{}, ids.Strings(g.DatabaseIDs)...),
 			CreateTime: g.CreatedAt, LastUseTime: g.LastUsedAt}
 		for _, sc := range g.Scopes {
 			item.Scopes = append(item.Scopes, gen.Scope(sc))

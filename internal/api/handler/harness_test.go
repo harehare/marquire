@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/harehare/marquire/internal/ids"
 	"io"
 	"log/slog"
 	"net/http"
@@ -151,7 +152,9 @@ func (e *env) do(method, path, token string, body any, hdr ...string) resp {
 const testPassword = "correct horse battery"
 
 type user struct {
-	ID, Email, OrgID, Token string
+	ID, Email string
+	OrgID     ids.OrgID
+	Token     string
 }
 
 // signup registers a user. The email stays unverified.
@@ -165,7 +168,7 @@ func (e *env) signup(email string) user {
 	var a gen.AuthResult
 	r.decode(e.t, &a)
 
-	return user{ID: a.User.Id, Email: a.User.Email, OrgID: a.Org.Id, Token: a.Token.Secret}
+	return user{ID: a.User.Id, Email: a.User.Email, OrgID: ids.OrgID(a.Org.Id), Token: a.Token.Secret}
 }
 
 var verifyToken = regexp.MustCompile(`(?m)^\s+([a-z2-7]{26})$`)

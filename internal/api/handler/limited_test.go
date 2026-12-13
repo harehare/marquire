@@ -16,12 +16,12 @@ func TestATokenLimitedToDatabases(t *testing.T) {
 	u := e.verifiedUser("a@example.com")
 	now := e.now()
 	mk := func(name string) string {
-		d := store.Database{ID: ids.New(), OrgID: u.OrgID, Name: name, MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+		d := store.Database{ID: ids.NewDatabaseID(), OrgID: u.OrgID, Name: name, MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
 		if err := e.store.CreateDatabase(ctx, d); err != nil {
 			t.Fatal(err)
 		}
 
-		return d.ID
+		return string(d.ID)
 	}
 	mine, other := mk("mine"), mk("other")
 

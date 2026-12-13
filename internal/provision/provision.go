@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"log/slog"
 	"strings"
 	"sync"
@@ -25,8 +26,8 @@ var ErrPermanent = errors.New("permanent failure")
 
 // Spec is the desired state of one database as the provisioner needs it.
 type Spec struct {
-	ID          string
-	OrgID       string
+	ID          ids.DatabaseID
+	OrgID       ids.OrgID
 	MqdbVersion string
 	Config      store.DatabaseConfig
 	Generation  int64
@@ -40,17 +41,17 @@ type Provisioner interface {
 	// Ready waits (briefly) until the database has accepted a spec at least as new as generation
 	// and is serving or intentionally stopped, then returns the generation it reports as applied
 	// (what an agent reports as observedGeneration). It returns an error if that does not happen.
-	Ready(ctx context.Context, id string, generation int64) (int64, error)
+	Ready(ctx context.Context, id ids.DatabaseID, generation int64) (int64, error)
 	// Destroy removes the database and its data. Destroying a missing database succeeds.
-	Destroy(ctx context.Context, id string) error
+	Destroy(ctx context.Context, id ids.DatabaseID) error
 	// Backup takes a backup and returns its size in bytes.
-	Backup(ctx context.Context, dbID, backupID string) (int64, error)
+	Backup(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, error)
 	// Restore makes the database s exist with the contents of a backup of srcDB. It never
 	// changes srcDB. A missing backup is a permanent error. A non-empty toTime (RFC 3339) is the
 	// point in time to restore to; otherwise the latest the backup's log reaches.
-	Restore(ctx context.Context, s Spec, srcDB, backupID, toTime string) error
+	Restore(ctx context.Context, s Spec, srcDB ids.DatabaseID, backupID, toTime string) error
 	// DeleteBackup removes a backup; a missing backup succeeds.
-	DeleteBackup(ctx context.Context, dbID, backupID string) error
+	DeleteBackup(ctx context.Context, dbID ids.DatabaseID, backupID string) error
 }
 
 // Deps are what a provisioner may need from the control plane. Local ones ignore them.

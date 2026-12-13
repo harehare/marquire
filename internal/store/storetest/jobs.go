@@ -11,7 +11,7 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-func newOp(t *testing.T, s store.Store, org, target string, created time.Time) store.Operation {
+func newOp(t *testing.T, s store.Store, org ids.OrgID, target string, created time.Time) store.Operation {
 	t.Helper()
 
 	op := store.Operation{ID: ids.New(), OrgID: org, Type: "create_database", Target: target, State: "pending", Step: "queued", CreatedAt: created, UpdatedAt: created, NextRunAt: created}
@@ -228,7 +228,7 @@ func jobCases() map[string]func(*testing.T, store.Store) {
 		"drift: only databases with nothing running and no recent failure": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "aaa")
 			mk := func(name string, state store.DatabaseState, gen, obs int64) store.Database {
-				d := store.Database{ID: ids.New(), OrgID: o.ID, Name: name, MqdbVersion: "0.4.2", State: state, Version: 1, Generation: gen, ObservedGeneration: obs, CreatedAt: base, UpdatedAt: base}
+				d := store.Database{ID: ids.NewDatabaseID(), OrgID: o.ID, Name: name, MqdbVersion: "0.4.2", State: state, Version: 1, Generation: gen, ObservedGeneration: obs, CreatedAt: base, UpdatedAt: base}
 				if err := s.CreateDatabase(ctx, d); err != nil {
 					t.Fatal(err)
 				}
@@ -243,8 +243,8 @@ func jobCases() map[string]func(*testing.T, store.Store) {
 			mk("creating", "creating", 1, 0) // a create operation owns this; not drift
 			mk("failed", "failed", 3, 0)     // needs a user's decision
 
-			newOp(t, s, o.ID, "databases/"+busy.ID, base)
-			f := newOp(t, s, o.ID, "databases/"+failedRecently.ID, base)
+			newOp(t, s, o.ID, busy.ID.Resource(), base)
+			f := newOp(t, s, o.ID, failedRecently.ID.Resource(), base)
 
 			c, _ := s.ClaimOperation(ctx, "w", base, lease)
 			for c.ID != f.ID { // claim order is by age; finish whichever came first
@@ -256,8 +256,8 @@ func jobCases() map[string]func(*testing.T, store.Store) {
 				t.Fatal(err)
 			}
 			// busy's operation may have been consumed above; re-add one that stays pending.
-			if ok, _ := s.HasActiveOperation(ctx, "databases/"+busy.ID); !ok {
-				newOp(t, s, o.ID, "databases/"+busy.ID, base.Add(time.Minute))
+			if ok, _ := s.HasActiveOperation(ctx, busy.ID.Resource()); !ok {
+				newOp(t, s, o.ID, busy.ID.Resource(), base.Add(time.Minute))
 			}
 
 			got, err := s.ListDriftedDatabases(ctx, base.Add(time.Minute), time.Minute, 10)
@@ -312,14 +312,14 @@ func jobCases() map[string]func(*testing.T, store.Store) {
 			if err != nil || any.DeletedAt == nil || any.ObservedGeneration != 1 {
 				t.Fatalf("any: %+v %v", any, err)
 			}
-			is(t, s.SetDatabaseStatus(ctx, ids.New(), "active", nil, nil, at), store.ErrNotFound)
+			is(t, s.SetDatabaseStatus(ctx, ids.NewDatabaseID(), "active", nil, nil, at), store.ErrNotFound)
 		},
 	}
 }
 
 func instanceCases() map[string]func(*testing.T, store.Store) {
-	mk := func(t *testing.T, s store.Store, org string, gen int64) store.Instance {
-		in := store.Instance{DatabaseID: ids.New(), OrgID: org, MqdbVersion: "0.4.2", Config: store.DatabaseConfig{}, Generation: gen, DataKey: "sealed", Run: "running", CreatedAt: base, UpdatedAt: base}
+	mk := func(t *testing.T, s store.Store, org ids.OrgID, gen int64) store.Instance {
+		in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: org, MqdbVersion: "0.4.2", Config: store.DatabaseConfig{}, Generation: gen, DataKey: "sealed", Run: "running", CreatedAt: base, UpdatedAt: base}
 		if err := s.PutInstance(ctx, in); err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +350,7 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 			if got.MqdbVersion != "0.5.0" || got.Generation != 2 || got.DataKey != "sealed" || got.Run != "stopped" {
 				t.Fatalf("got %+v: spec must change, key and run must not", got)
 			}
-			_, err = s.GetInstance(ctx, ids.New())
+			_, err = s.GetInstance(ctx, ids.NewDatabaseID())
 			is(t, err, store.ErrNotFound)
 		},
 		"instance: key rotation moves only when the agent has applied each step": func(t *testing.T, s store.Store) {
@@ -364,11 +364,11 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 				}
 			}
 			must(s.ClaimInstance(ctx, in.DatabaseID, "a1"))
-			is2 := func(ids []string, err error, want int) {
+			is2 := func(got []ids.DatabaseID, err error, want int) {
 				t.Helper()
 
-				if err != nil || len(ids) != want {
-					t.Fatalf("got %v, %v; want %d instances", ids, err, want)
+				if err != nil || len(got) != want {
+					t.Fatalf("got %v, %v; want %d instances", got, err, want)
 				}
 			}
 			// Nothing staged: nothing to promote or expire.
@@ -385,7 +385,7 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 			}
 			_, err = s.BeginKeyRotation(ctx, in.DatabaseID, "again", false, base)
 			is(t, err, store.ErrConflict) // one rotation at a time
-			_, err = s.BeginKeyRotation(ctx, ids.New(), "x", false, base)
+			_, err = s.BeginKeyRotation(ctx, ids.NewDatabaseID(), "x", false, base)
 			is(t, err, store.ErrNotFound)
 
 			// Not promoted until the agent reports the staging epoch.
@@ -444,7 +444,7 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("re-claim by the owner: %v", err)
 			}
 			is(t, s.ClaimInstance(ctx, in.DatabaseID, "a2"), store.ErrConflict)
-			is(t, s.ClaimInstance(ctx, ids.New(), "a1"), store.ErrNotFound)
+			is(t, s.ClaimInstance(ctx, ids.NewDatabaseID(), "a1"), store.ErrNotFound)
 			r := store.InstanceReport{ObservedGeneration: 3, Phase: "running", Addr: "127.0.0.1:9", Message: "ok"}
 			is(t, s.ReportInstance(ctx, in.DatabaseID, "a2", r, base), store.ErrConflict)
 
@@ -517,7 +517,7 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 			if got, _ = s.ListIdleInstances(ctx, base.Add(time.Hour), 10); len(got) != 1 || got[0].DatabaseID != busy.DatabaseID {
 				t.Fatalf("a stopped instance is not idle: %v", got)
 			}
-			is(t, s.TouchInstance(ctx, ids.New(), base), store.ErrNotFound)
+			is(t, s.TouchInstance(ctx, ids.NewDatabaseID(), base), store.ErrNotFound)
 		},
 	}
 }
@@ -548,11 +548,11 @@ func observabilityCases() map[string]func(*testing.T, store.Store) {
 			}
 			o, _ := newOrg(t, s, "aaa")
 			db := ids.New()
-			if err := s.PutInstance(ctx, store.Instance{DatabaseID: db, OrgID: o.ID, MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: store.RunState("stopped"), CreatedAt: base, UpdatedAt: base}); err != nil {
+			if err := s.PutInstance(ctx, store.Instance{DatabaseID: ids.DatabaseID(db), OrgID: o.ID, MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: store.RunState("stopped"), CreatedAt: base, UpdatedAt: base}); err != nil {
 				t.Fatal(err)
 			}
 
-			if err := s.ClaimInstance(ctx, db, "a1"); err != nil {
+			if err := s.ClaimInstance(ctx, ids.DatabaseID(db), "a1"); err != nil {
 				t.Fatal(err)
 			}
 
@@ -591,7 +591,7 @@ func observabilityCases() map[string]func(*testing.T, store.Store) {
 		"stats: instances by phase": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "aaa")
 			for _, ph := range []store.InstancePhase{"", store.PhaseRunning, store.PhaseRunning, store.PhaseStopped} {
-				in := store.Instance{DatabaseID: ids.New(), OrgID: o.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: "running", CreatedAt: base, UpdatedAt: base}
+				in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: o.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: "running", CreatedAt: base, UpdatedAt: base}
 				if err := s.PutInstance(ctx, in); err != nil {
 					t.Fatal(err)
 				}
@@ -619,7 +619,7 @@ func observabilityCases() map[string]func(*testing.T, store.Store) {
 			if got, _ := s.GetOperation(ctx, o.ID, op.ID); got.Traceparent != tp {
 				t.Fatalf("operation: %q", got.Traceparent)
 			}
-			in := store.Instance{DatabaseID: ids.New(), OrgID: o.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: "running", Traceparent: tp, CreatedAt: base, UpdatedAt: base}
+			in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: o.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: "running", Traceparent: tp, CreatedAt: base, UpdatedAt: base}
 			_ = s.PutInstance(ctx, in)
 			in.Traceparent = "00-11111111111111111111111111111111-2222222222222222-01"
 			in.UpdatedAt = base.Add(time.Second)
@@ -675,29 +675,29 @@ func takeoverCase(t *testing.T, s store.Store) {
 	id := ids.New()
 	on := true
 
-	if err := s.PutInstance(ctx, store.Instance{DatabaseID: id, OrgID: ids.New(), MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: store.RunRunning,
+	if err := s.PutInstance(ctx, store.Instance{DatabaseID: ids.DatabaseID(id), OrgID: ids.NewOrgID(), MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: store.RunRunning,
 		Config: store.DatabaseConfig{Replicated: &on}, CreatedAt: base, UpdatedAt: base}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.ClaimInstance(ctx, id, "a1"); err != nil {
+	if err := s.ClaimInstance(ctx, ids.DatabaseID(id), "a1"); err != nil {
 		t.Fatal(err)
 	}
 	copied := base.Add(time.Second)
 
-	if err := s.ReportInstance(ctx, id, "a1", store.InstanceReport{Phase: store.PhaseRunning, Addr: "h:1", ReplicatedAt: &copied}, base); err != nil {
+	if err := s.ReportInstance(ctx, ids.DatabaseID(id), "a1", store.InstanceReport{Phase: store.PhaseRunning, Addr: "h:1", ReplicatedAt: &copied}, base); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.TakeOverInstance(ctx, id, "someone-else", "a2", base); err != store.ErrConflict {
+	if err := s.TakeOverInstance(ctx, ids.DatabaseID(id), "someone-else", "a2", base); err != store.ErrConflict {
 		t.Fatalf("from an agent that does not hold it: %v", err)
 	}
 
-	if err := s.TakeOverInstance(ctx, id, "a1", "a2", base); err != nil {
+	if err := s.TakeOverInstance(ctx, ids.DatabaseID(id), "a1", "a2", base); err != nil {
 		t.Fatal(err)
 	}
 
-	in, err := s.GetInstance(ctx, id)
+	in, err := s.GetInstance(ctx, ids.DatabaseID(id))
 	if err != nil || in.AgentID != "a2" || in.Epoch != 1 || in.ReplicaEpoch != 0 || in.Addr != "" || in.ReplicatedAt == nil {
 		t.Fatalf("taken over: %+v %v", in, err)
 	}
@@ -706,51 +706,51 @@ func takeoverCase(t *testing.T, s store.Store) {
 		agent string
 		epoch int64
 	}{{"a1", 0}, {"a2", 0}} {
-		if err := s.ReportInstance(ctx, id, stale.agent, store.InstanceReport{Epoch: stale.epoch, Phase: store.PhaseRunning}, base); err != store.ErrConflict {
+		if err := s.ReportInstance(ctx, ids.DatabaseID(id), stale.agent, store.InstanceReport{Epoch: stale.epoch, Phase: store.PhaseRunning}, base); err != store.ErrConflict {
 			t.Fatalf("a report from before the takeover (%+v): %v", stale, err)
 		}
 	}
 
-	if err := s.ReportInstance(ctx, id, "a2", store.InstanceReport{Epoch: 1, Phase: store.PhaseRunning, ReplicatedAt: &copied}, base); err != nil {
+	if err := s.ReportInstance(ctx, ids.DatabaseID(id), "a2", store.InstanceReport{Epoch: 1, Phase: store.PhaseRunning, ReplicatedAt: &copied}, base); err != nil {
 		t.Fatal(err)
 	}
 
-	if in, err = s.GetInstance(ctx, id); err != nil || in.ReplicaEpoch != 1 {
+	if in, err = s.GetInstance(ctx, ids.DatabaseID(id)); err != nil || in.ReplicaEpoch != 1 {
 		t.Fatalf("after the new host copied: %+v %v", in, err)
 	}
 
 	// A move changes hands only when the holder says so, and only if still asked to.
-	if err := s.FinishMove(ctx, id, "a2", 1, base); err != store.ErrConflict {
+	if err := s.FinishMove(ctx, ids.DatabaseID(id), "a2", 1, base); err != store.ErrConflict {
 		t.Fatalf("handed over without being asked: %v", err)
 	}
 
 	for _, to := range []string{"a1", ""} { // asked, then called off
-		if err := s.SetInstanceMove(ctx, id, "a2", to, base); err != nil {
+		if err := s.SetInstanceMove(ctx, ids.DatabaseID(id), "a2", to, base); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if err := s.FinishMove(ctx, id, "a2", 1, base); err != store.ErrConflict {
+	if err := s.FinishMove(ctx, ids.DatabaseID(id), "a2", 1, base); err != store.ErrConflict {
 		t.Fatalf("handed over a move called off: %v", err)
 	}
 
-	if err := s.SetInstanceMove(ctx, id, "a2", "a3", base); err != nil {
+	if err := s.SetInstanceMove(ctx, ids.DatabaseID(id), "a2", "a3", base); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.FinishMove(ctx, id, "a2", 0, base); err != store.ErrConflict {
+	if err := s.FinishMove(ctx, ids.DatabaseID(id), "a2", 0, base); err != store.ErrConflict {
 		t.Fatalf("handed over from an old epoch: %v", err)
 	}
 
-	if err := s.FinishMove(ctx, id, "a2", 1, copied); err != nil {
+	if err := s.FinishMove(ctx, ids.DatabaseID(id), "a2", 1, copied); err != nil {
 		t.Fatal(err)
 	}
 
-	if in, err = s.GetInstance(ctx, id); err != nil || in.AgentID != "a3" || in.Epoch != 2 || in.ReplicaEpoch != 1 || in.MoveTo != "" || in.Phase != "" {
+	if in, err = s.GetInstance(ctx, ids.DatabaseID(id)); err != nil || in.AgentID != "a3" || in.Epoch != 2 || in.ReplicaEpoch != 1 || in.MoveTo != "" || in.Phase != "" {
 		t.Fatalf("moved: %+v %v", in, err)
 	}
 
-	if err := s.TakeOverInstance(ctx, id, "a3", "a2", base); err != nil {
+	if err := s.TakeOverInstance(ctx, ids.DatabaseID(id), "a3", "a2", base); err != nil {
 		t.Fatal(err)
 	}
 
@@ -760,7 +760,7 @@ func takeoverCase(t *testing.T, s store.Store) {
 			t.Fatal(err)
 		}
 	}
-	backup := store.InstanceOp{AgentID: "a1", DatabaseID: id}
+	backup := store.InstanceOp{AgentID: "a1", DatabaseID: ids.DatabaseID(id)}
 
 	if got, err := store.BackupHolder(ctx, s, backup, base); err != nil || got != "a2" {
 		t.Fatalf("holder of a lost agent's backup: %q %v", got, err)
@@ -778,7 +778,7 @@ func takeoverCase(t *testing.T, s store.Store) {
 		t.Fatal(err)
 	}
 
-	if in, err = s.GetInstance(ctx, id); err != nil || in.ReplicatedAt != nil {
+	if in, err = s.GetInstance(ctx, ids.DatabaseID(id)); err != nil || in.ReplicatedAt != nil {
 		t.Fatalf("after turning it off: %+v %v", in, err)
 	}
 }

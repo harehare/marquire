@@ -63,7 +63,7 @@ func TestQueriesContinueWhileTheStoreIsDown(t *testing.T) {
 		t.Fatalf("a remembered caller, database and instance should still be served: %d %s", code, body)
 	}
 	// A credential the gateway has not seen cannot be checked: 503, not 401.
-	code, body, hdr := query(r.org+":db:read,other", r.path("sql"))
+	code, body, hdr := query(string(r.org+":db:read,other"), r.path("sql"))
 	if code != 503 || problemCode(t, body) != "service-unavailable" || hdr.Get("Retry-After") == "" {
 		t.Fatalf("unseen token: %d %s %v", code, body, hdr)
 	}
@@ -339,7 +339,7 @@ func TestFailuresOfOneDatabaseDoNotOpenAnothersCircuit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code, body, _ := r.post("/v1/databases/"+d2.ID+"/sql", r.tok(gen.DbRead), `{}`); code != 200 {
+	if code, body, _ := r.post("/v1/databases/"+string(d2.ID)+"/sql", r.tok(gen.DbRead), `{}`); code != 200 {
 		t.Fatalf("%d %s", code, body)
 	}
 }
@@ -376,7 +376,7 @@ func TestACallerMemoryExpiresEvenWhenTheRouteIsFresh(t *testing.T) {
 	r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
 	clk.Add(11 * time.Minute)
 	// Another caller refreshes the database and instance memory, not the first caller's.
-	if code, _, _ := r.post(r.path("sql"), r.org+":db:read,db:write", `{}`); code != 200 {
+	if code, _, _ := r.post(r.path("sql"), string(r.org+":db:read,db:write"), `{}`); code != 200 {
 		t.Fatalf("%d", code)
 	}
 
@@ -391,7 +391,7 @@ func TestACallerMemoryExpiresEvenWhenTheRouteIsFresh(t *testing.T) {
 		t.Fatalf("a caller remembered for over the limit was served: %d", code)
 	}
 
-	if code, _, _ := r.post(r.path("sql"), r.org+":db:read,db:write", `{}`); code != 200 {
+	if code, _, _ := r.post(r.path("sql"), string(r.org+":db:read,db:write"), `{}`); code != 200 {
 		t.Fatalf("the fresh caller should be served: %d", code)
 	}
 }

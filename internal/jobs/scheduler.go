@@ -168,12 +168,12 @@ func (s *Scheduler) apply(ctx context.Context, p store.BackupPolicy) error {
 			return err
 		}
 
-		op := s.operation(ctx, p.OrgID, store.OpCreateBackup, "databases/"+p.DatabaseID, "backups/"+b.ID, now)
+		op := s.operation(ctx, p.OrgID, store.OpCreateBackup, p.DatabaseID.Resource(), "backups/"+b.ID, now)
 		if err := tx.CreateOperation(ctx, op); err != nil {
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, store.AuditBackupSchedule, "backups/"+b.ID, "database "+p.DatabaseID, now)
+		return s.audit(ctx, tx, p.OrgID, store.AuditBackupSchedule, "backups/"+b.ID, "database "+string(p.DatabaseID), now)
 	})
 }
 
@@ -183,20 +183,20 @@ func (s *Scheduler) expire(ctx context.Context, tx store.Store, b store.Backup, 
 		return err
 	}
 
-	op := s.operation(ctx, b.OrgID, store.OpDeleteBackup, "databases/"+b.DatabaseID, "backups/"+b.ID, now)
+	op := s.operation(ctx, b.OrgID, store.OpDeleteBackup, b.DatabaseID.Resource(), "backups/"+b.ID, now)
 	if err := tx.CreateOperation(ctx, op); err != nil {
 		return err
 	}
 
-	return s.audit(ctx, tx, b.OrgID, store.AuditBackupExpire, "backups/"+b.ID, "database "+b.DatabaseID, now)
+	return s.audit(ctx, tx, b.OrgID, store.AuditBackupExpire, "backups/"+b.ID, "database "+string(b.DatabaseID), now)
 }
 
-func (s *Scheduler) operation(ctx context.Context, org string, typ store.OperationType, target, resource string, now time.Time) store.Operation {
+func (s *Scheduler) operation(ctx context.Context, org ids.OrgID, typ store.OperationType, target, resource string, now time.Time) store.Operation {
 	return store.Operation{ID: ids.New(), OrgID: org, Type: typ, Target: target, Resource: resource,
 		State: store.OperationPending, Step: "queued", Traceparent: telemetry.Traceparent(ctx), CreatedAt: now, UpdatedAt: now, NextRunAt: now}
 }
 
-func (s *Scheduler) audit(ctx context.Context, tx store.Store, org string, action store.AuditAction, target, detail string, now time.Time) error {
+func (s *Scheduler) audit(ctx context.Context, tx store.Store, org ids.OrgID, action store.AuditAction, target, detail string, now time.Time) error {
 	if _, err := tx.AppendAudit(ctx, store.AuditEvent{At: now, OrgID: org, Actor: "system", Action: action, Target: target, Detail: detail}); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
@@ -205,7 +205,7 @@ func (s *Scheduler) audit(ctx context.Context, tx store.Store, org string, actio
 	return nil
 }
 
-func allBackups(ctx context.Context, st store.Store, org, db string) ([]store.Backup, error) {
+func allBackups(ctx context.Context, st store.Store, org ids.OrgID, db ids.DatabaseID) ([]store.Backup, error) {
 	var out []store.Backup
 
 	var after *store.Cursor

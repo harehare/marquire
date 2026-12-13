@@ -119,7 +119,7 @@ func (r *rig) put(run string, gen int64, cfg store.DatabaseConfig) store.Instanc
 	r.t.Helper()
 	now := time.Now()
 
-	in := store.Instance{DatabaseID: ids.New(), OrgID: ids.New(), MqdbVersion: "0.4.2", Config: cfg, Generation: gen, DataKey: "key-" + ids.Random(8), Run: store.RunState(run), CreatedAt: now, UpdatedAt: now}
+	in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: ids.NewOrgID(), MqdbVersion: "0.4.2", Config: cfg, Generation: gen, DataKey: "key-" + ids.Random(8), Run: store.RunState(run), CreatedAt: now, UpdatedAt: now}
 	if err := r.st.PutInstance(context.Background(), in); err != nil {
 		r.t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func (r *rig) put(run string, gen int64, cfg store.DatabaseConfig) store.Instanc
 }
 
 func (r *rig) get(id string) store.Instance {
-	in, err := r.st.GetInstance(context.Background(), id)
+	in, err := r.st.GetInstance(context.Background(), ids.DatabaseID(id))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func (r *rig) until(id, what string, ok func(store.Instance) bool) store.Instanc
 
 	var in store.Instance
 	for time.Now().Before(deadline) {
-		if in, _ = r.st.GetInstance(context.Background(), id); ok(in) {
+		if in, _ = r.st.GetInstance(context.Background(), ids.DatabaseID(id)); ok(in) {
 			return in
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -190,7 +190,7 @@ func TestStartsReportsAndServesWithItsKey(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
 
-	got := r.until(in.DatabaseID, "running", phase("running"))
+	got := r.until(string(in.DatabaseID), "running", phase("running"))
 	if got.AgentID != "a1" || got.ObservedGeneration != 1 || got.Addr == "" {
 		t.Fatalf("report: %+v", got)
 	}
@@ -202,7 +202,7 @@ func TestStartsReportsAndServesWithItsKey(t *testing.T) {
 	if c := call(t, got.Addr, "/sql", ""); c != 401 {
 		t.Fatalf("without key: %d", c)
 	}
-	dir := filepath.Join(r.dir, in.DatabaseID)
+	dir := filepath.Join(r.dir, string(in.DatabaseID))
 	argv, _ := os.ReadFile(filepath.Join(dir, "argv.txt"))
 	// mq-db picks the port and says which; the instance is writable by its owner.
 	for _, want := range []string{"--port 0", "--writable", "--shutdown-timeout"} {
@@ -261,14 +261,14 @@ func TestStartsReportsAndServesWithItsKey(t *testing.T) {
 func TestScaleToZeroKeepsTheDataAndComesBack(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
-	up := r.until(in.DatabaseID, "running", phase("running"))
-	storePath := filepath.Join(r.dir, in.DatabaseID, "store.mq-db")
+	up := r.until(string(in.DatabaseID), "running", phase("running"))
+	storePath := filepath.Join(r.dir, string(in.DatabaseID), "store.mq-db")
 	before, _ := os.Stat(storePath)
 
 	if err := r.st.SetInstanceRun(context.Background(), in.DatabaseID, "stopped", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	r.until(in.DatabaseID, "stopped", phase("stopped"))
+	r.until(string(in.DatabaseID), "stopped", phase("stopped"))
 
 	if listening(up.Addr) {
 		t.Fatal("the process is still listening")
@@ -277,7 +277,7 @@ func TestScaleToZeroKeepsTheDataAndComesBack(t *testing.T) {
 	if err := r.st.SetInstanceRun(context.Background(), in.DatabaseID, "running", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	again := r.until(in.DatabaseID, "running again", phase("running"))
+	again := r.until(string(in.DatabaseID), "running again", phase("running"))
 
 	after, _ := os.Stat(storePath)
 	if !before.ModTime().Equal(after.ModTime()) || call(t, again.Addr, "/sql", in.DataKey) != 200 {
@@ -288,15 +288,18 @@ func TestScaleToZeroKeepsTheDataAndComesBack(t *testing.T) {
 func TestConfigChangeRestartsButAGenerationBumpAloneDoesNot(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
-	r.until(in.DatabaseID, "running", phase("running"))
-	pid := func() string { b, _ := os.ReadFile(filepath.Join(r.dir, in.DatabaseID, "pid")); return string(b) }
+	r.until(string(in.DatabaseID), "running", phase("running"))
+	pid := func() string {
+		b, _ := os.ReadFile(filepath.Join(r.dir, string(in.DatabaseID), "pid"))
+		return string(b)
+	}
 	p1 := pid()
 
 	in.Generation, in.UpdatedAt = 2, time.Now() // a rename: new generation, same spec
 	if err := r.st.PutInstance(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
-	r.until(in.DatabaseID, "generation 2 observed", func(x store.Instance) bool { return x.ObservedGeneration == 2 && x.Phase == "running" })
+	r.until(string(in.DatabaseID), "generation 2 observed", func(x store.Instance) bool { return x.ObservedGeneration == 2 && x.Phase == "running" })
 
 	if pid() != p1 {
 		t.Fatal("restarted for a change that does not affect mq-db")
@@ -308,9 +311,9 @@ func TestConfigChangeRestartsButAGenerationBumpAloneDoesNot(t *testing.T) {
 	if err := r.st.PutInstance(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
-	r.until(in.DatabaseID, "generation 3 observed", func(x store.Instance) bool { return x.ObservedGeneration == 3 && x.Phase == "running" })
+	r.until(string(in.DatabaseID), "generation 3 observed", func(x store.Instance) bool { return x.ObservedGeneration == 3 && x.Phase == "running" })
 
-	argv, _ := os.ReadFile(filepath.Join(r.dir, in.DatabaseID, "argv.txt"))
+	argv, _ := os.ReadFile(filepath.Join(r.dir, string(in.DatabaseID), "argv.txt"))
 	if !strings.Contains(string(argv), "--timeout 5") || pid() == p1 {
 		t.Fatalf("not restarted with the new config: %s", argv)
 	}
@@ -319,15 +322,15 @@ func TestConfigChangeRestartsButAGenerationBumpAloneDoesNot(t *testing.T) {
 func TestACrashIsReportedAndTheProcessComesBack(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
-	up := r.until(in.DatabaseID, "running", phase("running"))
+	up := r.until(string(in.DatabaseID), "running", phase("running"))
 	call(t, up.Addr, "/die", in.DataKey) // the stub exits with status 7
 
-	failed := r.until(in.DatabaseID, "failed", phase("failed"))
+	failed := r.until(string(in.DatabaseID), "failed", phase("failed"))
 	if !strings.Contains(failed.Message, "exit status 7") {
 		t.Fatalf("message = %q", failed.Message)
 	}
 
-	again := r.until(in.DatabaseID, "restarted", phase("running"))
+	again := r.until(string(in.DatabaseID), "restarted", phase("running"))
 	if call(t, again.Addr, "/sql", in.DataKey) != 200 {
 		t.Fatal("restarted instance does not serve")
 	}
@@ -336,9 +339,9 @@ func TestACrashIsReportedAndTheProcessComesBack(t *testing.T) {
 func TestStartFailureIsReportedWithoutLeakingTheKeyAndRecovers(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	now := time.Now()
-	in := store.Instance{DatabaseID: ids.New(), OrgID: ids.New(), MqdbVersion: "0.4.2", Generation: 1, DataKey: "key-secret-value", Run: "running", CreatedAt: now, UpdatedAt: now}
+	in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: ids.NewOrgID(), MqdbVersion: "0.4.2", Generation: 1, DataKey: "key-secret-value", Run: "running", CreatedAt: now, UpdatedAt: now}
 
-	dir := filepath.Join(r.dir, in.DatabaseID)
+	dir := filepath.Join(r.dir, string(in.DatabaseID))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -352,12 +355,12 @@ func TestStartFailureIsReportedWithoutLeakingTheKeyAndRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	failed := r.until(in.DatabaseID, "failed", phase("failed"))
+	failed := r.until(string(in.DatabaseID), "failed", phase("failed"))
 	if !strings.Contains(failed.Message, "simulated failure") || !strings.Contains(failed.Message, "[redacted]") || strings.Contains(failed.Message, "key-secret-value") {
 		t.Fatalf("message = %q", failed.Message)
 	}
 	os.Remove(trap) // the cause is fixed; the agent retries on its own
-	r.until(in.DatabaseID, "recovered", phase("running"))
+	r.until(string(in.DatabaseID), "recovered", phase("running"))
 }
 
 func TestAVersionThisAgentLacksIsReportedFailed(t *testing.T) {
@@ -372,28 +375,28 @@ func TestAVersionThisAgentLacksIsReportedFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := r.until(other.DatabaseID, "failed", phase("failed"))
+	got := r.until(string(other.DatabaseID), "failed", phase("failed"))
 	if !strings.Contains(got.Message, "9.9.9 is not installed") {
 		t.Fatalf("message = %q", got.Message)
 	}
-	r.until(in.DatabaseID, "the other instance is unaffected", phase("running"))
+	r.until(string(in.DatabaseID), "the other instance is unaffected", phase("running"))
 }
 
 func TestAbsentRemovesProcessAndData(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
 
-	up := r.until(in.DatabaseID, "running", phase("running"))
+	up := r.until(string(in.DatabaseID), "running", phase("running"))
 	if err := r.st.SetInstanceRun(context.Background(), in.DatabaseID, "absent", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	r.until(in.DatabaseID, "absent", phase("absent"))
+	r.until(string(in.DatabaseID), "absent", phase("absent"))
 
 	if listening(up.Addr) {
 		t.Fatal("process still running")
 	}
 
-	if _, err := os.Stat(filepath.Join(r.dir, in.DatabaseID)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(r.dir, string(in.DatabaseID))); !os.IsNotExist(err) {
 		t.Fatalf("data left behind: %v", err)
 	}
 }
@@ -401,7 +404,7 @@ func TestAbsentRemovesProcessAndData(t *testing.T) {
 func TestAnInstanceBelongsToOneAgent(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
-	r.until(in.DatabaseID, "claimed by a1", phase("running"))
+	r.until(string(in.DatabaseID), "claimed by a1", phase("running"))
 
 	dir2 := t.TempDir()
 	a2 := agent.New(agent.Config{ID: "a2", Dir: dir2, Control: &agentapi.Client{Base: r.srv.URL, Token: token}, Binaries: bins(t),
@@ -418,7 +421,7 @@ func TestAnInstanceBelongsToOneAgent(t *testing.T) {
 		t.Fatalf("a2 touched an instance it does not own: %v", entries)
 	}
 
-	if got := r.get(in.DatabaseID); got.AgentID != "a1" || got.Phase != "running" {
+	if got := r.get(string(in.DatabaseID)); got.AgentID != "a1" || got.Phase != "running" {
 		t.Fatalf("ownership changed: %+v", got)
 	}
 }
@@ -426,7 +429,7 @@ func TestAnInstanceBelongsToOneAgent(t *testing.T) {
 func TestStoppingTheAgentStopsItsProcesses(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
-	up := r.until(in.DatabaseID, "running", phase("running"))
+	up := r.until(string(in.DatabaseID), "running", phase("running"))
 	r.shutdown()
 
 	if listening(up.Addr) {
@@ -477,7 +480,7 @@ func TestALeftoverProcessFromACrashedAgentIsStopped(t *testing.T) {
 func TestInstancesKeepServingWhileTheControlPlaneIsDown(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
-	up := r.until(in.DatabaseID, "running", phase("running"))
+	up := r.until(string(in.DatabaseID), "running", phase("running"))
 
 	r.down.Store(true)
 	time.Sleep(600 * time.Millisecond) // several failed polls
@@ -495,7 +498,7 @@ func TestInstancesKeepServingWhileTheControlPlaneIsDown(t *testing.T) {
 		t.Fatal("a change was applied without the control plane")
 	}
 	r.down.Store(false)
-	r.until(in.DatabaseID, "stopped after recovery", phase("stopped"))
+	r.until(string(in.DatabaseID), "stopped after recovery", phase("stopped"))
 
 	if listening(up.Addr) {
 		t.Fatal("still listening after the change")
@@ -534,9 +537,9 @@ func TestRotatingTheKeyReloadsItInPlaceAndRevokesTheOldOne(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	ctx := context.Background()
 	in := r.put("running", 1, store.DatabaseConfig{})
-	got := r.until(in.DatabaseID, "running", phase("running"))
+	got := r.until(string(in.DatabaseID), "running", phase("running"))
 	pid := func() string {
-		b, _ := os.ReadFile(filepath.Join(r.dir, in.DatabaseID, "pid"))
+		b, _ := os.ReadFile(filepath.Join(r.dir, string(in.DatabaseID), "pid"))
 		return string(b)
 	}
 	before := pid()
@@ -548,7 +551,7 @@ func TestRotatingTheKeyReloadsItInPlaceAndRevokesTheOldOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.until(in.DatabaseID, "epoch applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= staged.KeyEpoch })
+	r.until(string(in.DatabaseID), "epoch applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= staged.KeyEpoch })
 
 	for _, k := range []string{in.DataKey, next, monitor(in.DataKey), monitor(next)} {
 		if call(t, got.Addr, "/version", k) != 200 {
@@ -565,11 +568,11 @@ func TestRotatingTheKeyReloadsItInPlaceAndRevokesTheOldOne(t *testing.T) {
 		t.Fatalf("promote: %v %v", ids, err)
 	}
 
-	p := r.get(in.DatabaseID)
+	p := r.get(string(in.DatabaseID))
 	if p.DataKey != next || p.PrevDataKey != in.DataKey || p.NextDataKey != "" {
 		t.Fatalf("after promotion: %+v", p)
 	}
-	r.until(in.DatabaseID, "promoted epoch applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= p.KeyEpoch })
+	r.until(string(in.DatabaseID), "promoted epoch applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= p.KeyEpoch })
 
 	if call(t, got.Addr, "/sql", in.DataKey) != 200 || call(t, got.Addr, "/sql", next) != 200 {
 		t.Fatal("the previous key must keep working during the grace period")
@@ -579,8 +582,8 @@ func TestRotatingTheKeyReloadsItInPlaceAndRevokesTheOldOne(t *testing.T) {
 	if ids, err := r.st.ExpirePreviousKeys(ctx, time.Now().Add(time.Minute), time.Now()); err != nil || len(ids) != 1 {
 		t.Fatalf("expire: %v %v", ids, err)
 	}
-	e := r.get(in.DatabaseID)
-	r.until(in.DatabaseID, "expiry applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= e.KeyEpoch })
+	e := r.get(string(in.DatabaseID))
+	r.until(string(in.DatabaseID), "expiry applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= e.KeyEpoch })
 
 	for _, k := range []string{in.DataKey, monitor(in.DataKey)} {
 		if call(t, got.Addr, "/sql", k) != 401 || call(t, got.Addr, "/version", k) != 401 {
@@ -592,7 +595,7 @@ func TestRotatingTheKeyReloadsItInPlaceAndRevokesTheOldOne(t *testing.T) {
 		t.Fatal("the new key stopped working")
 	}
 
-	if pid() != before || r.get(in.DatabaseID).Phase != "running" {
+	if pid() != before || r.get(string(in.DatabaseID)).Phase != "running" {
 		t.Fatal("rotating restarted the process")
 	}
 }
@@ -601,20 +604,20 @@ func TestRevokingRotationDropsTheOldKeyAtOnce(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	ctx := context.Background()
 	in := r.put("running", 1, store.DatabaseConfig{})
-	got := r.until(in.DatabaseID, "running", phase("running"))
+	got := r.until(string(in.DatabaseID), "running", phase("running"))
 	next := "next-" + ids.Random(8)
 	staged, _ := r.st.BeginKeyRotation(ctx, in.DatabaseID, next, true, time.Now())
-	r.until(in.DatabaseID, "staged", func(i store.Instance) bool { return i.ObservedKeyEpoch >= staged.KeyEpoch })
+	r.until(string(in.DatabaseID), "staged", func(i store.Instance) bool { return i.ObservedKeyEpoch >= staged.KeyEpoch })
 
 	if _, err := r.st.PromoteStagedKeys(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
-	p := r.get(in.DatabaseID)
+	p := r.get(string(in.DatabaseID))
 	if p.PrevDataKey != "" {
 		t.Fatalf("a revoking rotation kept the old key: %+v", p)
 	}
-	r.until(in.DatabaseID, "applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= p.KeyEpoch })
+	r.until(string(in.DatabaseID), "applied", func(i store.Instance) bool { return i.ObservedKeyEpoch >= p.KeyEpoch })
 
 	if call(t, got.Addr, "/sql", in.DataKey) != 401 || call(t, got.Addr, "/sql", next) != 200 {
 		t.Fatal("the old key must stop and the new one work")
@@ -625,16 +628,16 @@ func TestAStoppedInstanceAppliesAKeyChangeAtItsNextStart(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	ctx := context.Background()
 	in := r.put("stopped", 1, store.DatabaseConfig{})
-	r.until(in.DatabaseID, "stopped", phase("stopped"))
+	r.until(string(in.DatabaseID), "stopped", phase("stopped"))
 	next := "next-" + ids.Random(8)
 	staged, _ := r.st.BeginKeyRotation(ctx, in.DatabaseID, next, false, time.Now())
-	r.until(in.DatabaseID, "epoch seen while stopped", func(i store.Instance) bool { return i.ObservedKeyEpoch >= staged.KeyEpoch })
+	r.until(string(in.DatabaseID), "epoch seen while stopped", func(i store.Instance) bool { return i.ObservedKeyEpoch >= staged.KeyEpoch })
 
 	if err := r.st.SetInstanceRun(ctx, in.DatabaseID, "running", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
-	got := r.until(in.DatabaseID, "running", phase("running"))
+	got := r.until(string(in.DatabaseID), "running", phase("running"))
 	if call(t, got.Addr, "/sql", next) != 200 || call(t, got.Addr, "/sql", in.DataKey) != 200 {
 		t.Fatal("both keys must work after the start")
 	}
@@ -671,7 +674,7 @@ func TestRelativeDirectoryAndBinaryPathsWork(t *testing.T) {
 
 	now := time.Now()
 
-	in := store.Instance{DatabaseID: ids.New(), OrgID: ids.New(), MqdbVersion: "0.4.2", Generation: 1, DataKey: "k-" + ids.Random(8), Run: "running", CreatedAt: now, UpdatedAt: now}
+	in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: ids.NewOrgID(), MqdbVersion: "0.4.2", Generation: 1, DataKey: "k-" + ids.Random(8), Run: "running", CreatedAt: now, UpdatedAt: now}
 	if err := st.PutInstance(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +695,7 @@ func TestRelativeDirectoryAndBinaryPathsWork(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	if _, err := os.Stat(filepath.Join(wd, "data", "agent", in.DatabaseID, "store.mq-db")); err != nil {
+	if _, err := os.Stat(filepath.Join(wd, "data", "agent", string(in.DatabaseID), "store.mq-db")); err != nil {
 		t.Fatalf("the store is not under the data directory: %v", err)
 	}
 }
@@ -703,7 +706,7 @@ func TestTheSizeOfARunningDatabaseIsReported(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
 
-	got := r.until(in.DatabaseID, "a size reading", func(i store.Instance) bool { return i.StoreBytes != nil && i.Documents != nil && i.MeasuredAt != nil })
+	got := r.until(string(in.DatabaseID), "a size reading", func(i store.Instance) bool { return i.StoreBytes != nil && i.Documents != nil && i.MeasuredAt != nil })
 	if *got.StoreBytes != 4096 || *got.Documents != 3 || got.Phase != "running" {
 		t.Fatalf("%+v", got)
 	}
@@ -716,7 +719,7 @@ func TestTheSizeIsReadOnceMoreBeforeADatabaseStops(t *testing.T) {
 	r.start("a1", bins(t))
 
 	in := r.put("running", 1, store.DatabaseConfig{})
-	if got := r.until(in.DatabaseID, "running", phase("running")); got.StoreBytes != nil {
+	if got := r.until(string(in.DatabaseID), "running", phase("running")); got.StoreBytes != nil {
 		t.Fatalf("measured already: %+v", got)
 	}
 
@@ -724,7 +727,7 @@ func TestTheSizeIsReadOnceMoreBeforeADatabaseStops(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := r.until(in.DatabaseID, "stopped", phase("stopped"))
+	got := r.until(string(in.DatabaseID), "stopped", phase("stopped"))
 	if got.StoreBytes == nil || *got.StoreBytes != 4096 || got.Documents == nil || *got.Documents != 3 {
 		t.Fatalf("%+v", got)
 	}
@@ -744,18 +747,18 @@ func TestAFullAgentLeavesNewDatabasesToAnother(t *testing.T) {
 	done := make(chan struct{})
 	t.Cleanup(func() { cancel(); <-done })
 	first := r.put("running", 1, store.DatabaseConfig{})
-	r.until(first.DatabaseID, "claimed by a1", phase("running"))
+	r.until(string(first.DatabaseID), "claimed by a1", phase("running"))
 	second := r.put("running", 1, store.DatabaseConfig{})
 	time.Sleep(500 * time.Millisecond) // a1 is the only agent and is offered it: it must decline
 
 	go func() { _ = a2.Run(ctx); close(done) }()
 
-	got := r.until(second.DatabaseID, "claimed by a2", phase("running"))
-	if got.AgentID != "a2" || r.get(first.DatabaseID).AgentID != "a1" {
-		t.Fatalf("placement: first on %q, second on %q", r.get(first.DatabaseID).AgentID, got.AgentID)
+	got := r.until(string(second.DatabaseID), "claimed by a2", phase("running"))
+	if got.AgentID != "a2" || r.get(string(first.DatabaseID)).AgentID != "a1" {
+		t.Fatalf("placement: first on %q, second on %q", r.get(string(first.DatabaseID)).AgentID, got.AgentID)
 	}
 
-	if _, err := os.Stat(filepath.Join(r.dir, second.DatabaseID)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(r.dir, string(second.DatabaseID))); !os.IsNotExist(err) {
 		t.Fatalf("the full agent made room for a database it did not take: %v", err)
 	}
 }
@@ -765,12 +768,12 @@ func TestAFullAgentLeavesNewDatabasesToAnother(t *testing.T) {
 func TestAMoveThatCannotCopyKeepsServing(t *testing.T) {
 	r := newRig(t, "a1", bins(t))
 	in := r.put("running", 1, store.DatabaseConfig{})
-	r.until(in.DatabaseID, "running", phase("running"))
+	r.until(string(in.DatabaseID), "running", phase("running"))
 
 	if err := r.st.SetInstanceMove(context.Background(), in.DatabaseID, "a1", "a2", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	got := r.until(in.DatabaseID, "a reason", func(in store.Instance) bool { return strings.Contains(in.Message, "cannot move") })
+	got := r.until(string(in.DatabaseID), "a reason", func(in store.Instance) bool { return strings.Contains(in.Message, "cannot move") })
 
 	if got.AgentID != "a1" || got.MoveTo != "a2" || got.Phase != store.PhaseRunning || !listening(got.Addr) {
 		t.Fatalf("%+v", got)
@@ -779,5 +782,5 @@ func TestAMoveThatCannotCopyKeepsServing(t *testing.T) {
 	if err := r.st.SetInstanceMove(context.Background(), in.DatabaseID, "a1", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	r.until(in.DatabaseID, "called off", func(in store.Instance) bool { return in.Message == "" && in.Phase == store.PhaseRunning })
+	r.until(string(in.DatabaseID), "called off", func(in store.Instance) bool { return in.Message == "" && in.Phase == store.PhaseRunning })
 }

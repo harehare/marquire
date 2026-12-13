@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/store"
@@ -13,7 +14,7 @@ import (
 
 // audit appends to the tamper-evident log, in the caller's transaction when there is one, so a
 // change and its record succeed or fail together. detail must never hold a secret.
-func (s *Server) audit(ctx context.Context, st store.Store, orgID, actor string, action store.AuditAction, target, detail string) error {
+func (s *Server) audit(ctx context.Context, st store.Store, orgID ids.OrgID, actor string, action store.AuditAction, target, detail string) error {
 	_, err := st.AppendAudit(ctx, store.AuditEvent{At: s.cfg.Now(), OrgID: orgID, Actor: actor, Action: action, Target: target, Detail: detail})
 	if err == nil {
 		s.cfg.Telemetry.M.AuditEvents.Add(ctx, 1, telemetry.Attr("action", string(action)))
@@ -45,7 +46,7 @@ func (s *Server) ListAuditLog(ctx context.Context, req gen.ListAuditLogRequestOb
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 

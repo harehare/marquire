@@ -64,7 +64,7 @@ func TestDatabasesAreServedOverTLS(t *testing.T) {
 
 	in := r.put("running", 1, store.DatabaseConfig{})
 	// A size is measured, so the agent's own calls go over TLS as well.
-	got := r.until(in.DatabaseID, "running and measured over TLS", func(i store.Instance) bool { return i.Phase == store.PhaseRunning && i.StoreBytes != nil })
+	got := r.until(string(in.DatabaseID), "running and measured over TLS", func(i store.Instance) bool { return i.Phase == store.PhaseRunning && i.StoreBytes != nil })
 
 	if !strings.HasPrefix(got.Addr, "https://localhost:") {
 		t.Fatalf("reported address: %q", got.Addr)

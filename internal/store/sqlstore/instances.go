@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 
 	"github.com/harehare/marquire/internal/store"
@@ -65,7 +66,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 	return err
 }
 
-func (s *Store) GetInstance(ctx context.Context, id string) (store.Instance, error) {
+func (s *Store) GetInstance(ctx context.Context, id ids.DatabaseID) (store.Instance, error) {
 	return scanInstance(s.queryRow(ctx, `SELECT `+instCols+` FROM instances WHERE database_id = ?`, id))
 }
 
@@ -93,7 +94,7 @@ func collect[T any](rows *sql.Rows, scan func(scanner) (T, error)) ([]T, error) 
 	return out, rows.Err()
 }
 
-func (s *Store) ClaimInstance(ctx context.Context, id, agentID string) error {
+func (s *Store) ClaimInstance(ctx context.Context, id ids.DatabaseID, agentID string) error {
 	res, err := s.execChange(ctx, `UPDATE instances SET agent_id = ? WHERE database_id = ? AND (agent_id = '' OR agent_id = ?)`, agentID, id, agentID)
 	if err != nil {
 		return err
@@ -110,7 +111,7 @@ func (s *Store) ClaimInstance(ctx context.Context, id, agentID string) error {
 	return store.ErrConflict
 }
 
-func (s *Store) TakeOverInstance(ctx context.Context, id, from, to string, at time.Time) error {
+func (s *Store) TakeOverInstance(ctx context.Context, id ids.DatabaseID, from string, to string, at time.Time) error {
 	res, err := s.execChange(ctx, `UPDATE instances SET agent_id = ?, epoch = epoch + 1, observed_generation = 0, observed_key_epoch = 0, phase = '', addr = '', message = '', reported_at = NULL, move_to = '', updated_at = ?
 		WHERE database_id = ? AND agent_id = ? AND run <> 'absent'`, to, micros(at), id, from)
 	if err != nil {
@@ -124,11 +125,11 @@ func (s *Store) TakeOverInstance(ctx context.Context, id, from, to string, at ti
 	return nil
 }
 
-func (s *Store) SetInstanceMove(ctx context.Context, id, from, to string, at time.Time) error {
+func (s *Store) SetInstanceMove(ctx context.Context, id ids.DatabaseID, from string, to string, at time.Time) error {
 	return s.moved(s.execChange(ctx, `UPDATE instances SET move_to = ?, updated_at = ? WHERE database_id = ? AND agent_id = ? AND run <> 'absent'`, to, micros(at), id, from))
 }
 
-func (s *Store) FinishMove(ctx context.Context, id, from string, epoch int64, at time.Time) error {
+func (s *Store) FinishMove(ctx context.Context, id ids.DatabaseID, from string, epoch int64, at time.Time) error {
 	// Expressions on the right see the row as it was: replica_epoch is the epoch being left.
 	return s.moved(s.execChange(ctx, `UPDATE instances SET agent_id = move_to, move_to = '', replica_epoch = epoch, epoch = epoch + 1, replicated_at = ?,
 		observed_generation = 0, observed_key_epoch = 0, phase = '', addr = '', message = '', reported_at = NULL, updated_at = ?
@@ -148,7 +149,7 @@ func (s *Store) moved(res sql.Result, err error) error {
 	return nil
 }
 
-func (s *Store) ReportInstance(ctx context.Context, id, agentID string, r store.InstanceReport, at time.Time) error {
+func (s *Store) ReportInstance(ctx context.Context, id ids.DatabaseID, agentID string, r store.InstanceReport, at time.Time) error {
 	res, err := s.execChange(ctx, `UPDATE instances SET observed_generation = ?, observed_key_epoch = ?, phase = ?, addr = ?, message = ?, reported_at = ?
 		WHERE database_id = ? AND agent_id = ? AND epoch = ?`, r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message, micros(at), id, agentID, r.Epoch)
 	if err != nil {
@@ -174,7 +175,7 @@ func (s *Store) ReportInstance(ctx context.Context, id, agentID string, r store.
 	return store.ErrConflict
 }
 
-func (s *Store) ListOrgInstances(ctx context.Context, orgID string) ([]store.Instance, error) {
+func (s *Store) ListOrgInstances(ctx context.Context, orgID ids.OrgID) ([]store.Instance, error) {
 	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE org_id = ? AND run <> 'absent' ORDER BY created_at, database_id`, orgID)
 	if err != nil {
 		return nil, err
@@ -191,7 +192,7 @@ func ptrInt(n sql.NullInt64) *int64 {
 	return &n.Int64
 }
 
-func (s *Store) SetInstanceRun(ctx context.Context, id string, run store.RunState, at time.Time) error {
+func (s *Store) SetInstanceRun(ctx context.Context, id ids.DatabaseID, run store.RunState, at time.Time) error {
 	res, err := s.execChange(ctx, `UPDATE instances SET run = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`, run, micros(at), id)
 	if err != nil {
 		return err
@@ -213,7 +214,7 @@ func (s *Store) SetInstanceRun(ctx context.Context, id string, run store.RunStat
 	return store.ErrConflict
 }
 
-func (s *Store) TouchInstance(ctx context.Context, id string, at time.Time) error {
+func (s *Store) TouchInstance(ctx context.Context, id ids.DatabaseID, at time.Time) error {
 	return s.one(ctx, `UPDATE instances SET last_request_at = ? WHERE database_id = ?`, micros(at), id)
 }
 
@@ -228,12 +229,12 @@ func (s *Store) ListIdleInstances(ctx context.Context, before time.Time, limit i
 	return collect(rows, scanInstance)
 }
 
-func (s *Store) DeleteInstance(ctx context.Context, id string) error {
+func (s *Store) DeleteInstance(ctx context.Context, id ids.DatabaseID) error {
 	_, err := s.execChange(ctx, `DELETE FROM instances WHERE database_id = ?`, id)
 	return err
 }
 
-func (s *Store) BeginKeyRotation(ctx context.Context, id, next string, revokeOld bool, at time.Time) (store.Instance, error) {
+func (s *Store) BeginKeyRotation(ctx context.Context, id ids.DatabaseID, next string, revokeOld bool, at time.Time) (store.Instance, error) {
 	revoke := 0
 	if revokeOld {
 		revoke = 1
@@ -259,7 +260,7 @@ func (s *Store) BeginKeyRotation(ctx context.Context, id, next string, revokeOld
 // The new key is current only once the agent has applied the epoch that added it, so the
 // gateway never presents a key the instance does not know yet. The epoch moves again so the
 // agent applies the final set (without the old key, when it was revoked).
-func (s *Store) PromoteStagedKeys(ctx context.Context, at time.Time) ([]string, error) {
+func (s *Store) PromoteStagedKeys(ctx context.Context, at time.Time) ([]ids.DatabaseID, error) {
 	rows, err := s.query(ctx, `UPDATE instances SET
 			prev_data_key = CASE WHEN revoke_old = 1 THEN '' ELSE data_key END,
 			data_key = next_data_key, next_data_key = '', revoke_old = 0,
@@ -273,7 +274,7 @@ func (s *Store) PromoteStagedKeys(ctx context.Context, at time.Time) ([]string, 
 	return s.changedIDs(ctx, rows)
 }
 
-func (s *Store) ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([]string, error) {
+func (s *Store) ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([]ids.DatabaseID, error) {
 	rows, err := s.query(ctx, `UPDATE instances SET prev_data_key = '', key_epoch = key_epoch + 1, updated_at = ?
 		WHERE prev_data_key <> '' AND keys_rotated_at < ? AND run <> 'absent'
 		RETURNING database_id`, micros(at), micros(before))
@@ -285,13 +286,13 @@ func (s *Store) ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([
 }
 
 // changedIDs collects the ids an UPDATE ... RETURNING wrote, and signals if there were any.
-func (s *Store) changedIDs(ctx context.Context, rows *sql.Rows) ([]string, error) {
-	ids, err := collectIDs(rows)
-	if err == nil && len(ids) > 0 {
+func (s *Store) changedIDs(ctx context.Context, rows *sql.Rows) ([]ids.DatabaseID, error) {
+	found, err := collectIDs(rows)
+	if err == nil && len(found) > 0 {
 		s.changed(ctx)
 	}
 
-	return ids, err
+	return ids.DatabaseIDs(found), err
 }
 
 func collectIDs(rows *sql.Rows) ([]string, error) {

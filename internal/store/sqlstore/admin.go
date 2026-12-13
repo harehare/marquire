@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 
 	"github.com/harehare/marquire/internal/store"
@@ -114,14 +115,14 @@ func (s *Store) Health(ctx context.Context, now, staleBefore time.Time) (store.H
 
 func (s *Store) ListOrgs(ctx context.Context, p store.Page) ([]store.Org, *store.Cursor, error) {
 	q, args := keyset(`SELECT `+orgCols+` FROM orgs WHERE 1 = 1`, nil, p, "created_at", "id")
-	return list(s, ctx, q, args, p.Size, scanOrg, func(o store.Org) store.Cursor { return store.Cursor{CreatedAt: o.CreatedAt, ID: o.ID} })
+	return list(s, ctx, q, args, p.Size, scanOrg, func(o store.Org) store.Cursor { return store.Cursor{CreatedAt: o.CreatedAt, ID: string(o.ID)} })
 }
 
-func (s *Store) CountOrgDatabases(ctx context.Context, orgID string) (int64, error) {
+func (s *Store) CountOrgDatabases(ctx context.Context, orgID ids.OrgID) (int64, error) {
 	return s.count64(ctx, `SELECT COUNT(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL`, orgID)
 }
 
-func (s *Store) SetOrgPlan(ctx context.Context, orgID, plan string) error {
+func (s *Store) SetOrgPlan(ctx context.Context, orgID ids.OrgID, plan string) error {
 	return s.one(ctx, `UPDATE orgs SET plan = ? WHERE id = ?`, plan, orgID)
 }
 

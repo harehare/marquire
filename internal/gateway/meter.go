@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"net/http"
 	"sync"
 	"time"
@@ -16,7 +17,11 @@ import (
 // (FlushEvery). The allowance is therefore approximate by that margin, and it is checked per
 // process: several gateways would each admit up to the allowance until their next reload.
 
-type usageKey struct{ org, db, day string }
+type usageKey struct {
+	org ids.OrgID
+	db  ids.DatabaseID
+	day string
+}
 
 type monthState struct {
 	month    string // "2026-01"
@@ -28,12 +33,12 @@ type monthState struct {
 type meter struct {
 	mu      sync.Mutex
 	pending map[usageKey]*store.UsageRow
-	months  map[string]*monthState
+	months  map[ids.OrgID]*monthState
 	lastRun time.Time
 }
 
 func newMeter() *meter {
-	return &meter{pending: map[usageKey]*store.UsageRow{}, months: map[string]*monthState{}}
+	return &meter{pending: map[usageKey]*store.UsageRow{}, months: map[ids.OrgID]*monthState{}}
 }
 
 func dayOf(t time.Time) string   { return t.UTC().Format("2006-01-02") }
@@ -54,7 +59,7 @@ const FlushEvery = 30 * time.Second
 
 // admit reports whether one more query fits in the organization's monthly allowance, and counts
 // it if so. If the store cannot be asked it admits: a metering failure must not become an outage.
-func (g *Gateway) admit(ctx context.Context, orgID string) (ok bool, limit int64) {
+func (g *Gateway) admit(ctx context.Context, orgID ids.OrgID) (ok bool, limit int64) {
 	now := g.Now()
 	g.meter.mu.Lock()
 	st := g.meter.months[orgID]
@@ -78,7 +83,7 @@ func (g *Gateway) admit(ctx context.Context, orgID string) (ok bool, limit int64
 	return true, st.limit
 }
 
-func (g *Gateway) loadMonth(ctx context.Context, orgID string, now time.Time) *monthState {
+func (g *Gateway) loadMonth(ctx context.Context, orgID ids.OrgID, now time.Time) *monthState {
 	org, err := g.Store.GetOrg(ctx, orgID)
 	if err != nil {
 		g.Log.WarnContext(ctx, "gateway: metering: plan lookup failed; admitting", "error", err)
@@ -107,7 +112,7 @@ func (g *Gateway) loadMonth(ctx context.Context, orgID string, now time.Time) *m
 }
 
 // record adds one finished query to today's row.
-func (g *Gateway) record(orgID, dbID string, failed bool, bytesOut int64) {
+func (g *Gateway) record(orgID ids.OrgID, dbID ids.DatabaseID, failed bool, bytesOut int64) {
 	k := usageKey{orgID, dbID, dayOf(g.Now())}
 	g.meter.mu.Lock()
 	defer g.meter.mu.Unlock()

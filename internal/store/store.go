@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 )
 
@@ -44,7 +45,7 @@ type Identity struct {
 }
 
 type Org struct {
-	ID        string
+	ID        ids.OrgID
 	Name      string
 	Plan      string
 	CreatedAt time.Time
@@ -55,7 +56,7 @@ type Org struct {
 }
 
 type Membership struct {
-	OrgID     string
+	OrgID     ids.OrgID
 	UserID    string
 	Role      Role
 	CreatedAt time.Time
@@ -87,7 +88,7 @@ type EmailToken struct {
 // Invitation asks an address to join an org. It is pending until accepted, revoked or expired.
 type Invitation struct {
 	ID        string
-	OrgID     string
+	OrgID     ids.OrgID
 	Email     string
 	Role      Role
 	InvitedBy string
@@ -102,7 +103,7 @@ type Invitation struct {
 // Webhook is an endpoint of an org that receives events.
 type Webhook struct {
 	ID          string
-	OrgID       string
+	OrgID       ids.OrgID
 	URL         string
 	Description string
 	// Events are the event types it receives; "*" means all.
@@ -118,7 +119,7 @@ type Webhook struct {
 type Delivery struct {
 	ID        string
 	WebhookID string
-	OrgID     string
+	OrgID     ids.OrgID
 	EventID   string
 	EventType string
 	// Payload is the JSON body that is sent, kept so every retry sends the same bytes.
@@ -136,13 +137,13 @@ type Delivery struct {
 type Token struct {
 	ID     string
 	UserID string
-	OrgID  string
+	OrgID  ids.OrgID
 	Name   string
 	Prefix string
 	Hash   string
 	Scopes []string
 	// DatabaseIDs limits the token to these databases; empty means every database of the org.
-	DatabaseIDs []string
+	DatabaseIDs []ids.DatabaseID
 	CreatedAt   time.Time
 	ExpiresAt   *time.Time
 	RevokedAt   *time.Time
@@ -286,8 +287,8 @@ type DatabaseConfig struct {
 }
 
 type Database struct {
-	ID          string
-	OrgID       string
+	ID          ids.DatabaseID
+	OrgID       ids.OrgID
 	Name        string
 	MqdbVersion string
 	State       DatabaseState
@@ -298,7 +299,7 @@ type Database struct {
 	// ObservedGeneration is the generation the data plane has applied. Generation > Observed is drift.
 	ObservedGeneration int64
 	// RestoredFromDatabase and RestoredFromBackup name the backup this database was restored from.
-	RestoredFromDatabase string
+	RestoredFromDatabase ids.DatabaseID
 	RestoredFromBackup   string
 	// RestoredToTime is the point in time asked for (RFC 3339, UTC); empty means the latest.
 	RestoredToTime string
@@ -309,7 +310,7 @@ type Database struct {
 
 type Operation struct {
 	ID       string
-	OrgID    string
+	OrgID    ids.OrgID
 	Type     OperationType
 	Target   string
 	Resource string
@@ -338,8 +339,8 @@ type Operation struct {
 
 type Backup struct {
 	ID         string
-	OrgID      string
-	DatabaseID string
+	OrgID      ids.OrgID
+	DatabaseID ids.DatabaseID
 	Kind       BackupKind
 	State      BackupState
 	Bytes      int64
@@ -349,8 +350,8 @@ type Backup struct {
 // BackupPolicy says how often a database is backed up on a schedule and how many scheduled
 // backups to keep. Manual backups are never removed by it.
 type BackupPolicy struct {
-	DatabaseID      string
-	OrgID           string
+	DatabaseID      ids.DatabaseID
+	OrgID           ids.OrgID
 	Enabled         bool
 	IntervalSeconds int64
 	Retain          int
@@ -359,7 +360,7 @@ type BackupPolicy struct {
 
 // MaintenanceWindow is an organization's weekly slot for scheduled work (see package maint).
 type MaintenanceWindow struct {
-	OrgID           string
+	OrgID           ids.OrgID
 	Days            int
 	StartMinute     int
 	DurationMinutes int
@@ -368,16 +369,19 @@ type MaintenanceWindow struct {
 
 // UsageRow is one day of one database's metered use. Day is "YYYY-MM-DD" in UTC.
 type UsageRow struct {
-	OrgID, DatabaseID, Day string
-	Queries, Errors        int64
-	BytesOut               int64
-	RunningSeconds         int64
+	OrgID           ids.OrgID
+	DatabaseID      ids.DatabaseID
+	Day             string
+	Queries, Errors int64
+	BytesOut        int64
+	RunningSeconds  int64
 }
 
 // OrgQueries is an organization's plan and its query count over a range of days.
 type OrgQueries struct {
-	OrgID, Plan string
-	Queries     int64
+	OrgID   ids.OrgID
+	Plan    string
+	Queries int64
 }
 
 // Overview counts what the service holds, for operators. It contains no tenant content.
@@ -404,8 +408,8 @@ type Health struct {
 // Instance is the mq-db process behind one database: what the control plane wants, what the
 // agent last reported, and when the gateway last served a request.
 type Instance struct {
-	DatabaseID  string
-	OrgID       string
+	DatabaseID  ids.DatabaseID
+	OrgID       ids.OrgID
 	MqdbVersion string
 	Config      DatabaseConfig
 	Generation  int64
@@ -472,8 +476,8 @@ type InstanceOp struct {
 	ID               string
 	Kind             InstanceOpKind
 	AgentID          string
-	DatabaseID       string
-	SourceDatabaseID string
+	DatabaseID       ids.DatabaseID
+	SourceDatabaseID ids.DatabaseID
 	BackupID         string
 	// ToTime is for a restore: the point in time to restore to (RFC 3339, UTC); empty means the latest.
 	ToTime      string
@@ -510,7 +514,7 @@ type Page struct {
 
 // Idempotency is a saved response for an Idempotency-Key.
 type Idempotency struct {
-	OrgID       string
+	OrgID       ids.OrgID
 	Key         string
 	RequestHash string
 	Response    []byte
@@ -563,50 +567,50 @@ type Store interface {
 	ConsumeEmailToken(ctx context.Context, hash, purpose string, now time.Time) (string, error)
 
 	CreateOrg(ctx context.Context, o Org) error
-	GetOrg(ctx context.Context, id string) (Org, error)
+	GetOrg(ctx context.Context, id ids.OrgID) (Org, error)
 	// SetOrgAllowedCIDRs replaces the organization's IP allowlist; empty removes it.
 	// LockUser holds the user's row until the transaction ends.
 	LockUser(ctx context.Context, id string) error
 	CountOwnedOrgs(ctx context.Context, userID, plan string) (int, error)
-	SetOrgRequireMFA(ctx context.Context, orgID string, require bool) error
+	SetOrgRequireMFA(ctx context.Context, orgID ids.OrgID, require bool) error
 	// SessionAddresses lists where the user's sessions, ended ones too, were started and last used.
 	SessionAddresses(ctx context.Context, userID string) ([]string, error)
-	SetOrgAllowedCIDRs(ctx context.Context, orgID string, cidrs []string) error
+	SetOrgAllowedCIDRs(ctx context.Context, orgID ids.OrgID, cidrs []string) error
 	// LockOrg serializes quota checks for one org until the transaction ends.
-	LockOrg(ctx context.Context, id string) error
+	LockOrg(ctx context.Context, id ids.OrgID) error
 	ListOrgsForUser(ctx context.Context, userID string, p Page) ([]OrgMembership, *Cursor, error)
 	CreateMembership(ctx context.Context, m Membership) error
-	GetMembership(ctx context.Context, orgID, userID string) (Membership, error)
-	ListMembers(ctx context.Context, orgID string, p Page) ([]Member, *Cursor, error)
-	DeleteMembership(ctx context.Context, orgID, userID string) error
-	CountOwners(ctx context.Context, orgID string) (int, error)
+	GetMembership(ctx context.Context, orgID ids.OrgID, userID string) (Membership, error)
+	ListMembers(ctx context.Context, orgID ids.OrgID, p Page) ([]Member, *Cursor, error)
+	DeleteMembership(ctx context.Context, orgID ids.OrgID, userID string) error
+	CountOwners(ctx context.Context, orgID ids.OrgID) (int, error)
 
 	// CreateInvitation stores a pending invitation; ErrAlreadyExists if the address already has one for the org.
 	CreateInvitation(ctx context.Context, inv Invitation) error
 	// ListInvitations returns the org's pending invitations: not accepted, not revoked, not expired at now.
-	ListInvitations(ctx context.Context, orgID string, now time.Time, p Page) ([]Invitation, *Cursor, error)
+	ListInvitations(ctx context.Context, orgID ids.OrgID, now time.Time, p Page) ([]Invitation, *Cursor, error)
 	// RevokeInvitation revokes a pending invitation; ErrNotFound if there is none.
-	RevokeInvitation(ctx context.Context, orgID, id string, at time.Time) error
+	RevokeInvitation(ctx context.Context, orgID ids.OrgID, id string, at time.Time) error
 	// RevokePendingInvitations revokes any pending invitation of the address, and reports how many.
-	RevokePendingInvitations(ctx context.Context, orgID, email string, at time.Time) (int, error)
+	RevokePendingInvitations(ctx context.Context, orgID ids.OrgID, email string, at time.Time) (int, error)
 	// ConsumeInvitation marks a pending invitation accepted and returns it; ErrNotFound if the secret is unknown, used, revoked or expired.
 	ConsumeInvitation(ctx context.Context, hash string, now time.Time) (Invitation, error)
-	CountMembers(ctx context.Context, orgID string) (int, error)
+	CountMembers(ctx context.Context, orgID ids.OrgID) (int, error)
 
 	CreateWebhook(ctx context.Context, w Webhook) error
-	GetWebhook(ctx context.Context, orgID, id string) (Webhook, error)
-	ListWebhooks(ctx context.Context, orgID string, p Page) ([]Webhook, *Cursor, error)
+	GetWebhook(ctx context.Context, orgID ids.OrgID, id string) (Webhook, error)
+	ListWebhooks(ctx context.Context, orgID ids.OrgID, p Page) ([]Webhook, *Cursor, error)
 	// ListEnabledWebhooks returns every enabled webhook of the org, for fan-out of one event.
-	ListEnabledWebhooks(ctx context.Context, orgID string) ([]Webhook, error)
+	ListEnabledWebhooks(ctx context.Context, orgID ids.OrgID) ([]Webhook, error)
 	// UpdateWebhook replaces URL, Description, Events and Enabled.
 	UpdateWebhook(ctx context.Context, w Webhook) error
 	// DeleteWebhook removes the webhook and its deliveries.
-	DeleteWebhook(ctx context.Context, orgID, id string) error
-	CountWebhooks(ctx context.Context, orgID string) (int, error)
+	DeleteWebhook(ctx context.Context, orgID ids.OrgID, id string) error
+	CountWebhooks(ctx context.Context, orgID ids.OrgID) (int, error)
 
 	CreateDelivery(ctx context.Context, d Delivery) error
 	// ListDeliveries returns a webhook's deliveries, newest first. The cursor's ID is the delivery id.
-	ListDeliveries(ctx context.Context, orgID, webhookID string, p Page) ([]Delivery, *Cursor, error)
+	ListDeliveries(ctx context.Context, orgID ids.OrgID, webhookID string, p Page) ([]Delivery, *Cursor, error)
 	// ClaimDeliveries takes up to limit pending deliveries that are due and pushes their next
 	// attempt to now+lease, so no other worker takes them while this one is sending.
 	ClaimDeliveries(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Delivery, error)
@@ -622,8 +626,8 @@ type Store interface {
 
 	CreateToken(ctx context.Context, t Token) error
 	GetTokenByPrefix(ctx context.Context, prefix string) (Token, error)
-	ListTokens(ctx context.Context, orgID, userID string, p Page) ([]Token, *Cursor, error)
-	RevokeToken(ctx context.Context, orgID, userID, id string, at time.Time) error
+	ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p Page) ([]Token, *Cursor, error)
+	RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error
 	// RevokeUserTokens revokes every live token of the user in every org except exceptID (may be
 	// empty), and reports how many. It ends all of the user's OAuth grants too.
 	RevokeUserTokens(ctx context.Context, userID, exceptID string, at time.Time) (int, error)
@@ -638,21 +642,21 @@ type Store interface {
 	RevokeUserSessions(ctx context.Context, userID, exceptID string, at time.Time) (int, error)
 	// SetTokenHash replaces a token's stored hash, when its pepper has been rotated.
 	SetTokenHash(ctx context.Context, id, hash string) error
-	CountTokens(ctx context.Context, orgID string) (int, error)
+	CountTokens(ctx context.Context, orgID ids.OrgID) (int, error)
 
 	CreateDatabase(ctx context.Context, d Database) error
-	GetDatabase(ctx context.Context, orgID, id string) (Database, error)
-	ListDatabases(ctx context.Context, orgID string, p Page) ([]Database, *Cursor, error)
+	GetDatabase(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID) (Database, error)
+	ListDatabases(ctx context.Context, orgID ids.OrgID, p Page) ([]Database, *Cursor, error)
 	// UpdateDatabase writes d only if the stored version equals d.Version-1; otherwise ErrConflict.
 	// A name that is taken yields ErrAlreadyExists.
 	UpdateDatabase(ctx context.Context, d Database) error
-	CountDatabases(ctx context.Context, orgID string) (int, error)
+	CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error)
 
 	CreateOperation(ctx context.Context, o Operation) error
-	GetOperation(ctx context.Context, orgID, id string) (Operation, error)
-	ListOperations(ctx context.Context, orgID, target string, p Page) ([]Operation, *Cursor, error)
+	GetOperation(ctx context.Context, orgID ids.OrgID, id string) (Operation, error)
+	ListOperations(ctx context.Context, orgID ids.OrgID, target string, p Page) ([]Operation, *Cursor, error)
 	// CancelOperation cancels a pending operation; any other state returns ErrConflict.
-	CancelOperation(ctx context.Context, orgID, id string, at time.Time) (Operation, error)
+	CancelOperation(ctx context.Context, orgID ids.OrgID, id string, at time.Time) (Operation, error)
 
 	// Job execution. These cross org boundaries on purpose: they are for the control plane's own
 	// workers, never for API handlers acting for a tenant.
@@ -675,58 +679,58 @@ type Store interface {
 	// no active operation and no operation that failed within cooldown.
 	ListDriftedDatabases(ctx context.Context, now time.Time, cooldown time.Duration, limit int) ([]Database, error)
 	// GetDatabaseAny reads a database by id regardless of org or deletion.
-	GetDatabaseAny(ctx context.Context, id string) (Database, error)
+	GetDatabaseAny(ctx context.Context, id ids.DatabaseID) (Database, error)
 	// SetDatabaseStatus changes the observed status without touching the spec version (ETag).
-	SetDatabaseStatus(ctx context.Context, id string, state DatabaseState, observedGeneration *int64, deletedAt *time.Time, at time.Time) error
-	SetBackupStatus(ctx context.Context, orgID, id string, state BackupState, bytes int64) error
+	SetDatabaseStatus(ctx context.Context, id ids.DatabaseID, state DatabaseState, observedGeneration *int64, deletedAt *time.Time, at time.Time) error
+	SetBackupStatus(ctx context.Context, orgID ids.OrgID, id string, state BackupState, bytes int64) error
 
 	// Instances. PutInstance creates the row, or updates the spec (version, config, generation)
 	// of an existing one without touching its key, run state or owner.
 	PutInstance(ctx context.Context, in Instance) error
-	GetInstance(ctx context.Context, databaseID string) (Instance, error)
+	GetInstance(ctx context.Context, databaseID ids.DatabaseID) (Instance, error)
 	// ListInstances returns the instances an agent should handle: its own and the unclaimed.
 	ListInstances(ctx context.Context, agentID string) ([]Instance, error)
 	// ListOrgInstances returns the instances of an organization, with their last size reading.
-	ListOrgInstances(ctx context.Context, orgID string) ([]Instance, error)
+	ListOrgInstances(ctx context.Context, orgID ids.OrgID) ([]Instance, error)
 	// ClaimInstance gives an unclaimed instance to the agent; ErrConflict if another owns it.
-	ClaimInstance(ctx context.Context, databaseID, agentID string) error
+	ClaimInstance(ctx context.Context, databaseID ids.DatabaseID, agentID string) error
 	// TakeOverInstance gives an instance from one agent to another and raises its epoch.
-	TakeOverInstance(ctx context.Context, databaseID, from, to string, at time.Time) error
+	TakeOverInstance(ctx context.Context, databaseID ids.DatabaseID, from, to string, at time.Time) error
 	// SetInstanceMove asks the agent holding an instance to hand it to another; an empty to
 	// cancels that. FinishMove is that agent saying it has: the instance changes hands under a new
 	// epoch, to be rebuilt from the copy made under the old one.
-	SetInstanceMove(ctx context.Context, databaseID, from, to string, at time.Time) error
-	FinishMove(ctx context.Context, databaseID, from string, epoch int64, at time.Time) error
+	SetInstanceMove(ctx context.Context, databaseID ids.DatabaseID, from, to string, at time.Time) error
+	FinishMove(ctx context.Context, databaseID ids.DatabaseID, from string, epoch int64, at time.Time) error
 	// ReportInstance records an observation; ErrConflict if the agent does not own the instance.
-	ReportInstance(ctx context.Context, databaseID, agentID string, r InstanceReport, at time.Time) error
+	ReportInstance(ctx context.Context, databaseID ids.DatabaseID, agentID string, r InstanceReport, at time.Time) error
 	// SetInstanceRun changes the desired run state. Nothing leaves "absent" (ErrConflict).
-	SetInstanceRun(ctx context.Context, databaseID string, run RunState, at time.Time) error
-	TouchInstance(ctx context.Context, databaseID string, at time.Time) error
+	SetInstanceRun(ctx context.Context, databaseID ids.DatabaseID, run RunState, at time.Time) error
+	TouchInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
 	// ListIdleInstances returns running instances with no request since before.
 	ListIdleInstances(ctx context.Context, before time.Time, limit int) ([]Instance, error)
-	DeleteInstance(ctx context.Context, databaseID string) error
+	DeleteInstance(ctx context.Context, databaseID ids.DatabaseID) error
 	// BeginKeyRotation stages next as an additional accepted key. ErrConflict if a rotation is
 	// already under way or the instance is gone.
-	BeginKeyRotation(ctx context.Context, databaseID, nextSealed string, revokeOld bool, at time.Time) (Instance, error)
+	BeginKeyRotation(ctx context.Context, databaseID ids.DatabaseID, nextSealed string, revokeOld bool, at time.Time) (Instance, error)
 	// PromoteStagedKeys makes the staged key current for every instance whose agent has applied
 	// it, and returns the instances it changed.
-	PromoteStagedKeys(ctx context.Context, at time.Time) ([]string, error)
+	PromoteStagedKeys(ctx context.Context, at time.Time) ([]ids.DatabaseID, error)
 	// ExpirePreviousKeys drops previous keys that were retired before the given time.
-	ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([]string, error)
+	ExpirePreviousKeys(ctx context.Context, before, at time.Time) ([]ids.DatabaseID, error)
 
 	// PutOp asks for an op, once per (kind, database, backup): asking again returns the existing
 	// one, and sets a failed one back to pending.
 	PutOp(ctx context.Context, op InstanceOp) (InstanceOp, error)
-	GetOp(ctx context.Context, kind InstanceOpKind, databaseID, backupID string) (InstanceOp, error)
+	GetOp(ctx context.Context, kind InstanceOpKind, databaseID ids.DatabaseID, backupID string) (InstanceOp, error)
 	ListPendingOps(ctx context.Context, agentID string) ([]InstanceOp, error)
 	// DeleteOp removes one op, so the same (kind, database, backup) can be asked for again.
-	DeleteOp(ctx context.Context, kind InstanceOpKind, databaseID, backupID string) error
+	DeleteOp(ctx context.Context, kind InstanceOpKind, databaseID ids.DatabaseID, backupID string) error
 	// ListOpsBefore returns ops of a kind last updated before t, oldest first.
 	ListOpsBefore(ctx context.Context, kind InstanceOpKind, t time.Time, limit int) ([]InstanceOp, error)
 	// ReportOp records the result; ErrConflict if the op belongs to another agent.
 	ReportOp(ctx context.Context, id, agentID string, state InstanceOpState, bytes int64, message string, at time.Time) error
 	// DeleteBackupOps forgets the backup and delete_backup ops of one backup.
-	DeleteBackupOps(ctx context.Context, databaseID, backupID string) error
+	DeleteBackupOps(ctx context.Context, databaseID ids.DatabaseID, backupID string) error
 
 	// Agents. An agent's poll is its heartbeat.
 	TouchAgent(ctx context.Context, id string, at time.Time) error
@@ -746,7 +750,7 @@ type Store interface {
 	QueriesByOrg(ctx context.Context, fromDay, toDay string) ([]OrgQueries, error)
 	// ClaimUsageAlert records that the (org, month, threshold) warning is being sent. It returns
 	// true only the first time, so the warning is mailed once.
-	ClaimUsageAlert(ctx context.Context, orgID, month string, threshold int, now time.Time) (bool, error)
+	ClaimUsageAlert(ctx context.Context, orgID ids.OrgID, month string, threshold int, now time.Time) (bool, error)
 	// Overview counts users, organizations, databases, operations and the like.
 	Overview(ctx context.Context) (Overview, error)
 	// Health reads the signals of a status page; an instance is stale if its agent has not
@@ -755,18 +759,18 @@ type Store interface {
 	// ListOrgs returns every organization, oldest first. Operators only.
 	ListOrgs(ctx context.Context, p Page) ([]Org, *Cursor, error)
 	// CountOrgDatabases counts an organization's databases that are not deleted.
-	CountOrgDatabases(ctx context.Context, orgID string) (int64, error)
+	CountOrgDatabases(ctx context.Context, orgID ids.OrgID) (int64, error)
 	// SetOrgPlan changes an organization's plan.
-	SetOrgPlan(ctx context.Context, orgID, plan string) error
+	SetOrgPlan(ctx context.Context, orgID ids.OrgID, plan string) error
 	// ListOperationsByState returns operations of any organization in a state, oldest first.
 	ListOperationsByState(ctx context.Context, state OperationState, p Page) ([]Operation, *Cursor, error)
 	// IsPlatformAdmin and SetPlatformAdmin (by email) manage who operates the service.
 	IsPlatformAdmin(ctx context.Context, userID string) (bool, error)
 	SetPlatformAdmin(ctx context.Context, email string, on bool) error
 	// ListUsage returns rows with fromDay <= day <= toDay (inclusive, "YYYY-MM-DD").
-	ListUsage(ctx context.Context, orgID, fromDay, toDay string) ([]UsageRow, error)
+	ListUsage(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) ([]UsageRow, error)
 	// CountQueries sums queries over the same range.
-	CountQueries(ctx context.Context, orgID, fromDay, toDay string) (int64, error)
+	CountQueries(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) (int64, error)
 
 	// InstanceStats counts instances by reported phase ("" is reported as "unknown").
 	InstanceStats(ctx context.Context) (map[string]int, error)
@@ -777,34 +781,34 @@ type Store interface {
 	ListAudit(ctx context.Context, after int64, limit int) ([]AuditEvent, error)
 	// ListOrgAudit returns the org's entries, newest first. A non-empty action keeps the entries
 	// whose action starts with it ("token." for every token event). The cursor's ID is a Seq.
-	ListOrgAudit(ctx context.Context, orgID, action string, p Page) ([]AuditEvent, *Cursor, error)
+	ListOrgAudit(ctx context.Context, orgID ids.OrgID, action string, p Page) ([]AuditEvent, *Cursor, error)
 
 	// DeleteUser removes the user, their credentials, memberships, tokens, and invitations sent
 	// by or to them. RetireOrg empties an organization with no members left and renames it.
 	DeleteUser(ctx context.Context, userID, email string) error
-	RetireOrg(ctx context.Context, orgID string) error
-	ListOrgBackups(ctx context.Context, orgID string) ([]Backup, error)
+	RetireOrg(ctx context.Context, orgID ids.OrgID) error
+	ListOrgBackups(ctx context.Context, orgID ids.OrgID) ([]Backup, error)
 
 	CreateBackup(ctx context.Context, b Backup) error
-	GetBackup(ctx context.Context, orgID, id string) (Backup, error)
-	ListBackups(ctx context.Context, orgID, databaseID string, p Page) ([]Backup, *Cursor, error)
-	DeleteBackup(ctx context.Context, orgID, id string) error
-	CountBackups(ctx context.Context, orgID, databaseID string) (int, error)
+	GetBackup(ctx context.Context, orgID ids.OrgID, id string) (Backup, error)
+	ListBackups(ctx context.Context, orgID ids.OrgID, databaseID ids.DatabaseID, p Page) ([]Backup, *Cursor, error)
+	DeleteBackup(ctx context.Context, orgID ids.OrgID, id string) error
+	CountBackups(ctx context.Context, orgID ids.OrgID, databaseID ids.DatabaseID) (int, error)
 
 	// GetBackupPolicy returns ErrNotFound when none was set.
-	GetBackupPolicy(ctx context.Context, orgID, databaseID string) (BackupPolicy, error)
+	GetBackupPolicy(ctx context.Context, orgID ids.OrgID, databaseID ids.DatabaseID) (BackupPolicy, error)
 	SetBackupPolicy(ctx context.Context, p BackupPolicy) error
 	// ListBackupPolicies returns enabled policies of databases that still exist.
 	ListBackupPolicies(ctx context.Context) ([]BackupPolicy, error)
 	// GetMaintenanceWindow returns ErrNotFound when the organization has none (always open).
-	GetMaintenanceWindow(ctx context.Context, orgID string) (MaintenanceWindow, error)
+	GetMaintenanceWindow(ctx context.Context, orgID ids.OrgID) (MaintenanceWindow, error)
 	SetMaintenanceWindow(ctx context.Context, w MaintenanceWindow) error
-	DeleteMaintenanceWindow(ctx context.Context, orgID string) error
+	DeleteMaintenanceWindow(ctx context.Context, orgID ids.OrgID) error
 
-	GetIdempotency(ctx context.Context, orgID, key string, notBefore time.Time) (Idempotency, error)
+	GetIdempotency(ctx context.Context, orgID ids.OrgID, key string, notBefore time.Time) (Idempotency, error)
 	PutIdempotency(ctx context.Context, i Idempotency) error
 
 	// StorageUsed is what an organization keeps on disk: each database's last measured store and
 	// every backup. A database that was never measured counts as empty.
-	StorageUsed(ctx context.Context, orgID string) (int64, error)
+	StorageUsed(ctx context.Context, orgID ids.OrgID) (int64, error)
 }

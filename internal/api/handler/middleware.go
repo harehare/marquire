@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 	"net/http"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func limitedTokenRoute(p *principal, method, path, id string) *Error {
 	case method == http.MethodGet && (path == "/me" || path == "/databases"):
 		return nil
 	case strings.HasPrefix(path, "/databases/{id}") && path != "/databases/{id}/restore":
-		if p.mayUse(id) {
+		if p.mayUse(ids.DatabaseID(id)) {
 			return nil
 		}
 

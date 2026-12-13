@@ -39,7 +39,7 @@ func toUser(u store.User) gen.User {
 
 func toOrg(o store.Org, role store.Role) gen.Org {
 	r := gen.Role(role)
-	return gen.Org{Id: o.ID, Name: o.Name, Plan: gen.Plan(o.Plan), Role: &r, CreateTime: o.CreatedAt}
+	return gen.Org{Id: string(o.ID), Name: o.Name, Plan: gen.Plan(o.Plan), Role: &r, CreateTime: o.CreatedAt}
 }
 
 // orgDetail adds the plan's limits and the org's current usage.
@@ -75,11 +75,11 @@ func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (g
 
 // issueToken stores a new token and returns it with its one-time secret.
 // A session also records where it came from, so its owner can recognize it in the session list.
-func (s *Server) issueToken(ctx context.Context, st store.Store, kind, userID, orgID, name string, scopes, databaseIDs []string, expires *time.Time) (gen.TokenCreated, error) {
+func (s *Server) issueToken(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time) (gen.TokenCreated, error) {
 	secret, prefix := auth.NewToken()
 
 	t := store.Token{ID: ids.New(), UserID: userID, OrgID: orgID, Name: name, Prefix: prefix, Hash: s.cfg.Hasher.Hash(secret),
-		Scopes: scopes, DatabaseIDs: databaseIDs, CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind}
+		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databaseIDs), CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind}
 	if kind == store.TokenSession {
 		t.UserAgent, t.IP = userAgent(ctx), clientIP(ctx)
 	}
@@ -136,7 +136,7 @@ func (s *Server) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.S
 	now := s.cfg.Now()
 	user := store.User{ID: ids.New(), Email: email, PasswordHash: hash, CreatedAt: now}
 
-	org := store.Org{ID: ids.New(), Name: "org-" + ids.Random(4), Plan: "free", CreatedAt: now}
+	org := store.Org{ID: ids.NewOrgID(), Name: "org-" + ids.Random(4), Plan: "free", CreatedAt: now}
 	if req.Body.OrgName != nil {
 		org.Name = *req.Body.OrgName
 	}
@@ -250,9 +250,9 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 	var org store.OrgMembership
 
 	if req.Body.OrgId != nil {
-		o, err := s.cfg.Store.GetOrg(ctx, *req.Body.OrgId)
+		o, err := s.cfg.Store.GetOrg(ctx, ids.OrgID(*req.Body.OrgId))
 
-		m, merr := s.cfg.Store.GetMembership(ctx, *req.Body.OrgId, user.ID)
+		m, merr := s.cfg.Store.GetMembership(ctx, ids.OrgID(*req.Body.OrgId), user.ID)
 		if err != nil || merr != nil {
 			return nil, errForbidden("you are not a member of that organization")
 		}

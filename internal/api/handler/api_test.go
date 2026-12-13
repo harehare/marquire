@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +104,7 @@ func TestFullFlowMatchesOpenAPI(t *testing.T) {
 	var me gen.Me
 	e.do("GET", "/me", alice.Token, nil).decode(t, &me)
 
-	if err := e.store.SetBackupStatus(context.Background(), me.Org.Id, bl.Items[0].Id, "available", 10); err != nil {
+	if err := e.store.SetBackupStatus(context.Background(), ids.OrgID(me.Org.Id), bl.Items[0].Id, "available", 10); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,13 +240,13 @@ func TestTenantIsolation(t *testing.T) {
 	problem(t, e.do("PATCH", "/databases/"+dbID, bob.Token, map[string]any{"mqdb_version": "9.9.9"}, "If-Match", etag, "Idempotency-Key", key()), 404, "not-found")
 	problem(t, e.do("DELETE", "/databases/"+dbID, bob.Token, nil, "If-Match", etag, "Idempotency-Key", key()), 404, "not-found")
 	problem(t, e.do("DELETE", "/tokens/"+al.Items[0].Id, bob.Token, nil), 404, "not-found")
-	problem(t, e.do("GET", "/orgs/"+alice.OrgID, bob.Token, nil), 404, "not-found")
-	problem(t, e.do("GET", "/orgs/"+alice.OrgID+"/members", bob.Token, nil), 404, "not-found")
+	problem(t, e.do("GET", "/orgs/"+string(alice.OrgID), bob.Token, nil), 404, "not-found")
+	problem(t, e.do("GET", "/orgs/"+string(alice.OrgID)+"/members", bob.Token, nil), 404, "not-found")
 	problem(t, e.do("POST", "/tokens", bob.Token, map[string]any{"name": "x", "scopes": []string{"db:read"}, "org_id": alice.OrgID}), 403, "forbidden")
 
 	for _, p := range []string{"/databases", "/operations", "/tokens", "/orgs"} {
 		r := e.do("GET", p, bob.Token, nil)
-		for _, secret := range []string{"secret-docs", op.Id, al.Items[0].Id, alice.OrgID, alice.Email} {
+		for _, secret := range []string{"secret-docs", op.Id, al.Items[0].Id, string(alice.OrgID), alice.Email} {
 			if strings.Contains(string(r.Body), secret) {
 				t.Fatalf("GET %s leaked %q: %s", p, secret, r.Body)
 			}
@@ -584,7 +585,7 @@ func TestQuotas(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
 	var org gen.Org
-	e.do("GET", "/orgs/"+u.OrgID, u.Token, nil).decode(t, &org)
+	e.do("GET", "/orgs/"+string(u.OrgID), u.Token, nil).decode(t, &org)
 
 	if org.Limits.MaxDatabases != 3 || org.Usage.Databases != 0 || org.Usage.Members != 1 || org.Usage.Tokens != 1 {
 		t.Fatalf("org = %+v %+v", org.Limits, org.Usage)
@@ -600,7 +601,7 @@ func TestQuotas(t *testing.T) {
 	if !strings.Contains(*p.Detail, "3 databases") {
 		t.Fatalf("detail = %q", *p.Detail)
 	}
-	e.do("GET", "/orgs/"+u.OrgID, u.Token, nil).decode(t, &org)
+	e.do("GET", "/orgs/"+string(u.OrgID), u.Token, nil).decode(t, &org)
 
 	if org.Usage.Databases != 3 {
 		t.Fatalf("usage = %+v", org.Usage)
@@ -631,27 +632,27 @@ func TestMembersAndRoles(t *testing.T) {
 	member := e.verifiedUser("member@example.com")
 	third := e.verifiedUser("third@example.com")
 	e.signup("fourth@example.com")
-	base := "/orgs/" + owner.OrgID + "/members"
-	invites := "/orgs/" + owner.OrgID + "/invitations"
+	base := "/orgs/" + string(owner.OrgID) + "/members"
+	invites := "/orgs/" + string(owner.OrgID) + "/invitations"
 
 	e.join(owner, member, "Member@Example.com", "member")
-	problem(t, e.do("POST", invites, owner.Token, map[string]any{"email": "member@example.com", "role": "admin"}), 409, "conflict")
+	problem(t, e.do("POST", string(invites), owner.Token, map[string]any{"email": "member@example.com", "role": "admin"}), 409, "conflict")
 
 	// The member logs into the owner's org with member-level scopes only.
 	var res gen.AuthResult
 	e.do("POST", "/login", "", map[string]any{"email": member.Email, "password": testPassword, "org_id": owner.OrgID}).decode(t, &res)
 
 	mt := res.Token.Secret
-	if res.Org.Id != owner.OrgID || fmt.Sprint(res.Token.Token.Scopes) != "[db:read db:write]" {
+	if res.Org.Id != string(owner.OrgID) || fmt.Sprint(res.Token.Token.Scopes) != "[db:read db:write]" {
 		t.Fatalf("member login: org %s scopes %v", res.Org.Id, res.Token.Token.Scopes)
 	}
 	id, _ := e.createDB(mt, "team-docs")
 	_, etag := e.getDB(mt, id)
 	problem(t, e.do("DELETE", "/databases/"+id, mt, nil, "If-Match", etag, "Idempotency-Key", key()), 403, "forbidden")
-	problem(t, e.do("POST", invites, mt, map[string]any{"email": "third@example.com", "role": "member"}), 403, "forbidden")
+	problem(t, e.do("POST", string(invites), mt, map[string]any{"email": "third@example.com", "role": "member"}), 403, "forbidden")
 	problem(t, e.do("POST", "/tokens", mt, map[string]any{"name": "x", "scopes": []string{"db:admin"}}), 403, "forbidden")
 
-	if r := e.do("GET", base, mt, nil); r.Status != 200 {
+	if r := e.do("GET", string(base), mt, nil); r.Status != 200 {
 		t.Fatalf("member lists members: %d", r.Status)
 	}
 	// Members cannot see each other's tokens.
@@ -666,20 +667,20 @@ func TestMembersAndRoles(t *testing.T) {
 
 	// Plan limit: 3 members on the free plan (owner + member + one more).
 	e.join(owner, third, "third@example.com", "admin")
-	problem(t, e.do("POST", invites, owner.Token, map[string]any{"email": "fourth@example.com", "role": "member"}), 403, "quota-exceeded")
+	problem(t, e.do("POST", string(invites), owner.Token, map[string]any{"email": "fourth@example.com", "role": "member"}), 403, "quota-exceeded")
 
 	// An admin cannot add or remove owners; the last owner cannot leave.
 	var adm gen.AuthResult
 	e.do("POST", "/login", "", map[string]any{"email": "third@example.com", "password": testPassword, "org_id": owner.OrgID}).decode(t, &adm)
-	problem(t, e.do("POST", invites, adm.Token.Secret, map[string]any{"email": "fourth@example.com", "role": "owner"}), 403, "forbidden")
-	problem(t, e.do("DELETE", base+"/"+owner.ID, adm.Token.Secret, nil), 403, "forbidden")
-	problem(t, e.do("DELETE", base+"/"+owner.ID, owner.Token, nil), 409, "conflict")
+	problem(t, e.do("POST", string(invites), adm.Token.Secret, map[string]any{"email": "fourth@example.com", "role": "owner"}), 403, "forbidden")
+	problem(t, e.do("DELETE", base+"/"+string(owner.ID), adm.Token.Secret, nil), 403, "forbidden")
+	problem(t, e.do("DELETE", base+"/"+string(owner.ID), owner.Token, nil), 409, "conflict")
 	// Removing a member cuts their access immediately.
-	if r := e.do("DELETE", base+"/"+member.ID, owner.Token, nil); r.Status != 204 {
+	if r := e.do("DELETE", base+"/"+string(member.ID), owner.Token, nil); r.Status != 204 {
 		t.Fatalf("remove: %d", r.Status)
 	}
 	problem(t, e.do("GET", "/databases", mt, nil), 401, "unauthorized")
-	problem(t, e.do("DELETE", base+"/"+member.ID, owner.Token, nil), 404, "not-found")
+	problem(t, e.do("DELETE", base+"/"+string(member.ID), owner.Token, nil), 404, "not-found")
 }
 
 func TestValidationAndErrorShape(t *testing.T) {

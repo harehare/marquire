@@ -38,7 +38,9 @@ func spec(d store.Database) provision.Spec {
 	return provision.Spec{ID: d.ID, OrgID: d.OrgID, MqdbVersion: d.MqdbVersion, Config: d.Config, Generation: d.Generation}
 }
 
-func dbID(op store.Operation) string { return strings.TrimPrefix(op.Target, "databases/") }
+func dbID(op store.Operation) ids.DatabaseID {
+	return ids.DatabaseID(strings.TrimPrefix(op.Target, "databases/"))
+}
 
 func backupID(op store.Operation) string { return strings.TrimPrefix(op.Resource, "backups/") }
 
@@ -120,13 +122,13 @@ func dropBackup(ctx context.Context, tx store.Store, b store.Backup, at time.Tim
 	}
 
 	if err := tx.CreateOperation(ctx, store.Operation{ID: ids.New(), OrgID: b.OrgID, Type: store.OpDeleteBackup,
-		Target: "databases/" + b.DatabaseID, Resource: "backups/" + b.ID,
+		Target: b.DatabaseID.Resource(), Resource: "backups/" + b.ID,
 		State: store.OperationPending, Step: "queued", CreatedAt: at, UpdatedAt: at, NextRunAt: at}); err != nil {
 		return err
 	}
 
 	_, err := tx.AppendAudit(ctx, store.AuditEvent{At: at, OrgID: b.OrgID, Actor: "system",
-		Action: store.AuditBackupDelete, Target: "backups/" + b.ID, Detail: "database " + b.DatabaseID + " was deleted"})
+		Action: store.AuditBackupDelete, Target: "backups/" + b.ID, Detail: "database " + string(b.DatabaseID) + " was deleted"})
 
 	return err
 }

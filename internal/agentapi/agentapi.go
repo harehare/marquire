@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"io"
 	"log/slog"
 	"net/http"
@@ -214,7 +215,7 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 	out := List{Instances: []Instance{}}
 
 	for _, in := range rows {
-		item := Instance{ID: in.DatabaseID, MqdbVersion: in.MqdbVersion, Generation: in.Generation, Run: in.Run, Config: in.Config, KeyEpoch: in.KeyEpoch, Traceparent: in.Traceparent}
+		item := Instance{ID: string(in.DatabaseID), MqdbVersion: in.MqdbVersion, Generation: in.Generation, Run: in.Run, Config: in.Config, KeyEpoch: in.KeyEpoch, Traceparent: in.Traceparent}
 		// Every agent is shown a database nobody has claimed, so it carries no keys: the one
 		// that claims it sees them in its next list.
 		if in.AgentID == "" {
@@ -248,7 +249,7 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 
 	out.Ops = []Op{}
 	for _, op := range ops {
-		out.Ops = append(out.Ops, Op{ID: op.ID, Kind: op.Kind, DatabaseID: op.DatabaseID, SourceDatabaseID: op.SourceDatabaseID, BackupID: op.BackupID, ToTime: op.ToTime, MqdbVersion: op.MqdbVersion, Asked: op.UpdatedAt.UnixMicro()})
+		out.Ops = append(out.Ops, Op{ID: op.ID, Kind: op.Kind, DatabaseID: string(op.DatabaseID), SourceDatabaseID: string(op.SourceDatabaseID), BackupID: op.BackupID, ToTime: op.ToTime, MqdbVersion: op.MqdbVersion, Asked: op.UpdatedAt.UnixMicro()})
 	}
 	b, _ := json.Marshal(out)
 	sum := sha256.Sum256(b)
@@ -352,7 +353,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) {
 	if !s.speaksFor(w, r, c.Agent) {
 		return
 	}
-	s.reply(w, s.Store.ClaimInstance(r.Context(), r.PathValue("id"), c.Agent))
+	s.reply(w, s.Store.ClaimInstance(r.Context(), ids.DatabaseID(r.PathValue("id")), c.Agent))
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -388,10 +389,10 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		ir.Measure = &store.Measure{StoreBytes: *rep.StoreBytes, Documents: *rep.Documents}
 	}
 	if rep.Handoff {
-		s.reply(w, s.Store.FinishMove(r.Context(), id, rep.Agent, rep.Epoch, s.Now()))
+		s.reply(w, s.Store.FinishMove(r.Context(), ids.DatabaseID(id), rep.Agent, rep.Epoch, s.Now()))
 		return
 	}
-	err := s.Store.ReportInstance(r.Context(), id, rep.Agent, ir, s.Now())
+	err := s.Store.ReportInstance(r.Context(), ids.DatabaseID(id), rep.Agent, ir, s.Now())
 	s.reply(w, err)
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/harehare/marquire/internal/ids"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func scanGrant(r scanner) (store.OAuthGrant, error) {
 
 	g.Scopes = strings.Split(scopes, ",")
 	if dbs != "" {
-		g.DatabaseIDs = strings.Split(dbs, ",")
+		g.DatabaseIDs = ids.DatabaseIDs(strings.Split(dbs, ","))
 	}
 	g.CreatedAt, g.LastUsedAt, g.RevokedAt = fromMicros(created), ptrTime(used), ptrTime(revoked)
 
@@ -56,7 +57,7 @@ func scanGrant(r scanner) (store.OAuthGrant, error) {
 
 func (s *Store) CreateOAuthGrant(ctx context.Context, g store.OAuthGrant) error {
 	_, err := s.exec(ctx, `INSERT INTO oauth_grants (`+grantCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ID, g.UserID, g.OrgID, g.ClientID, g.ClientName, strings.Join(g.Scopes, ","), strings.Join(g.DatabaseIDs, ","), micros(g.CreatedAt),
+		g.ID, g.UserID, g.OrgID, g.ClientID, g.ClientName, strings.Join(g.Scopes, ","), strings.Join(ids.Strings(g.DatabaseIDs), ","), micros(g.CreatedAt),
 		nullMicros(g.LastUsedAt), nullMicros(g.RevokedAt))
 
 	return err

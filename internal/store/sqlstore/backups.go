@@ -2,11 +2,12 @@ package sqlstore
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 
 	"github.com/harehare/marquire/internal/store"
 )
 
-func (s *Store) GetBackupPolicy(ctx context.Context, orgID, databaseID string) (store.BackupPolicy, error) {
+func (s *Store) GetBackupPolicy(ctx context.Context, orgID ids.OrgID, databaseID ids.DatabaseID) (store.BackupPolicy, error) {
 	return scanPolicy(s.queryRow(ctx, `SELECT `+policyCols+` FROM backup_policies WHERE org_id = ? AND database_id = ?`, orgID, databaseID))
 }
 
@@ -44,7 +45,7 @@ func (s *Store) ListBackupPolicies(ctx context.Context) ([]store.BackupPolicy, e
 	return collect(rows, scanPolicy)
 }
 
-func (s *Store) GetMaintenanceWindow(ctx context.Context, orgID string) (store.MaintenanceWindow, error) {
+func (s *Store) GetMaintenanceWindow(ctx context.Context, orgID ids.OrgID) (store.MaintenanceWindow, error) {
 	var w store.MaintenanceWindow
 	var at int64
 
@@ -67,6 +68,6 @@ func (s *Store) SetMaintenanceWindow(ctx context.Context, w store.MaintenanceWin
 	return err
 }
 
-func (s *Store) DeleteMaintenanceWindow(ctx context.Context, orgID string) error {
+func (s *Store) DeleteMaintenanceWindow(ctx context.Context, orgID ids.OrgID) error {
 	return s.one(ctx, `DELETE FROM maintenance_windows WHERE org_id = ?`, orgID)
 }

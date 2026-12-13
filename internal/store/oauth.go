@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 )
 
@@ -18,11 +19,12 @@ type OAuthClient struct {
 
 // OAuthGrant is what a person allowed an application to do in an organization.
 type OAuthGrant struct {
-	ID, UserID, OrgID    string
+	ID, UserID           string
+	OrgID                ids.OrgID
 	ClientID, ClientName string
 	Scopes               []string
 	// DatabaseIDs limits the grant to these databases; empty means every database of the org.
-	DatabaseIDs []string
+	DatabaseIDs []ids.DatabaseID
 	CreatedAt   time.Time
 	// LastUsedAt is when tokens were last issued; nil until the authorization code is redeemed.
 	LastUsedAt, RevokedAt *time.Time

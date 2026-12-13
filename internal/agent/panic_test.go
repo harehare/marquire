@@ -49,7 +49,7 @@ func TestAPanickingInstanceWorkerIsRestarted(t *testing.T) {
 	defer func() { stop(); <-done }()
 
 	in := r.put("running", 1, store.DatabaseConfig{})
-	r.until(in.DatabaseID, "running after a panic", phase(store.PhaseRunning))
+	r.until(string(in.DatabaseID), "running after a panic", phase(store.PhaseRunning))
 
 	if !panicked.Load() {
 		t.Fatal("never panicked")

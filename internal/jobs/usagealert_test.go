@@ -26,7 +26,7 @@ func TestUsageAlerts(t *testing.T) {
 	defer st.Close()
 	t0 := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 
-	org := store.Org{ID: ids.New(), Name: "acme", Plan: "free", CreatedAt: t0} // free: 10,000 queries
+	org := store.Org{ID: ids.NewOrgID(), Name: "acme", Plan: "free", CreatedAt: t0} // free: 10,000 queries
 	for i, e := range []struct {
 		email string
 		role  store.Role
@@ -47,7 +47,7 @@ func TestUsageAlerts(t *testing.T) {
 		}
 	}
 
-	db := store.Database{ID: ids.New(), OrgID: org.ID, Name: "docs", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: t0, UpdatedAt: t0}
+	db := store.Database{ID: ids.NewDatabaseID(), OrgID: org.ID, Name: "docs", MqdbVersion: "0.4.2", State: "creating", Version: 1, Generation: 1, CreatedAt: t0, UpdatedAt: t0}
 	if err := st.CreateDatabase(ctx, db); err != nil {
 		t.Fatal(err)
 	}

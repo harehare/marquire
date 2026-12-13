@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"sort"
 	"time"
 
@@ -60,10 +61,10 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 	var total store.UsageRow
 
 	for _, r := range rows {
-		if req.Params.DatabaseId != nil && r.DatabaseID != *req.Params.DatabaseId {
+		if req.Params.DatabaseId != nil && r.DatabaseID != ids.DatabaseID(*req.Params.DatabaseId) {
 			continue
 		}
-		add(byDB, r.DatabaseID, r)
+		add(byDB, string(r.DatabaseID), r)
 		add(byDay, r.Day, r)
 		total.Queries += r.Queries
 		total.Errors += r.Errors
@@ -79,10 +80,10 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 	size := map[string]store.Instance{}
 
 	for _, in := range insts {
-		if req.Params.DatabaseId == nil || in.DatabaseID == *req.Params.DatabaseId {
-			size[in.DatabaseID] = in
-			if byDB[in.DatabaseID] == nil {
-				byDB[in.DatabaseID] = &store.UsageRow{}
+		if req.Params.DatabaseId == nil || in.DatabaseID == ids.DatabaseID(*req.Params.DatabaseId) {
+			size[string(in.DatabaseID)] = in
+			if byDB[string(in.DatabaseID)] == nil {
+				byDB[string(in.DatabaseID)] = &store.UsageRow{}
 			}
 		}
 	}

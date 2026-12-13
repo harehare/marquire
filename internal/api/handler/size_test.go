@@ -18,7 +18,7 @@ func TestUsageReportsTheMeasuredSize(t *testing.T) {
 	u := e.verifiedUser("a@example.com")
 	now := e.now()
 	mk := func(name string) string {
-		d := store.Database{ID: ids.New(), OrgID: u.OrgID, Name: name, MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+		d := store.Database{ID: ids.NewDatabaseID(), OrgID: u.OrgID, Name: name, MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
 		if err := e.store.CreateDatabase(ctx, d); err != nil {
 			t.Fatal(err)
 		}
@@ -32,18 +32,18 @@ func TestUsageReportsTheMeasuredSize(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		return d.ID
+		return string(d.ID)
 	}
 	measured, never := mk("measured"), mk("never")
 	rep := store.InstanceReport{Phase: "running", Addr: "127.0.0.1:1", ObservedGeneration: 1}
 
 	rep.Measure = &store.Measure{StoreBytes: 8192, Documents: 7}
-	if err := e.store.ReportInstance(ctx, measured, "a", rep, time.Now()); err != nil {
+	if err := e.store.ReportInstance(ctx, ids.DatabaseID(measured), "a", rep, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
 	rep.Measure = nil // an ordinary report must not wipe the reading
-	if err := e.store.ReportInstance(ctx, measured, "a", rep, time.Now()); err != nil {
+	if err := e.store.ReportInstance(ctx, ids.DatabaseID(measured), "a", rep, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 

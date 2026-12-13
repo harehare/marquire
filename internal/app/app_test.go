@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/harehare/marquire/internal/auth"
 	"github.com/harehare/marquire/internal/datakey"
+	"github.com/harehare/marquire/internal/ids"
 	"io"
 	"log/slog"
 	"net"
@@ -359,7 +360,7 @@ func TestRealMqdbThroughTheGateway(t *testing.T) {
 		t.Fatalf("path in results: %s", body)
 	}
 	// The instance itself is not reachable without its key, and the key is not the user's token.
-	in, err := a.Store.GetInstance(context.Background(), dbID)
+	in, err := a.Store.GetInstance(context.Background(), ids.DatabaseID(dbID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +373,7 @@ func TestRealMqdbThroughTheGateway(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 
 	for {
-		got, _ := a.Store.GetInstance(context.Background(), dbID)
+		got, _ := a.Store.GetInstance(context.Background(), ids.DatabaseID(dbID))
 		if got.Phase == "stopped" {
 			break
 		}
@@ -419,7 +420,7 @@ func TestRealMqdbThroughTheGateway(t *testing.T) {
 		t.Fatalf("delete operation: %v", got)
 	}
 
-	if _, err := a.Store.GetInstance(context.Background(), dbID); err == nil {
+	if _, err := a.Store.GetInstance(context.Background(), ids.DatabaseID(dbID)); err == nil {
 		t.Fatal("instance row left behind")
 	}
 
@@ -562,7 +563,7 @@ func TestTraceContextIsStoredWithTheOperation(t *testing.T) {
 	var op struct{ ID string }
 	_ = json.Unmarshal(rec.Body.Bytes(), &op)
 
-	ops, _, err := a.Store.ListOperations(context.Background(), orgOf(t, a, tok), "", store.Page{Size: 10})
+	ops, _, err := a.Store.ListOperations(context.Background(), ids.OrgID(orgOf(t, a, tok)), "", store.Page{Size: 10})
 	if err != nil || len(ops) != 1 {
 		t.Fatalf("%v %v", ops, err)
 	}
@@ -1105,7 +1106,7 @@ func TestRealMqdbKeyRotationInterruptsNoQuery(t *testing.T) {
 	id := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
 	sql := "/v1/databases/" + id + "/sql"
 	q := `{"query":"SELECT count(*) AS n FROM documents"}`
-	before, _ := a.Store.GetInstance(ctx, id)
+	before, _ := a.Store.GetInstance(ctx, ids.DatabaseID(id))
 
 	pid, _ := os.ReadFile(filepath.Join(dir, "agent", id, "pid"))
 	if len(pid) == 0 {
@@ -1152,7 +1153,7 @@ func TestRealMqdbKeyRotationInterruptsNoQuery(t *testing.T) {
 
 	var in store.Instance
 	for {
-		in, _ = a.Store.GetInstance(ctx, id)
+		in, _ = a.Store.GetInstance(ctx, ids.DatabaseID(id))
 		if in.DataKey != before.DataKey && in.NextDataKey == "" && in.PrevDataKey == "" && in.ObservedKeyEpoch >= in.KeyEpoch {
 			break
 		}

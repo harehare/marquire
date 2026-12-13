@@ -2,6 +2,7 @@ package jobs_test
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 // brokenStatus panics where nothing but the worker's own recovery is in the way: in OnFail.
 type brokenStatus struct{ store.Store }
 
-func (brokenStatus) SetDatabaseStatus(context.Context, string, store.DatabaseState, *int64, *time.Time, time.Time) error {
+func (brokenStatus) SetDatabaseStatus(context.Context, ids.DatabaseID, store.DatabaseState, *int64, *time.Time, time.Time) error {
 	panic("broken record")
 }
 

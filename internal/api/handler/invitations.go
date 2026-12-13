@@ -20,7 +20,7 @@ import (
 const inviteTTL = 7 * 24 * time.Hour
 
 func toInvitation(i store.Invitation) gen.Invitation {
-	return gen.Invitation{Id: i.ID, OrgId: i.OrgID, Email: i.Email, Role: gen.Role(i.Role), InvitedBy: i.InvitedBy, CreateTime: i.CreatedAt, ExpireTime: i.ExpiresAt}
+	return gen.Invitation{Id: i.ID, OrgId: string(i.OrgID), Email: i.Email, Role: gen.Role(i.Role), InvitedBy: i.InvitedBy, CreateTime: i.CreatedAt, ExpireTime: i.ExpiresAt}
 }
 
 func (s *Server) ListInvitations(ctx context.Context, req gen.ListInvitationsRequestObject) (gen.ListInvitationsResponseObject, error) {
@@ -29,7 +29,7 @@ func (s *Server) ListInvitations(ctx context.Context, req gen.ListInvitationsReq
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -59,7 +59,7 @@ func (s *Server) CreateInvitation(ctx context.Context, req gen.CreateInvitationR
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -73,10 +73,10 @@ func (s *Server) CreateInvitation(ctx context.Context, req gen.CreateInvitationR
 		return nil, err
 	}
 
-	if ok, wait := s.lim.inviteOrg.Allow(p.OrgID); !ok {
+	if ok, wait := s.lim.inviteOrg.Allow(string(p.OrgID)); !ok {
 		return nil, errTooMany(wait)
 	}
-	s.lim.inviteOrg.Fail(p.OrgID) // every invitation counts: it sends mail to a stranger
+	s.lim.inviteOrg.Fail(string(p.OrgID)) // every invitation counts: it sends mail to a stranger
 	secret := ids.Random(16)
 	now := s.cfg.Now()
 	inv := store.Invitation{ID: ids.New(), OrgID: p.OrgID, Email: email, Role: role, InvitedBy: p.UserID,
@@ -118,7 +118,7 @@ func (s *Server) CreateInvitation(ctx context.Context, req gen.CreateInvitationR
 			return err
 		}
 
-		return s.audit(ctx, tx, org.ID, p.UserID, store.AuditInvitationCreate, "orgs/"+org.ID+"/invitations/"+inv.ID, "role "+string(role))
+		return s.audit(ctx, tx, org.ID, p.UserID, store.AuditInvitationCreate, org.ID.Resource()+"/invitations/"+inv.ID, "role "+string(role))
 	})
 	if err != nil {
 		return nil, err
@@ -143,7 +143,7 @@ func (s *Server) RevokeInvitation(ctx context.Context, req gen.RevokeInvitationR
 		return nil, err
 	}
 
-	if err := ownOrg(p, req.Id); err != nil {
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
 
@@ -154,7 +154,7 @@ func (s *Server) RevokeInvitation(ctx context.Context, req gen.RevokeInvitationR
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditInvitationRevoke, "orgs/"+p.OrgID+"/invitations/"+req.InvitationId, "")
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditInvitationRevoke, p.OrgID.Resource()+"/invitations/"+req.InvitationId, "")
 	})
 	if err != nil {
 		return nil, err
@@ -220,7 +220,7 @@ func (s *Server) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationR
 			return err
 		}
 
-		return s.audit(ctx, tx, org.ID, u.ID, store.AuditInvitationAccept, "orgs/"+org.ID+"/members/"+u.ID, "role "+string(inv.Role))
+		return s.audit(ctx, tx, org.ID, u.ID, store.AuditInvitationAccept, org.ID.Resource()+"/members/"+u.ID, "role "+string(inv.Role))
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		s.lim.confirmIP.Fail(ip)

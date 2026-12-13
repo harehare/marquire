@@ -374,7 +374,7 @@ func (s *Server) identityUser(ctx context.Context, p oauth.Provider, profile oau
 			return err
 		}
 		user = store.User{ID: ids.New(), Email: email, PasswordHash: unusable, NoPassword: true, EmailVerifiedAt: &now, CreatedAt: now}
-		org := store.Org{ID: ids.New(), Name: "org-" + ids.Random(4), Plan: "free", CreatedAt: now}
+		org := store.Org{ID: ids.NewOrgID(), Name: "org-" + ids.Random(4), Plan: "free", CreatedAt: now}
 
 		if err := tx.CreateUser(ctx, user); err != nil {
 			return err

@@ -38,7 +38,7 @@ func setup(t *testing.T, token string) (store.Store, *httptest.Server, *agentapi
 func put(t *testing.T, st store.Store) store.Instance {
 	t.Helper()
 
-	in := store.Instance{DatabaseID: ids.New(), OrgID: ids.New(), MqdbVersion: "0.4.2", Generation: 1, DataKey: "sealed:k1", Run: "running", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: ids.NewOrgID(), MqdbVersion: "0.4.2", Generation: 1, DataKey: "sealed:k1", Run: "running", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := st.PutInstance(ctx, in); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestListGivesThePlainKeyAndOnlyTheAgentsWork(t *testing.T) {
 	_ = st.ClaimInstance(ctx, other.DatabaseID, "a2")
 
 	items, etag, changed, err := c.List(ctx, "a1", "", 0)
-	if err != nil || !changed || etag == "" || len(items) != 1 || items[0].ID != mine.DatabaseID || items[0].DataKey != "k1" || items[0].Run != "running" {
+	if err != nil || !changed || etag == "" || len(items) != 1 || items[0].ID != string(mine.DatabaseID) || items[0].DataKey != "k1" || items[0].Run != "running" {
 		t.Fatalf("%+v %q %v %v", items, etag, changed, err)
 	}
 }
@@ -130,7 +130,7 @@ func TestKeysAreSentOnlyToTheOwner(t *testing.T) {
 		t.Fatalf("unclaimed: %+v %v", items, err)
 	}
 
-	if err := c.Claim(ctx, "a1", in.DatabaseID); err != nil {
+	if err := c.Claim(ctx, "a1", string(in.DatabaseID)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -144,11 +144,11 @@ func TestClaimAndReport(t *testing.T) {
 	st, _, c := setup(t, "secret")
 
 	in := put(t, st)
-	if err := c.Claim(ctx, "a1", in.DatabaseID); err != nil {
+	if err := c.Claim(ctx, "a1", string(in.DatabaseID)); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := c.Claim(ctx, "a2", in.DatabaseID); err != agentapi.ErrConflict {
+	if err := c.Claim(ctx, "a2", string(in.DatabaseID)); err != agentapi.ErrConflict {
 		t.Fatalf("second claim: %v", err)
 	}
 
@@ -157,12 +157,12 @@ func TestClaimAndReport(t *testing.T) {
 	}
 
 	r := agentapi.Report{Agent: "a1", ObservedGeneration: 1, Phase: "running", Addr: "127.0.0.1:8080"}
-	if err := c.Report(ctx, in.DatabaseID, r); err != nil {
+	if err := c.Report(ctx, string(in.DatabaseID), r); err != nil {
 		t.Fatal(err)
 	}
 
 	r.Agent = "a2"
-	if err := c.Report(ctx, in.DatabaseID, r); err != agentapi.ErrConflict {
+	if err := c.Report(ctx, string(in.DatabaseID), r); err != agentapi.ErrConflict {
 		t.Fatalf("report by a stranger: %v", err)
 	}
 
@@ -175,7 +175,7 @@ func TestClaimAndReport(t *testing.T) {
 func TestInputIsValidated(t *testing.T) {
 	st, srv, _ := setup(t, "secret")
 	in := put(t, st)
-	u := srv.URL + "/agent/v1/instances/" + in.DatabaseID
+	u := srv.URL + "/agent/v1/instances/" + string(in.DatabaseID)
 
 	cases := []struct{ name, url, body string }{
 		{"bad agent id", u + "/claim", `{"agent":"../etc"}`},
@@ -302,7 +302,7 @@ func TestNewDatabasesAreOfferedByRoom(t *testing.T) {
 	}
 	old := put(t, st)
 	old.CreatedAt = now.Add(-time.Hour)
-	old.DatabaseID = ids.New()
+	old.DatabaseID = ids.NewDatabaseID()
 
 	if err := st.PutInstance(ctx, old); err != nil {
 		t.Fatal(err)
@@ -317,7 +317,7 @@ func TestNewDatabasesAreOfferedByRoom(t *testing.T) {
 func TestAnOpAskedForAgainIsSentAgain(t *testing.T) {
 	st, _, c := setup(t, "secret")
 	asked := time.Now()
-	op := store.InstanceOp{ID: ids.New(), Kind: store.InstanceBackup, AgentID: "a1", DatabaseID: ids.New(), BackupID: "b1", MqdbVersion: "0.5.0", CreatedAt: asked}
+	op := store.InstanceOp{ID: ids.New(), Kind: store.InstanceBackup, AgentID: "a1", DatabaseID: ids.NewDatabaseID(), BackupID: "b1", MqdbVersion: "0.5.0", CreatedAt: asked}
 
 	if _, err := st.PutOp(ctx, op); err != nil {
 		t.Fatal(err)

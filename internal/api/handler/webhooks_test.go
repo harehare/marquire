@@ -11,9 +11,9 @@ import (
 func TestWebhookLifecycle(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("owner@example.com")
-	base := "/orgs/" + u.OrgID + "/webhooks"
+	base := "/orgs/" + string(u.OrgID) + "/webhooks"
 
-	r := e.do("POST", base, u.Token, map[string]any{"url": "https://hooks.example.com/marquire?key=topsecret", "events": []string{"operation.failed", "operation.failed", "member.joined"}, "description": "ops"})
+	r := e.do("POST", string(base), u.Token, map[string]any{"url": "https://hooks.example.com/marquire?key=topsecret", "events": []string{"operation.failed", "operation.failed", "member.joined"}, "description": "ops"})
 	if r.Status != 201 {
 		t.Fatalf("create: %d %s", r.Status, r.Body)
 	}
@@ -26,13 +26,13 @@ func TestWebhookLifecycle(t *testing.T) {
 	id := created.Webhook.Id
 
 	// The secret is shown once: no read returns it.
-	for _, p := range []string{base, base + "/" + id} {
+	for _, p := range []string{string(base), base + "/" + id} {
 		if r := e.do("GET", p, u.Token, nil); r.Status != 200 || strings.Contains(string(r.Body), created.Secret) || strings.Contains(string(r.Body), `"secret"`) {
 			t.Fatalf("%s leaks the secret: %s", p, r.Body)
 		}
 	}
 	// The audit log names the host, never the URL's path or query, which may hold a secret.
-	log := e.do("GET", "/orgs/"+u.OrgID+"/audit-log?action=webhook.", u.Token, nil)
+	log := e.do("GET", "/orgs/"+string(u.OrgID)+"/audit-log?action=webhook.", u.Token, nil)
 	if !strings.Contains(string(log.Body), "hooks.example.com") || strings.Contains(string(log.Body), "topsecret") {
 		t.Fatalf("audit: %s", log.Body)
 	}
@@ -74,15 +74,15 @@ func TestWebhookValidation(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("owner@example.com")
 
-	base := "/orgs/" + u.OrgID + "/webhooks"
+	base := "/orgs/" + string(u.OrgID) + "/webhooks"
 	for _, url := range []string{"http://hooks.example.com", "https://localhost/x", "https://127.0.0.1/x", "https://169.254.169.254/latest", "https://10.1.2.3/x", "https://user:pw@hooks.example.com", "ftp://x.example.com", "not a url"} {
-		p := problem(t, e.do("POST", base, u.Token, map[string]any{"url": url, "events": []string{"*"}}), 422, "invalid-request")
+		p := problem(t, e.do("POST", string(base), u.Token, map[string]any{"url": url, "events": []string{"*"}}), 422, "invalid-request")
 		if p.Errors == nil || (*p.Errors)[0].Field != "url" {
 			t.Errorf("%s: %+v", url, p.Errors)
 		}
 	}
 
-	if r := e.do("POST", base, u.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{"*"}}); r.Status != 201 {
+	if r := e.do("POST", string(base), u.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{"*"}}); r.Status != 201 {
 		t.Fatalf("a public https URL should be accepted: %d %s", r.Status, r.Body)
 	}
 }
@@ -90,10 +90,10 @@ func TestWebhookValidation(t *testing.T) {
 func TestWebhookEventsAreChecked(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("owner@example.com")
-	base := "/orgs/" + u.OrgID + "/webhooks"
-	problem(t, e.do("POST", base, u.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{"database.exploded"}}), 400, "bad-request")
-	problem(t, e.do("POST", base, u.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{}}), 400, "bad-request")
-	problem(t, e.do("POST", base, u.Token, map[string]any{"url": "https://hooks.example.com"}), 400, "bad-request")
+	base := "/orgs/" + string(u.OrgID) + "/webhooks"
+	problem(t, e.do("POST", string(base), u.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{"database.exploded"}}), 400, "bad-request")
+	problem(t, e.do("POST", string(base), u.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{}}), 400, "bad-request")
+	problem(t, e.do("POST", string(base), u.Token, map[string]any{"url": "https://hooks.example.com"}), 400, "bad-request")
 }
 
 func TestWebhookPermissionsIsolationAndQuota(t *testing.T) {
@@ -104,28 +104,28 @@ func TestWebhookPermissionsIsolationAndQuota(t *testing.T) {
 	e.join(owner, member, "member@example.com", "member")
 	var mres gen.AuthResult
 	e.do("POST", "/login", "", map[string]any{"email": member.Email, "password": testPassword, "org_id": owner.OrgID}).decode(t, &mres)
-	base := "/orgs/" + owner.OrgID + "/webhooks"
+	base := "/orgs/" + string(owner.OrgID) + "/webhooks"
 	body := map[string]any{"url": "https://hooks.example.com", "events": []string{"*"}}
 
-	problem(t, e.do("POST", base, mres.Token.Secret, body), 403, "forbidden")
-	problem(t, e.do("GET", base, mres.Token.Secret, nil), 403, "forbidden")
-	problem(t, e.do("GET", base, rival.Token, nil), 404, "not-found")
-	problem(t, e.do("POST", base, rival.Token, body), 404, "not-found")
+	problem(t, e.do("POST", string(base), mres.Token.Secret, body), 403, "forbidden")
+	problem(t, e.do("GET", string(base), mres.Token.Secret, nil), 403, "forbidden")
+	problem(t, e.do("GET", string(base), rival.Token, nil), 404, "not-found")
+	problem(t, e.do("POST", string(base), rival.Token, body), 404, "not-found")
 
 	var made gen.WebhookCreated
-	e.do("POST", base, owner.Token, body).decode(t, &made)
+	e.do("POST", string(base), owner.Token, body).decode(t, &made)
 	// Another organization's admin addresses it through their own org id and still finds nothing.
-	rbase := "/orgs/" + rival.OrgID + "/webhooks/" + made.Webhook.Id
+	rbase := "/orgs/" + string(rival.OrgID) + "/webhooks/" + made.Webhook.Id
 	problem(t, e.do("GET", rbase, rival.Token, nil), 404, "not-found")
 	problem(t, e.do("DELETE", rbase, rival.Token, nil), 404, "not-found")
 	problem(t, e.do("POST", rbase+"/test", rival.Token, nil), 404, "not-found")
 
 	for i := 1; i < 10; i++ {
-		if r := e.do("POST", base, owner.Token, map[string]any{"url": fmt.Sprintf("https://h%d.example.com", i), "events": []string{"*"}}); r.Status != 201 {
+		if r := e.do("POST", string(base), owner.Token, map[string]any{"url": fmt.Sprintf("https://h%d.example.com", i), "events": []string{"*"}}); r.Status != 201 {
 			t.Fatalf("hook %d: %d %s", i, r.Status, r.Body)
 		}
 	}
-	problem(t, e.do("POST", base, owner.Token, body), 403, "quota-exceeded")
+	problem(t, e.do("POST", string(base), owner.Token, body), 403, "quota-exceeded")
 }
 
 // A member joining is queued as an event for the organization's subscribers.
@@ -133,9 +133,9 @@ func TestMemberJoinedIsQueuedForSubscribers(t *testing.T) {
 	e := newEnv(t)
 	owner := e.verifiedUser("owner@example.com")
 	guest := e.verifiedUser("guest@example.com")
-	base := "/orgs/" + owner.OrgID + "/webhooks"
+	base := "/orgs/" + string(owner.OrgID) + "/webhooks"
 	var made gen.WebhookCreated
-	e.do("POST", base, owner.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{"member.joined"}}).decode(t, &made)
+	e.do("POST", string(base), owner.Token, map[string]any{"url": "https://hooks.example.com", "events": []string{"member.joined"}}).decode(t, &made)
 	e.join(owner, guest, "guest@example.com", "admin")
 	var list gen.WebhookDeliveryList
 	e.do("GET", base+"/"+made.Webhook.Id+"/deliveries", owner.Token, nil).decode(t, &list)

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 	"net"
 	"net/http"
 	"net/netip"
@@ -19,7 +20,7 @@ import (
 type principal struct {
 	TokenID  string
 	UserID   string
-	OrgID    string
+	OrgID    ids.OrgID
 	Role     store.Role
 	Verified bool
 	// Kind is the token's: a session someone signed in to, or an API token.
@@ -32,11 +33,11 @@ type principal struct {
 	// cidrs is the organization's allowlist.
 	cidrs []string
 	// dbs is the set of databases a limited token may use; nil means every database of the org.
-	dbs map[string]bool
+	dbs map[ids.DatabaseID]bool
 }
 
 // mayUse reports whether the caller may act on database id.
-func (p *principal) mayUse(id string) bool { return p.dbs == nil || p.dbs[id] }
+func (p *principal) mayUse(id ids.DatabaseID) bool { return p.dbs == nil || p.dbs[id] }
 
 type (
 	principalKey struct{}
@@ -276,7 +277,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	}
 
 	if len(t.DatabaseIDs) > 0 {
-		p.dbs = map[string]bool{}
+		p.dbs = map[ids.DatabaseID]bool{}
 		for _, id := range t.DatabaseIDs {
 			p.dbs[id] = true
 		}

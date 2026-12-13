@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,10 +29,10 @@ import (
 
 // Caller is what the gateway needs to know about a request's sender.
 type Caller struct {
-	OrgID string
+	OrgID ids.OrgID
 	Can   func(scope gen.Scope) bool
 	// CanUseDatabase is nil for a token that reaches every database of the org.
-	CanUseDatabase func(id string) bool
+	CanUseDatabase func(ids.DatabaseID) bool
 	// AllowsRequest says whether the organization accepts the address of a request; nil means any.
 	AllowsRequest func(r *http.Request) bool
 }
@@ -86,8 +87,8 @@ type Gateway struct {
 	proxy    *httputil.ReverseProxy
 	mu       sync.Mutex
 	keys     map[string]cachedKey // by sealed value
-	touched  map[string]time.Time
-	inflight map[string]int
+	touched  map[ids.DatabaseID]time.Time
+	inflight map[ids.DatabaseID]int
 	maxBody  int64
 }
 
@@ -159,7 +160,7 @@ func (g *Gateway) init() {
 		g.mem = newMemory()
 		g.meter = newMeter()
 		g.storage = newStorageMeter()
-		g.keys, g.touched, g.inflight = map[string]cachedKey{}, map[string]time.Time{}, map[string]int{}
+		g.keys, g.touched, g.inflight = map[string]cachedKey{}, map[ids.DatabaseID]time.Time{}, map[ids.DatabaseID]int{}
 		g.proxy = &httputil.ReverseProxy{
 			Rewrite: func(*httputil.ProxyRequest) {}, // set per request; see serve
 			Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, ResponseHeaderTimeout: g.UpstreamTimeout, MaxIdleConnsPerHost: g.MaxInflightPerDB, IdleConnTimeout: 30 * time.Second,
@@ -183,7 +184,7 @@ type route struct {
 	limit int64
 	// handle serves the request itself instead of proxying it, to the target instance.
 	// It reports whether the instance failed, which the circuit breaker counts.
-	handle func(g *Gateway, w http.ResponseWriter, r *http.Request, orgID string, t target) (failed bool)
+	handle func(g *Gateway, w http.ResponseWriter, r *http.Request, orgID ids.OrgID, t target) (failed bool)
 	// full is what becomes of the request when the organization is at its storage limit.
 	full whenFull
 }
@@ -245,8 +246,9 @@ var (
 
 // target is where an admitted request goes.
 type target struct {
-	id, addr, key string
-	cold          bool // the request waited for the database to start
+	id        ids.DatabaseID
+	addr, key string
+	cold      bool // the request waited for the database to start
 }
 
 // serve runs one request through the checks, in the order that matters, and forwards it.
@@ -279,7 +281,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		return
 	}
 
-	id := r.PathValue("id")
+	id := ids.DatabaseID(r.PathValue("id"))
 
 	staleDB, no := g.checkDatabase(r, rt, *caller, id)
 	if no != nil {
@@ -372,12 +374,12 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller *
 }
 
 // checkDatabase says whether the caller may send this kind of request to this database.
-func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id string) (stale bool, no *refusal) {
+func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids.DatabaseID) (stale bool, no *refusal) {
 	if !caller.Can(rt.scope) {
 		return false, &refusal{"forbidden", http.StatusForbidden, problem.Forbidden, "Forbidden", "token lacks scope " + string(rt.scope), 0}
 	}
 
-	if !uuidRe.MatchString(id) {
+	if !uuidRe.MatchString(string(id)) {
 		return false, refuseNotFound
 	}
 
@@ -412,7 +414,7 @@ func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id str
 }
 
 // route finds the running instance, starting it if need be, and the key to present to it.
-func (g *Gateway) route(r *http.Request, caller Caller, id string) (target, *refusal) {
+func (g *Gateway) route(r *http.Request, caller Caller, id ids.DatabaseID) (target, *refusal) {
 	start := time.Now()
 
 	in, cold, err := g.wake(r.Context(), id)
@@ -461,7 +463,7 @@ func (g *Gateway) route(r *http.Request, caller Caller, id string) (target, *ref
 
 // forward sends an admitted request to its instance and records the usage. It returns false if
 // the instance could not be reached.
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgID string, t target) (reached bool) {
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgID ids.OrgID, t target) (reached bool) {
 	failed := false
 	sw := &statusWriter{ResponseWriter: w}
 
@@ -534,7 +536,7 @@ func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseP
 }
 
 // begin admits a request unless the database or the gateway is at its limit.
-func (g *Gateway) begin(id string) bool {
+func (g *Gateway) begin(id ids.DatabaseID) bool {
 	if !g.beginWithoutTouch(id) {
 		return false
 	}
@@ -543,7 +545,7 @@ func (g *Gateway) begin(id string) bool {
 	return true
 }
 
-func (g *Gateway) beginWithoutTouch(id string) bool {
+func (g *Gateway) beginWithoutTouch(id ids.DatabaseID) bool {
 	g.mu.Lock()
 	if g.inflight[id] >= g.MaxInflightPerDB || g.total >= g.MaxInflight {
 		g.mu.Unlock()
@@ -556,12 +558,12 @@ func (g *Gateway) beginWithoutTouch(id string) bool {
 	return true
 }
 
-func (g *Gateway) end(id string) {
+func (g *Gateway) end(id ids.DatabaseID) {
 	g.release(id)
 	g.touch(id)
 }
 
-func (g *Gateway) release(id string) {
+func (g *Gateway) release(id ids.DatabaseID) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
@@ -594,7 +596,7 @@ func (g *Gateway) prune() {
 }
 
 // touch records activity, at most every two seconds per database, to spare the store.
-func (g *Gateway) touch(id string) {
+func (g *Gateway) touch(id ids.DatabaseID) {
 	now := g.Now()
 	g.mu.Lock()
 
@@ -637,7 +639,7 @@ func (g *Gateway) key(sealed string) (string, error) {
 
 // wake returns a serving instance, starting it first if it is scaled to zero. cold reports
 // whether the caller had to wait for a start.
-func (g *Gateway) wake(ctx context.Context, id string) (in store.Instance, cold bool, err error) {
+func (g *Gateway) wake(ctx context.Context, id ids.DatabaseID) (in store.Instance, cold bool, err error) {
 	in, err = g.Store.GetInstance(ctx, id)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		// The store is unreachable. A database that was running when we last looked can still be

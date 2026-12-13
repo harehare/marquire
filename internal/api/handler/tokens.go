@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 	"slices"
 	"time"
 
@@ -12,13 +13,14 @@ import (
 )
 
 func toToken(t store.Token) gen.Token {
-	out := gen.Token{Id: t.ID, OrgId: t.OrgID, Name: t.Name, Prefix: t.Prefix, CreateTime: t.CreatedAt, ExpireTime: t.ExpiresAt, LastUsedTime: t.LastUsedAt}
+	out := gen.Token{Id: t.ID, OrgId: string(t.OrgID), Name: t.Name, Prefix: t.Prefix, CreateTime: t.CreatedAt, ExpireTime: t.ExpiresAt, LastUsedTime: t.LastUsedAt}
 	for _, sc := range t.Scopes {
 		out.Scopes = append(out.Scopes, gen.Scope(sc))
 	}
 
 	if len(t.DatabaseIDs) > 0 {
-		out.DatabaseIds = &t.DatabaseIDs
+		dbs := ids.Strings(t.DatabaseIDs)
+		out.DatabaseIds = &dbs
 	}
 
 	return out
@@ -58,7 +60,7 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 
 	orgID, role := p.OrgID, p.Role
 	// In an organization that refuses the caller, only moving to another one is possible.
-	switching := req.Body.OrgId != nil && *req.Body.OrgId != p.OrgID && req.Body.Kind != nil && string(*req.Body.Kind) == store.TokenSession
+	switching := req.Body.OrgId != nil && ids.OrgID(*req.Body.OrgId) != p.OrgID && req.Body.Kind != nil && string(*req.Body.Kind) == store.TokenSession
 	if p.refusedIP != "" && !switching {
 		return nil, errAddress(p.refusedIP)
 	}
@@ -67,8 +69,8 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		return nil, errOrgMFA()
 	}
 
-	if req.Body.OrgId != nil && *req.Body.OrgId != p.OrgID {
-		m, err := s.cfg.Store.GetMembership(ctx, *req.Body.OrgId, p.UserID)
+	if req.Body.OrgId != nil && ids.OrgID(*req.Body.OrgId) != p.OrgID {
+		m, err := s.cfg.Store.GetMembership(ctx, ids.OrgID(*req.Body.OrgId), p.UserID)
 		if err != nil {
 			return nil, errForbidden("you are not a member of that organization")
 		}
@@ -94,11 +96,11 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		}
 
 		for _, id := range *req.Body.DatabaseIds {
-			if !p.mayUse(id) {
+			if !p.mayUse(ids.DatabaseID(id)) {
 				return nil, errForbidden("this token cannot reach database " + id)
 			}
 
-			if _, err := s.cfg.Store.GetDatabase(ctx, orgID, id); err != nil {
+			if _, err := s.cfg.Store.GetDatabase(ctx, orgID, ids.DatabaseID(id)); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
 					return nil, errInvalid("database_ids", "no such database: "+id)
 				}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/harehare/marquire/internal/ids"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -79,8 +80,8 @@ func changes(t *testing.T, writer, waiter *sqlstore.Store) {
 	put := func(s store.Store, id string) error {
 		id += "-" + run
 		// The PostgreSQL database may be a developer's own: leave no rows behind.
-		t.Cleanup(func() { _ = writer.DeleteOp(ctx, store.InstanceBackup, id, id) })
-		_, err := s.PutOp(ctx, store.InstanceOp{ID: id, Kind: store.InstanceBackup, AgentID: "a1", DatabaseID: id, BackupID: id, CreatedAt: time.Now()})
+		t.Cleanup(func() { _ = writer.DeleteOp(ctx, store.InstanceBackup, ids.DatabaseID(id), id) })
+		_, err := s.PutOp(ctx, store.InstanceOp{ID: id, Kind: store.InstanceBackup, AgentID: "a1", DatabaseID: ids.DatabaseID(id), BackupID: id, CreatedAt: time.Now()})
 		return err
 	}
 

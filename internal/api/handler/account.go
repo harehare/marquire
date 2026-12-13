@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/harehare/marquire/internal/ids"
 	"strings"
 
 	"github.com/harehare/marquire/internal/api/gen"
@@ -74,7 +75,7 @@ func (s *Server) DeleteAccount(ctx context.Context, req gen.DeleteAccountRequest
 			}
 			page.After = next
 		}
-		var solo []string
+		var solo []ids.OrgID
 
 		for _, m := range memberships {
 			if err := tx.LockOrg(ctx, m.Org.ID); err != nil {
@@ -142,7 +143,7 @@ func (s *Server) DeleteAccount(ctx context.Context, req gen.DeleteAccountRequest
 }
 
 // dropBackups forgets an organization's backups and queues the removal of what they stored.
-func (s *Server) dropBackups(ctx context.Context, tx store.Store, orgID string) error {
+func (s *Server) dropBackups(ctx context.Context, tx store.Store, orgID ids.OrgID) error {
 	backups, err := tx.ListOrgBackups(ctx, orgID)
 	if err != nil {
 		return err
@@ -157,7 +158,7 @@ func (s *Server) dropBackups(ctx context.Context, tx store.Store, orgID string) 
 			return err
 		}
 
-		op := newOperation(ctx, orgID, store.OpDeleteBackup, "databases/"+b.DatabaseID, "backups/"+b.ID, s.cfg.Now())
+		op := newOperation(ctx, orgID, store.OpDeleteBackup, b.DatabaseID.Resource(), "backups/"+b.ID, s.cfg.Now())
 		if err := tx.CreateOperation(ctx, op); err != nil {
 			return err
 		}

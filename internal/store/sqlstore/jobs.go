@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"encoding/json"
+	"github.com/harehare/marquire/internal/ids"
 	"time"
 
 	"github.com/harehare/marquire/internal/store"
@@ -136,15 +137,15 @@ func (s *Store) ListDriftedDatabases(ctx context.Context, now time.Time, cooldow
 	return out, rows.Err()
 }
 
-func (s *Store) GetDatabaseAny(ctx context.Context, id string) (store.Database, error) {
+func (s *Store) GetDatabaseAny(ctx context.Context, id ids.DatabaseID) (store.Database, error) {
 	return scanDatabase(s.queryRow(ctx, `SELECT `+dbCols+` FROM databases WHERE id = ?`, id))
 }
 
-func (s *Store) SetDatabaseStatus(ctx context.Context, id string, state store.DatabaseState, observed *int64, deletedAt *time.Time, at time.Time) error {
+func (s *Store) SetDatabaseStatus(ctx context.Context, id ids.DatabaseID, state store.DatabaseState, observed *int64, deletedAt *time.Time, at time.Time) error {
 	return s.one(ctx, `UPDATE databases SET state = ?, observed_generation = COALESCE(?, observed_generation), deleted_at = COALESCE(?, deleted_at), updated_at = ? WHERE id = ?`,
 		state, observed, nullMicros(deletedAt), micros(at), id)
 }
 
-func (s *Store) SetBackupStatus(ctx context.Context, orgID, id string, state store.BackupState, bytes int64) error {
+func (s *Store) SetBackupStatus(ctx context.Context, orgID ids.OrgID, id string, state store.BackupState, bytes int64) error {
 	return s.one(ctx, `UPDATE backups SET state = ?, bytes = ? WHERE org_id = ? AND id = ?`, state, bytes, orgID, id)
 }

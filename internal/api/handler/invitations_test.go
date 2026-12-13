@@ -11,17 +11,17 @@ import (
 func TestInvitationFlow(t *testing.T) {
 	e := newEnv(t)
 	owner := e.verifiedUser("owner@example.com")
-	invites := "/orgs/" + owner.OrgID + "/invitations"
+	invites := "/orgs/" + string(owner.OrgID) + "/invitations"
 
 	// Inviting an address with no account works and reveals nothing about accounts.
-	r := e.do("POST", invites, owner.Token, map[string]any{"email": "New@Example.com", "role": "member"})
+	r := e.do("POST", string(invites), owner.Token, map[string]any{"email": "New@Example.com", "role": "member"})
 	if r.Status != 201 {
 		t.Fatalf("invite: %d %s", r.Status, r.Body)
 	}
 	var inv gen.Invitation
 	r.decode(t, &inv)
 
-	if inv.Email != "new@example.com" || inv.Role != "member" || inv.OrgId != owner.OrgID {
+	if inv.Email != "new@example.com" || inv.Role != "member" || inv.OrgId != string(owner.OrgID) {
 		t.Fatalf("%+v", inv)
 	}
 
@@ -35,7 +35,7 @@ func TestInvitationFlow(t *testing.T) {
 	}
 
 	var list gen.InvitationList
-	e.do("GET", invites, owner.Token, nil).decode(t, &list)
+	e.do("GET", string(invites), owner.Token, nil).decode(t, &list)
 
 	if len(list.Items) != 1 || list.Items[0].Id != inv.Id {
 		t.Fatalf("list: %+v", list)
@@ -55,18 +55,18 @@ func TestInvitationFlow(t *testing.T) {
 	var org gen.Org
 	r.decode(t, &org)
 
-	if org.Id != owner.OrgID || org.Role == nil || *org.Role != "member" {
+	if org.Id != string(owner.OrgID) || org.Role == nil || *org.Role != "member" {
 		t.Fatalf("org = %+v", org)
 	}
 	// Single use, and no longer listed.
 	problem(t, e.do("POST", "/invitations/accept", invitee.Token, map[string]string{"token": invMail}), 400, "invalid-token")
-	e.do("GET", invites, owner.Token, nil).decode(t, &list)
+	e.do("GET", string(invites), owner.Token, nil).decode(t, &list)
 
 	if len(list.Items) != 0 {
 		t.Fatalf("accepted invitation still listed: %+v", list)
 	}
 	var members gen.MemberList
-	e.do("GET", "/orgs/"+owner.OrgID+"/members", owner.Token, nil).decode(t, &members)
+	e.do("GET", "/orgs/"+string(owner.OrgID)+"/members", owner.Token, nil).decode(t, &members)
 
 	if len(members.Items) != 2 {
 		t.Fatalf("members: %+v", members)
@@ -93,7 +93,7 @@ func TestInvitationIsBoundToTheAddress(t *testing.T) {
 	e := newEnv(t)
 	owner := e.verifiedUser("owner@example.com")
 	other := e.verifiedUser("other@example.com")
-	e.do("POST", "/orgs/"+owner.OrgID+"/invitations", owner.Token, map[string]any{"email": "intended@example.com", "role": "admin"})
+	e.do("POST", "/orgs/"+string(owner.OrgID)+"/invitations", owner.Token, map[string]any{"email": "intended@example.com", "role": "admin"})
 	tok := inviteToken(e, "intended@example.com")
 
 	// Someone else who got hold of the token cannot use it, and it is not used up.
@@ -109,10 +109,10 @@ func TestInvitationRevokeReplaceAndExpire(t *testing.T) {
 	e := newEnv(t)
 	owner := e.verifiedUser("owner@example.com")
 	invitee := e.verifiedUser("a@example.com")
-	invites := "/orgs/" + owner.OrgID + "/invitations"
+	invites := "/orgs/" + string(owner.OrgID) + "/invitations"
 
 	var inv gen.Invitation
-	e.do("POST", invites, owner.Token, map[string]any{"email": "a@example.com", "role": "member"}).decode(t, &inv)
+	e.do("POST", string(invites), owner.Token, map[string]any{"email": "a@example.com", "role": "member"}).decode(t, &inv)
 
 	first := inviteToken(e, "a@example.com")
 	if r := e.do("DELETE", invites+"/"+inv.Id, owner.Token, nil); r.Status != 204 {
@@ -122,12 +122,12 @@ func TestInvitationRevokeReplaceAndExpire(t *testing.T) {
 	problem(t, e.do("POST", "/invitations/accept", invitee.Token, map[string]string{"token": first}), 400, "invalid-token")
 
 	// Inviting again replaces a pending invitation: only the newest token works.
-	e.do("POST", invites, owner.Token, map[string]any{"email": "a@example.com", "role": "member"})
+	e.do("POST", string(invites), owner.Token, map[string]any{"email": "a@example.com", "role": "member"})
 	old := inviteToken(e, "a@example.com")
 	e.advance(time.Second)
-	e.do("POST", invites, owner.Token, map[string]any{"email": "a@example.com", "role": "admin"})
+	e.do("POST", string(invites), owner.Token, map[string]any{"email": "a@example.com", "role": "admin"})
 	var list gen.InvitationList
-	e.do("GET", invites, owner.Token, nil).decode(t, &list)
+	e.do("GET", string(invites), owner.Token, nil).decode(t, &list)
 
 	if len(list.Items) != 1 || list.Items[0].Role != "admin" {
 		t.Fatalf("list: %+v", list)
@@ -158,44 +158,44 @@ func TestInvitationPermissionsAndIsolation(t *testing.T) {
 	var mres gen.AuthResult
 	e.do("POST", "/login", "", map[string]any{"email": member.Email, "password": testPassword, "org_id": owner.OrgID}).decode(t, &mres)
 	mt := mres.Token.Secret
-	invites := "/orgs/" + owner.OrgID + "/invitations"
+	invites := "/orgs/" + string(owner.OrgID) + "/invitations"
 
-	problem(t, e.do("GET", invites, mt, nil), 403, "forbidden")
-	problem(t, e.do("POST", invites, mt, map[string]any{"email": "x@example.com", "role": "member"}), 403, "forbidden")
-	problem(t, e.do("POST", invites, owner.Token, map[string]any{"email": "bad", "role": "member"}), 400, "bad-request")
+	problem(t, e.do("GET", string(invites), mt, nil), 403, "forbidden")
+	problem(t, e.do("POST", string(invites), mt, map[string]any{"email": "x@example.com", "role": "member"}), 403, "forbidden")
+	problem(t, e.do("POST", string(invites), owner.Token, map[string]any{"email": "bad", "role": "member"}), 400, "bad-request")
 
 	// Another organization's admin cannot see or revoke these invitations.
 	rival := e.verifiedUser("rival@example.com")
 	var inv gen.Invitation
-	e.do("POST", invites, owner.Token, map[string]any{"email": "x@example.com", "role": "member"}).decode(t, &inv)
-	problem(t, e.do("GET", invites, rival.Token, nil), 404, "not-found")
-	problem(t, e.do("DELETE", "/orgs/"+rival.OrgID+"/invitations/"+inv.Id, rival.Token, nil), 404, "not-found")
+	e.do("POST", string(invites), owner.Token, map[string]any{"email": "x@example.com", "role": "member"}).decode(t, &inv)
+	problem(t, e.do("GET", string(invites), rival.Token, nil), 404, "not-found")
+	problem(t, e.do("DELETE", "/orgs/"+string(rival.OrgID)+"/invitations/"+inv.Id, rival.Token, nil), 404, "not-found")
 }
 
 func TestInvitationQuota(t *testing.T) {
 	e := newEnv(t)
 	owner := e.verifiedUser("owner@example.com")
-	invites := "/orgs/" + owner.OrgID + "/invitations"
+	invites := "/orgs/" + string(owner.OrgID) + "/invitations"
 	a := e.verifiedUser("a@example.com")
 	b := e.verifiedUser("b@example.com")
 	e.join(owner, a, "a@example.com", "member")
 	e.join(owner, b, "b@example.com", "member")
 	// The free plan holds three members: another invitation is refused up front.
-	problem(t, e.do("POST", invites, owner.Token, map[string]any{"email": "c@example.com", "role": "member"}), 403, "quota-exceeded")
+	problem(t, e.do("POST", string(invites), owner.Token, map[string]any{"email": "c@example.com", "role": "member"}), 403, "quota-exceeded")
 }
 
 func TestInvitationsAreRateLimitedPerOrganization(t *testing.T) {
 	e := newEnv(t)
 	owner := e.verifiedUser("owner@example.com")
 
-	invites := "/orgs/" + owner.OrgID + "/invitations"
+	invites := "/orgs/" + string(owner.OrgID) + "/invitations"
 	for i := 0; i < 20; i++ {
 		// The same address each time: each call replaces the last, and each one sends mail.
-		if r := e.do("POST", invites, owner.Token, map[string]any{"email": "x@example.com", "role": "member"}); r.Status != 201 {
+		if r := e.do("POST", string(invites), owner.Token, map[string]any{"email": "x@example.com", "role": "member"}); r.Status != 201 {
 			t.Fatalf("invite %d: %d %s", i, r.Status, r.Body)
 		}
 	}
-	problem(t, e.do("POST", invites, owner.Token, map[string]any{"email": "x@example.com", "role": "member"}), 429, "too-many-requests")
+	problem(t, e.do("POST", string(invites), owner.Token, map[string]any{"email": "x@example.com", "role": "member"}), 429, "too-many-requests")
 }
 
 func TestAuditLogIsForTheOrganizationsAdmins(t *testing.T) {
@@ -205,10 +205,10 @@ func TestAuditLogIsForTheOrganizationsAdmins(t *testing.T) {
 	rival := e.verifiedUser("rival@example.com")
 	e.join(owner, member, "member@example.com", "member")
 	e.do("POST", "/tokens", owner.Token, map[string]any{"name": "ci", "scopes": []string{"db:read"}})
-	base := "/orgs/" + owner.OrgID + "/audit-log"
+	base := "/orgs/" + string(owner.OrgID) + "/audit-log"
 
 	var all gen.AuditEventList
-	e.do("GET", base, owner.Token, nil).decode(t, &all)
+	e.do("GET", string(base), owner.Token, nil).decode(t, &all)
 
 	if len(all.Items) < 3 {
 		t.Fatalf("events: %+v", all.Items)
@@ -225,25 +225,25 @@ func TestAuditLogIsForTheOrganizationsAdmins(t *testing.T) {
 	}
 
 	for _, ev := range all.Items {
-		if strings.Contains(ev.Target, rival.OrgID) || ev.Actor == rival.ID {
+		if strings.Contains(ev.Target, string(rival.OrgID)) || ev.Actor == rival.ID {
 			t.Fatalf("another organization's event: %+v", ev)
 		}
 	}
 
 	// Filter by action prefix. The underscore is not a wildcard.
 	var inv gen.AuditEventList
-	e.do("GET", base+"?action=invitation.", owner.Token, nil).decode(t, &inv)
+	e.do("GET", string(base+"?action=invitation."), owner.Token, nil).decode(t, &inv)
 
 	if len(inv.Items) != 2 || inv.Items[0].Action != "invitation.accept" || inv.Items[1].Action != "invitation.create" {
 		t.Fatalf("invitation events: %+v", inv.Items)
 	}
 	var none gen.AuditEventList
-	e.do("GET", base+"?action=invitation_", owner.Token, nil).decode(t, &none)
+	e.do("GET", string(base+"?action=invitation_"), owner.Token, nil).decode(t, &none)
 
 	if len(none.Items) != 0 {
 		t.Fatalf("underscore matched: %+v", none.Items)
 	}
-	problem(t, e.do("GET", base+"?action=DROP%20TABLE", owner.Token, nil), 400, "bad-request")
+	problem(t, e.do("GET", string(base+"?action=DROP%20TABLE"), owner.Token, nil), 400, "bad-request")
 
 	// Paging walks the whole log once.
 	var seen []int64
@@ -256,7 +256,7 @@ func TestAuditLogIsForTheOrganizationsAdmins(t *testing.T) {
 		if token != "" {
 			url += "&page_token=" + token
 		}
-		e.do("GET", url, owner.Token, nil).decode(t, &page)
+		e.do("GET", string(url), owner.Token, nil).decode(t, &page)
 
 		for _, ev := range page.Items {
 			seen = append(seen, ev.Seq)
@@ -271,11 +271,11 @@ func TestAuditLogIsForTheOrganizationsAdmins(t *testing.T) {
 	if len(seen) != len(all.Items) {
 		t.Fatalf("paged %d events, want %d", len(seen), len(all.Items))
 	}
-	problem(t, e.do("GET", base+"?page_token=!!", owner.Token, nil), 422, "invalid-request")
+	problem(t, e.do("GET", string(base+"?page_token=!!"), owner.Token, nil), 422, "invalid-request")
 
 	// Members and other organizations' admins are refused.
 	var mres gen.AuthResult
 	e.do("POST", "/login", "", map[string]any{"email": member.Email, "password": testPassword, "org_id": owner.OrgID}).decode(t, &mres)
-	problem(t, e.do("GET", base, mres.Token.Secret, nil), 403, "forbidden")
-	problem(t, e.do("GET", base, rival.Token, nil), 404, "not-found")
+	problem(t, e.do("GET", string(base), mres.Token.Secret, nil), 403, "forbidden")
+	problem(t, e.do("GET", string(base), rival.Token, nil), 404, "not-found")
 }

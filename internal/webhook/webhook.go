@@ -84,13 +84,13 @@ type Envelope struct {
 	ID      string          `json:"id"`
 	Type    string          `json:"type"`
 	Created time.Time       `json:"created"`
-	OrgID   string          `json:"org_id"`
+	OrgID   ids.OrgID       `json:"org_id"`
 	Data    json.RawMessage `json:"data"`
 }
 
 // Emit queues an event for every enabled webhook of the org that subscribed to it. Call it with
 // the transaction's store, so the event exists if and only if the change committed.
-func Emit(ctx context.Context, st store.Store, orgID, eventType string, data any, now time.Time) error {
+func Emit(ctx context.Context, st store.Store, orgID ids.OrgID, eventType string, data any, now time.Time) error {
 	hooks, err := st.ListEnabledWebhooks(ctx, orgID)
 	if err != nil || len(hooks) == 0 {
 		return err

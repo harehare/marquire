@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"github.com/harehare/marquire/internal/ids"
 
 	"github.com/harehare/marquire/internal/store"
 )
@@ -29,7 +30,7 @@ func (s *Store) DeleteUser(ctx context.Context, userID, email string) error {
 // RetireOrg empties an organization nobody belongs to any more. The row itself stays, renamed,
 // because operations and deleted databases point at it and jobs may still be removing its data.
 // Call it inside a transaction.
-func (s *Store) RetireOrg(ctx context.Context, orgID string) error {
+func (s *Store) RetireOrg(ctx context.Context, orgID ids.OrgID) error {
 	if _, err := s.exec(ctx, `DELETE FROM webhook_deliveries WHERE webhook_id IN (SELECT id FROM webhooks WHERE org_id = ?)`, orgID); err != nil {
 		return err
 	}
@@ -48,7 +49,7 @@ func (s *Store) RetireOrg(ctx context.Context, orgID string) error {
 }
 
 // ListOrgBackups lists every backup of the organization, including those of deleted databases.
-func (s *Store) ListOrgBackups(ctx context.Context, orgID string) ([]store.Backup, error) {
+func (s *Store) ListOrgBackups(ctx context.Context, orgID ids.OrgID) ([]store.Backup, error) {
 	rows, err := s.query(ctx, `SELECT `+backupCols+` FROM backups WHERE org_id = ? ORDER BY created_at, id`, orgID)
 	if err != nil {
 		return nil, err
