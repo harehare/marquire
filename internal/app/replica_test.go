@@ -18,7 +18,7 @@ import (
 	"github.com/harehare/marquire/internal/app"
 )
 
-// A replicated database can be rebuilt from the copy alone, up to its last writes (ADR-0038);
+// A replicated database can be rebuilt from the copy alone, up to its last writes;
 // turning replication off, or deleting the database, removes the copy.
 func TestRealMqdbReplica(t *testing.T) {
 	bin := mqdbBin(t)

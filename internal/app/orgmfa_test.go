@@ -15,7 +15,7 @@ import (
 )
 
 // An organization that requires MFA takes nothing from a member without it but setting it up, and
-// its owners hear of sign-ins from new addresses (ADR-0036).
+// its owners hear of sign-ins from new addresses.
 func TestOrganizationRequiresMFA(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + t.TempDir(), TrustedProxies: "192.0.2.1"})

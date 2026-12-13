@@ -11,7 +11,7 @@ import (
 )
 
 // An organization's allowlist covers the API, the query path and MCP, cannot lock out the person
-// saving it, and leaves a signed-in person able to move to another organization (ADR-0035).
+// saving it, and leaves a signed-in person able to move to another organization.
 func TestOrganizationIPAllowlist(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + t.TempDir(), TrustedProxies: "192.0.2.1"})

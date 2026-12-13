@@ -9,7 +9,7 @@ import (
 )
 
 // publicTLS checks the settings for serving a domain with a certificate the server gets itself,
-// and returns what gets and renews it (ADR-0037).
+// and returns what gets and renews it.
 func publicTLS(s *Settings) (*autocert.Manager, error) {
 	d := strings.ToLower(s.TLSDomain)
 	if d == "" {

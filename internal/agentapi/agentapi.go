@@ -28,8 +28,7 @@ import (
 )
 
 // Instance is one entry of an agent's work list. DataKey is the secret the agent gives to
-// mq-db as its API key, so it must only travel over a channel the operator trusts (TLS; see
-// ADR-0013 for what is and is not done).
+// mq-db as its API key, so it must only travel over a channel the operator trusts (TLS).
 type Instance struct {
 	ID          string               `json:"id"`
 	MqdbVersion string               `json:"mqdb_version"`

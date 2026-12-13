@@ -71,7 +71,7 @@ func (r oauthRig) mcp(query, bearer, call string) (*http.Response, map[string]an
 	return r.do("POST", "/mcp"+query, bearer, "application/json", call)
 }
 
-// The whole of what an MCP client does to sign in (ADR-0034), and what must not work.
+// The whole of what an MCP client does to sign in, and what must not work.
 func TestMCPSignInWithOAuth(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	srv := httptest.NewUnstartedServer(nil)

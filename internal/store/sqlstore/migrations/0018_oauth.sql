@@ -1,4 +1,4 @@
--- OAuth for the remote MCP server (ADR-0034).
+-- OAuth for the remote MCP server.
 CREATE TABLE oauth_clients (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

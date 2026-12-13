@@ -27,5 +27,5 @@ Every setting is a flag or an environment variable.
 | `MARQUIRE_TOKEN_PEPPER` | generated in `<data>/pepper` | Key for token hashes and the seal around stored secrets |
 | `MARQUIRE_TOKEN_PEPPER_PREVIOUS` | none | Peppers being retired, comma-separated; see [rotating the pepper](https://github.com/harehare/marquire/blob/main/docs/runbooks/rotate-pepper.md) |
 
-The database and the mailer are chosen by URL scheme ([ADR-0011](https://github.com/harehare/marquire/blob/main/docs/adr/0011-single-binary-and-pluggable-infra.md)). A new implementation is a package that calls `Register`.
+The database and the mailer are chosen by URL scheme. A new implementation is a package that calls `Register`.
 

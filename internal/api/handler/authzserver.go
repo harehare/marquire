@@ -1,6 +1,6 @@
 package handler
 
-// The OAuth 2.1 authorization server of the remote MCP server (ADR-0034). These are the endpoints
+// The OAuth 2.1 authorization server of the remote MCP server. These are the endpoints
 // applications call; the person's side (consent, connected applications) is in grants.go.
 
 import (
