@@ -14,7 +14,7 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-// MinMqdbVersion is the oldest mq-db Marquire can run, and the version a new database gets when
+// MinMqdbVersion is the oldest mq-db release Marquire is written for (not enforced), and the version a new database gets when
 // the control plane has no mq-db of its own to ask. 0.5 is the first release whose `serve` takes
 // --writable and --keys-file (how the data keys reach a database without appearing on a command
 // line) and that has the backup and restore commands.

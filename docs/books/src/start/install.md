@@ -12,7 +12,7 @@ make build          # bin/marquire, no cgo
 
 ## mq-db
 
-Marquire runs each database with [mq-db](https://github.com/harehare/mq-db) 0.5.0 or later:
+Marquire runs each database with [mq-db](https://github.com/harehare/mq-db) 0.5.0 or later (or a source build with the same features):
 
 ```sh
 cargo install mq-db

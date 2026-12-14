@@ -390,7 +390,7 @@ func OpenBackupURL(rawURL string) (backupstore.Store, error) {
 }
 
 // CheckAgent fails if the in-process agent could not run, for example because mq-db is missing
-// or too old. Call it before serving: a control plane that cannot start databases should not
+// or its version cannot be read. Call it before serving: a control plane that cannot start databases should not
 // look healthy.
 func (a *App) CheckAgent() error {
 	if !a.runsAgent() {
@@ -454,25 +454,15 @@ func Binaries(bin string) (map[string]string, error) {
 	return map[string]string{v: bin}, nil
 }
 
-// MinMqdbVersion is the oldest mq-db Marquire can run.
+// MinMqdbVersion is the oldest mq-db release Marquire is written for. It is not enforced.
 const MinMqdbVersion = provision.MinMqdbVersion
 
-// CheckMqdbVersion says why version cannot be used, in words an operator can act on.
+// CheckMqdbVersion says why version cannot be used, in words an operator can act on. Only a version
+// that cannot be read is refused: a build from source may have what Marquire needs and still report
+// the release before MinMqdbVersion.
 func CheckMqdbVersion(version string) error {
-	got, ok := parseVersion(version)
-	if !ok {
+	if _, ok := parseVersion(version); !ok {
 		return fmt.Errorf("cannot read the mq-db version %q", version)
-	}
-
-	min, _ := parseVersion(MinMqdbVersion)
-	for i := range got {
-		if got[i] != min[i] {
-			if got[i] > min[i] {
-				return nil
-			}
-
-			return fmt.Errorf("mq-db %s is too old: Marquire needs %s or newer (check which mq-db is first on PATH, or set MARQUIRE_MQDB_BIN)", version, MinMqdbVersion)
-		}
 	}
 
 	return nil

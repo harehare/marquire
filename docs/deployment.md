@@ -15,7 +15,7 @@ One control plane is supported. Database files live on the disk of the host that
 - An Ubuntu server with ports 80 and 443 open, and enough disk for databases and backups. A replicated database takes two to three times its size.
 - A DNS name pointing at the server (for example `marquire.example.com`).
 - An SMTP account for verification mail. Without working mail nobody can verify an address, and changes return `403 email-not-verified`.
-- A released `mq-db` 0.5.0 or later: `setup.sh` downloads it, and `marquire` refuses to start with an older one.
+- A released `mq-db` 0.5.0 or later: `setup.sh` downloads it. `marquire` does not check this, and databases fail to start with an `mq-db` that lacks what it needs.
 
 ## Steps
 

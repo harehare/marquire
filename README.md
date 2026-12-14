@@ -55,7 +55,7 @@ make build               # bin/marquire (about 18 MB, no cgo)
 
 Open the printed address in a browser. The console covers sign-up, email verification, databases, tokens, organizations and MFA. Verification emails are written to the file mailbox: read them with `./bin/marquire mailbox`.
 
-If `mq-db` (0.5.0 or newer) is on your `PATH`, Marquire runs real databases with it. If not, a local run (loopback address, SQLite, no public URL, in-process agent) falls back to a fake provisioner, so you can still explore the API; any other setup stops with an error.
+If `mq-db` (0.5.0, or a source build with the same features) is on your `PATH`, Marquire runs real databases with it. If not, a local run (loopback address, SQLite, no public URL, in-process agent) falls back to a fake provisioner, so you can still explore the API; any other setup stops with an error.
 
 The same flow with `curl`:
 
