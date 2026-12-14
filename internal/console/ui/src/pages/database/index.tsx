@@ -91,6 +91,7 @@ function Replication({ d }: { d: Database }) {
 // The page of one database: a summary above five sections, one at a time. The open one is kept in
 // the address (#documents), so a reload and a link stay on it. Hidden sections keep what was typed.
 function DatabaseView({ id }: { id: string }) {
+  const me = useMe();
   const db = useQuery({
     queryKey: ["database", id], queryFn: () => api<Database>("GET", "/databases/" + id),
     refetchInterval: (q) => (q.state.data && (q.state.data.state === "creating" || q.state.data.state === "deleting") ? 1500 : false),
@@ -138,7 +139,7 @@ function DatabaseView({ id }: { id: string }) {
         <div><div className="muted">mq-db version</div><code>{d.mqdb_version}</code></div>
         <div><div className="muted">Created</div>{fmt(d.create_time)}</div>
         {d.restored_from && (
-          <div><div className="muted">Restored from</div><code>{d.restored_from.backup_id.slice(0, 8)}…</code> of <Link to={databasePath(d.restored_from.database_id)}>{d.restored_from.database_id.slice(0, 8)}…</Link></div>
+          <div><div className="muted">Restored from</div><code>{d.restored_from.backup_id.slice(0, 8)}…</code> of <Link to={databasePath(me.org.id, d.restored_from.database_id)}>{d.restored_from.database_id.slice(0, 8)}…</Link></div>
         )}
       </div>
       {empty && <FirstSteps d={d} added={sampled} onAdded={() => setSampled(true)} onTab={setTab} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}

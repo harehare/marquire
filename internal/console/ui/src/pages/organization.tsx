@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import { api, ApiError } from "../api/client";
 import type { AuditEvent, Delivery, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSummary, Webhook } from "../api/types";
 import { useMe, useSession } from "../auth/session";
@@ -8,6 +9,7 @@ import { useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Meter, PageHead, Table, useTitle } from "../components/ui";
 import { fmt, human, shortIds } from "../lib/format";
 import { useAction } from "../lib/hooks";
+import { orgPath } from "../routes";
 import { useChecked } from "./settings";
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -212,6 +214,7 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
 export function YourOrganizations({ current }: { current: string }) {
   const run = useAction();
   const { switchOrg } = useSession();
+  const navigate = useNavigate();
   const mine = useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100") });
 
   if (!mine.data || mine.data.items.length < 2) return null;
@@ -223,7 +226,11 @@ export function YourOrganizations({ current }: { current: string }) {
           {mine.data.items.map((x) => (
             <tr key={x.id}>
               <td>{x.name}</td><td><span className="badge">{x.role}</span></td>
-              <td className="actions">{x.id === current ? <span className="badge active">current</span> : <button className="secondary" onClick={() => void run(() => switchOrg(x))}>Switch</button>}</td>
+              <td className="actions">{x.id === current ? <span className="badge active">current</span> : <button className="secondary" onClick={() => void run(async () => {
+                // The address follows at once, or it would move the console back.
+                await switchOrg(x);
+                navigate(orgPath(x.id, "/settings/organization"));
+              })}>Switch</button>}</td>
             </tr>
           ))}
         </Table>

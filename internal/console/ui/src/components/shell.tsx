@@ -5,7 +5,7 @@ import { useDatabases } from "../api/hooks";
 import type { Me } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { useAction } from "../lib/hooks";
-import { ADMIN, databasePath, inSettings, locate, NAV, SETTINGS, type Route } from "../routes";
+import { ADMIN, databasePath, inSettings, locate, NAV, orgPath, routePath, SETTINGS, type Route } from "../routes";
 import { SiteFooter, StatusLink } from "./chrome";
 import { Flash } from "./flash";
 import { cx } from "./ui";
@@ -27,7 +27,7 @@ export function Shell() {
     <div className="app">
       <aside className={cx("sidebar", open && "open")}>
         <div className="side-head">
-          <Link className="brand" to="/databases"><img src="/logo.svg" alt="" />Marquire</Link>
+          <Link className="brand" to={orgPath(me.org.id, "/databases")}><img src="/logo.svg" alt="" />Marquire</Link>
           <button className="navtoggle" type="button" aria-expanded={open} aria-controls="sidenav" onClick={() => setOpen(!open)}>Menu</button>
         </div>
         <SideNav me={me} />
@@ -51,11 +51,12 @@ export function Shell() {
 
 // Where this screen is. Every step but the last is a link.
 function Breadcrumbs() {
+  const me = useMe();
   const { pathname } = useLocation();
   const { view, detail, title } = locate(pathname);
   const dbs = useDatabases();
   const steps: [string, string?][] = inSettings(view) ? [["Settings"], [title]]
-    : detail ? [["Databases", "/databases"], [dbs.data?.items.find((d) => d.id === detail)?.name || "…"]]
+    : detail ? [["Databases", orgPath(me.org.id, "/databases")], [dbs.data?.items.find((d) => d.id === detail)?.name || "…"]]
     : [[title]];
   return (
     <nav className="crumbs" aria-label="Breadcrumb">
@@ -73,7 +74,7 @@ function SideNav({ me }: { me: Me }) {
   const { pathname } = useLocation();
   const { view, detail } = locate(pathname);
   const dbs = useDatabases().data?.items ?? [];
-  const item = (r: Route) => <Link key={r.view} to={r.path} aria-current={view === r.view && !detail ? "page" : undefined}>{r.label}</Link>;
+  const item = (r: Route) => <Link key={r.view} to={routePath(r, me.org.id)} aria-current={view === r.view && !detail ? "page" : undefined}>{r.label}</Link>;
   const [first, ...others] = NAV;
   return (
     <nav className="side-nav" id="sidenav" aria-label="Main">
@@ -81,7 +82,7 @@ function SideNav({ me }: { me: Me }) {
       {dbs.length > 0 && (
         <div className="side-dbs">
           {dbs.map((d) => (
-            <Link key={d.id} to={databasePath(d.id)} aria-current={detail === d.id ? "page" : undefined} title={d.name}>
+            <Link key={d.id} to={databasePath(me.org.id, d.id)} aria-current={detail === d.id ? "page" : undefined} title={d.name}>
               <span className={"dot " + d.state} aria-hidden="true" /><span className="name">{d.name}</span>
             </Link>
           ))}

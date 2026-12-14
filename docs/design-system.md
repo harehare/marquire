@@ -39,7 +39,7 @@ Implementation notes: React builds the DOM from text nodes only (no `dangerously
 
 ## Layout
 
-- Sidebar (232px): the logo; Databases with each database under it and a square for its state; Usage; the settings screens (`/settings/account`, `/settings/tokens`, `/settings/organization`); Below 900px it folds into a bar with a Menu button.
+- Sidebar (232px): the logo; Databases with each database under it and a square for its state; Usage; the settings screens (`/settings/account`, `/settings/tokens`, `/orgs/{id}/settings/organization`). An organization's screens (databases, usage, its settings) live under `/orgs/{id}`; Below 900px it folds into a bar with a Menu button.
 - Top bar (56px): breadcrumbs on the left; API reference, Status and the account menu on the right.
 - Footer: one quiet line (version, Documentation, GitHub) at the foot of every screen, at the bottom even when the screen is short.
 - Width: the screen takes the whole window. Settings, Connect and Backups stop at 960px.

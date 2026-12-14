@@ -10,7 +10,7 @@ import { useConfirm } from "../components/dialog";
 import { Badge, CopyButton, LoadError, Loading, PageHead, PageSub, Stat, useTitle } from "../components/ui";
 import { fmt, human, DB_NAME_PATTERN } from "../lib/format";
 import { useAction } from "../lib/hooks";
-import { databasePath } from "../routes";
+import { databasePath, orgPath } from "../routes";
 
 const SPARK_CARDS = 12; // cards that get a chart: each one is a request of its own
 
@@ -32,6 +32,7 @@ function CreateForm() {
 
 // The latest changes, without the sign-ins that would otherwise be most of them.
 function ActivityCard({ events }: { events: AuditEvent[] }) {
+  const me = useMe();
   const shown = events.filter((e) => !e.action.startsWith("session.")).slice(0, 4);
   return (
     <div className="card">
@@ -41,7 +42,7 @@ function ActivityCard({ events }: { events: AuditEvent[] }) {
           {shown.map((e, i) => <li key={i}><span className="mono" title={e.target}>{e.action}</span><span className="muted">{fmt(e.time)}</span></li>)}
         </ul>
       ) : <div className="muted">Nothing yet.</div>}
-      <Link className="more" to="/settings/organization">All activity</Link>
+      <Link className="more" to={orgPath(me.org.id, "/settings/organization")}>All activity</Link>
     </div>
   );
 }
@@ -100,7 +101,7 @@ export function DatabasesPage() {
     const facts = m?.document_count == null ? "Size is measured while it runs" : `${m.document_count} document${m.document_count === 1 ? "" : "s"} · ${human(m.size_bytes || 0)}`;
     return (
       <article className="tile" key={d.id}>
-        <div className="tile-head"><Link className="tile-name" to={databasePath(d.id)}>{d.name}</Link><Badge state={d.state} /></div>
+        <div className="tile-head"><Link className="tile-name" to={databasePath(me.org.id, d.id)}>{d.name}</Link><Badge state={d.state} /></div>
         <div className="muted">{m?.document_count === 0 ? "No documents yet" : facts}</div>
         {days ? <Sparkline usage={days} /> : null}
         <div className="tile-foot">

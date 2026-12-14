@@ -10,6 +10,7 @@ import { Badge, LoadError, Table } from "../../components/ui";
 import { DB_NAME_PATTERN, fmt } from "../../lib/format";
 import { download } from "../../lib/table";
 import { useAction } from "../../lib/hooks";
+import { orgPath } from "../../routes";
 
 const INTERVALS: [number, string][] = [[3600, "every hour"], [6 * 3600, "every 6 hours"], [12 * 3600, "every 12 hours"], [86400, "every day"], [7 * 86400, "every week"]];
 
@@ -47,6 +48,7 @@ function PolicyCard({ d, pol }: { d: Database; pol: BackupPolicy }) {
 function RestoreCard({ d, backup, onDone }: { d: Database; backup: string; onDone: () => void }) {
   const run = useAction();
   const navigate = useNavigate();
+  const me = useMe();
   const [name, setName] = useState("");
   return (
     <div>
@@ -56,7 +58,7 @@ function RestoreCard({ d, backup, onDone }: { d: Database; backup: string; onDon
         <form className="row" onSubmit={async (ev) => {
           ev.preventDefault();
 
-          if (await run(() => api("POST", `/databases/${d.id}/restore`, { backup_id: backup, name }, idempotencyKey()), "Restore started. The new database appears in the list while it is created.")) navigate("/databases");
+          if (await run(() => api("POST", `/databases/${d.id}/restore`, { backup_id: backup, name }, idempotencyKey()), "Restore started. The new database appears in the list while it is created.")) navigate(orgPath(me.org.id, "/databases"));
         }}>
           <label>Name of the new database
             <input placeholder={d.name + "-restored"} required pattern={DB_NAME_PATTERN} aria-label="new database name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />

@@ -15,11 +15,10 @@ const me = {
 const dbs = { items: [{ id: "d1", name: "notes", state: "active", mqdb_version: "0.4", create_time: "2026-01-01T00:00:00Z" }] };
 
 function mockApi(extra: Record<string, unknown> = {}) {
-  const routes: Record<string, unknown> = {
+  const routes: Record<string, unknown> = Object.defineProperties({
     "GET /config.json": {}, "GET /v1/oauth/providers": { items: [] }, "GET /v1/me": me, "GET /v1/databases": dbs,
     "GET /v1/usage": { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 3, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 2, size_bytes: 2048, queries: 3, errors: 0, bytes_out: 0, running_seconds: 0 }] },
-    ...extra,
-  };
+  } as Record<string, unknown>, Object.getOwnPropertyDescriptors(extra));
   const calls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
@@ -79,6 +78,53 @@ describe("console", () => {
     await userEvent.type(screen.getByRole("textbox", { name: "Query" }), "SELECT path FROM documents");
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(screen.getByRole("cell", { name: "a.md" })).toBeInTheDocument());
+  });
+
+  it("leads an address without an organization to the current one's", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ "GET /v1/databases/d1": dbs.items[0] });
+    mount("/databases/d1");
+    expect(await screen.findByRole("tab", { name: "Query" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Usage" })).toHaveAttribute("href", "/orgs/o1/usage");
+  });
+
+  it("moves to the organization an address names", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const theirs = { ...me, org: { ...me.org, id: "o2", name: "other" } };
+    const answers = [me, theirs];
+    const calls = mockApi({
+      "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }, { id: "o2", name: "other", role: "member" }] },
+      "POST /v1/tokens": { secret: "s4", token: { id: "t2" } },
+      get "GET /v1/me"() { return sessionStorage.getItem("marquire.token") === "s4" ? answers[1] : answers[0]; },
+    });
+    mount("/orgs/o2/databases");
+    expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
+    expect(sessionStorage.getItem("marquire.token")).toBe("s4");
+    expect(calls.filter((c) => c === "POST /v1/tokens")).toHaveLength(1);
+  });
+
+  it("switches from the organization screen by going to the other one's address", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const theirs = { ...me, org: { ...me.org, id: "o2", name: "other" } };
+    const calls = mockApi({
+      "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }, { id: "o2", name: "other", role: "member" }] },
+      "GET /v1/orgs/o1": me.org,
+      "GET /v1/orgs/o2": theirs.org,
+      "POST /v1/tokens": { secret: "s4", token: { id: "t2" } },
+      get "GET /v1/me"() { return sessionStorage.getItem("marquire.token") === "s4" ? theirs : me; },
+    });
+    mount("/orgs/o1/settings/organization");
+    await userEvent.click(await screen.findByRole("button", { name: "Switch" }));
+    expect(await screen.findByRole("heading", { name: /other/ })).toBeInTheDocument();
+    expect(calls.filter((c) => c === "POST /v1/tokens")).toHaveLength(1);
+  });
+
+  it("says so for an organization the person is not in", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const calls = mockApi({ "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] } });
+    mount("/orgs/o9/databases");
+    expect(await screen.findByText(/not a member of this organization/)).toBeInTheDocument();
+    expect(calls).not.toContain("POST /v1/tokens");
   });
 
   it("shows not-found inside the shell", async () => {

@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { generatePath, Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router";
+import { api } from "./api/client";
+import type { List, OrgSummary } from "./api/types";
 import { AuthScreen, ResetScreen, SsoMfaScreen } from "./auth/screens";
-import { meQuery, useSession } from "./auth/session";
+import { meQuery, useMe, useSession } from "./auth/session";
 import { Shell } from "./components/shell";
-import { Loading, useTitle } from "./components/ui";
+import { LoadError, Loading, useTitle } from "./components/ui";
 import { AccountPage } from "./pages/account";
 import { AuthorizePage } from "./pages/authorize";
 import { AdminPage } from "./pages/admin";
@@ -15,7 +17,7 @@ import { OrganizationPage } from "./pages/organization";
 import { SettingsLayout, TokensPage } from "./pages/settings";
 import { StatusPage } from "./pages/status";
 import { UsagePage } from "./pages/usage";
-import { LEGACY } from "./routes";
+import { LEGACY, ORG_PATHS, orgPath } from "./routes";
 
 const RETURN_TO = "marquire.return";
 
@@ -51,6 +53,44 @@ function RequireAuth() {
   return <Outlet />;
 }
 
+// The address names the organization. The console's token is for one at a time, so an address of
+// another one the person belongs to moves the console there first.
+function OrgScope() {
+  const { orgId } = useParams();
+  const me = useMe();
+  const { switchOrg } = useSession();
+  const here = orgId === me.org.id;
+  const orgs = useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100"), enabled: !here });
+  const other = here ? undefined : orgs.data?.items.find((o) => o.id === orgId);
+  const asked = useRef<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; error: Error } | null>(null);
+
+  useEffect(() => {
+    if (here) asked.current = null;
+
+    if (!other || asked.current === other.id) return;
+    asked.current = other.id;
+    switchOrg(other).catch((error: Error) => setFailed({ id: other.id, error }));
+  }, [here, other, switchOrg]);
+
+  if (here) return <Outlet />;
+
+  if (orgs.isError) return <LoadError error={orgs.error} />;
+
+  if (failed && failed.id === orgId) return <LoadError error={failed.error} />;
+
+  if (orgs.data && !other) return <div className="card empty">You are not a member of this organization. <Link to="/databases">Go to your databases</Link></div>;
+  return <Loading />;
+}
+
+// A path that names no organization leads to the same screen of the current one.
+function ToCurrentOrg({ path }: { path: string }) {
+  const me = useMe();
+  const params = useParams();
+  const { search, hash } = useLocation();
+  return <Navigate to={orgPath(me.org.id, generatePath(path, params)) + search + hash} replace />;
+}
+
 function NotFound() {
   useTitle("Not found");
   return <div className="card empty">There is no page at this address. <Link to="/databases">Go to databases</Link></div>;
@@ -66,15 +106,21 @@ export function App() {
       <Route element={<RequireAuth />}>
         <Route element={<Shell />}>
           <Route index element={<Navigate to="/databases" replace />} />
-          <Route path="databases" element={<DatabasesPage />} />
-          <Route path="databases/:id" element={<DatabasePage />} />
+          <Route path="orgs/:orgId" element={<OrgScope />}>
+            <Route index element={<Navigate to="databases" replace />} />
+            <Route path="databases" element={<DatabasesPage />} />
+            <Route path="databases/:id" element={<DatabasePage />} />
+            <Route path="usage" element={<UsagePage />} />
+            <Route path="settings" element={<SettingsLayout />}>
+              <Route path="organization" element={<OrganizationPage />} />
+            </Route>
+          </Route>
+          {ORG_PATHS.map((p) => <Route key={p} path={p.slice(1)} element={<ToCurrentOrg path={p} />} />)}
           <Route path="authorize" element={<AuthorizePage />} />
-          <Route path="usage" element={<UsagePage />} />
           <Route path="settings" element={<SettingsLayout />}>
             <Route index element={<Navigate to="/settings/account" replace />} />
             <Route path="account" element={<AccountPage />} />
             <Route path="tokens" element={<TokensPage />} />
-            <Route path="organization" element={<OrganizationPage />} />
           </Route>
           <Route path="admin" element={<AdminPage />} />
           {Object.entries(LEGACY).filter(([from]) => from !== "/settings").map(([from, to]) => <Route key={from} path={from.slice(1)} element={<Navigate to={to} replace />} />)}
