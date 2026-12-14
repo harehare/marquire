@@ -379,3 +379,32 @@ func TestOAuthWithoutAProviderConfigured(t *testing.T) {
 		t.Fatalf("nothing to unlink: %v", err)
 	}
 }
+
+func TestDatabaseSettings(t *testing.T) {
+	c := start(t)
+	ctx := context.Background()
+	timeout, rps, logged := 30, 100, true
+
+	db, err := c.CreateDatabaseWith(ctx, client.DatabaseSpec{Name: "notes", Config: &client.DatabaseConfig{TimeoutS: &timeout, AccessLog: &logged}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if db.Config.TimeoutS == nil || *db.Config.TimeoutS != timeout {
+		t.Fatalf("created config = %+v", db.Config)
+	}
+
+	got, err := c.UpdateDatabase(ctx, db.ID, client.DatabasePatch{Name: "renamed", Config: &client.DatabaseConfig{RateLimitRPS: &rps}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.ID != db.ID || got.Name != "renamed" {
+		t.Fatalf("updated = %+v", got)
+	}
+
+	// A field the patch leaves out keeps its value.
+	if got.Config.TimeoutS == nil || *got.Config.TimeoutS != timeout || got.Config.RateLimitRPS == nil || *got.Config.RateLimitRPS != rps {
+		t.Fatalf("updated config = %+v", got.Config)
+	}
+}
