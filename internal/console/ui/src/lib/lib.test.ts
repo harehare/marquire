@@ -1,4 +1,4 @@
-import { snippet } from "./search";
+import { hitsMarkdown, snippet } from "./search";
 import { SQL_BUILTIN_TABLES, sqlSuggestions, sqlTokens } from "./sql";
 import { extractTable, toCsv } from "./table";
 import { device, human, shortIds } from "./format";
@@ -59,5 +59,32 @@ describe("snippet", () => {
     expect(got).toContain("[needle]");
     expect(got.startsWith("…")).toBe(true);
     expect(got.endsWith("…")).toBe(true);
+  });
+});
+
+describe("hitsMarkdown", () => {
+  const hit = (path: string, type: string, content: string, pre: number, extra: { depth?: number; lang?: string } = {}) =>
+    ({ path, type, content, pre, depth: 0, lang: "", ...extra });
+
+  it("groups by document, best first, with each document in reading order", () => {
+    const got = hitsMarkdown([
+      hit("b.md", "list", "second", 5), hit("a.md", "paragraph", "other", 1), hit("b.md", "heading", "Title", 1, { depth: 1 }),
+    ]);
+    expect(got).toBe("# b.md\n\n## Title\n\n- second\n\n# a.md\n\nother\n");
+  });
+
+  it("keeps a code block closed when it holds a fence", () => {
+    expect(hitsMarkdown([hit("a.md", "code", "```js\nx\n```", 1, { lang: "md" })])).toBe("# a.md\n\n````md\n```js\nx\n```\n````\n");
+  });
+
+  it("quotes every line of a quote", () => {
+    expect(hitsMarkdown([hit("a.md", "blockquote", "one\ntwo", 1)])).toBe("# a.md\n\n> one\n> two\n");
+  });
+});
+
+describe("hitsMarkdown lists", () => {
+  it("keeps neighbouring items in one list", () => {
+    const item = (content: string, pre: number) => ({ path: "a.md", type: "list", content, pre, depth: 0, lang: "" });
+    expect(hitsMarkdown([item("one", 1), item("two", 2)])).toBe("# a.md\n\n- one\n- two\n");
   });
 });

@@ -1,11 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { findBlocks, MAX_HITS } from "../../api/docs";
+import { findBlocks, MAX_HITS, type Hit } from "../../api/docs";
 import type { Database } from "../../api/types";
 import { useMe } from "../../auth/session";
-import { Note } from "../../components/ui";
-import { snippet } from "../../lib/search";
+import { CopyButton, Note } from "../../components/ui";
+import { stamp } from "../../lib/format";
+import { hitsMarkdown, snippet } from "../../lib/search";
+import { download } from "../../lib/table";
 import { PreviewDialog } from "./preview";
+
+// The matches as Markdown, to read, copy or keep.
+function HitsMarkdown({ hits, name }: { hits: Hit[]; name: string }) {
+  const text = hitsMarkdown(hits);
+  return (
+    <>
+      <div className="toolbar">
+        <CopyButton text={text} />
+        <button className="secondary small" type="button" onClick={() => download(`${name}-search-${stamp()}.md`, "text/markdown;charset=utf-8", text)}>Download .md</button>
+      </div>
+      <pre className="mono cellfull" tabIndex={0} aria-label="Search results as Markdown">{text}</pre>
+    </>
+  );
+}
 
 // Full-text search of what the documents say, as `mq-db find` does it. It runs on Enter, not as
 // one types: each search counts as a query.
@@ -14,6 +30,7 @@ export function SearchPanel({ d }: { d: Database }) {
   const off = d.state !== "active" || !me.user.email_verified;
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
+  const [markdown, setMarkdown] = useState(false);
   const [previewing, setPreviewing] = useState<string | null>(null);
   const hits = useQuery({ queryKey: ["sql", d.id, "find", query], queryFn: () => findBlocks(d.id, query), enabled: !off && !!query, staleTime: Infinity });
 
@@ -40,15 +57,20 @@ export function SearchPanel({ d }: { d: Database }) {
         {!off && query && hits.data && !hits.isFetching && (
           hits.data.length ? (
             <>
-              <p className="muted">{hits.data.length === MAX_HITS ? `The ${MAX_HITS} best matches` : `${hits.data.length} ${hits.data.length === 1 ? "match" : "matches"}`}, best first.</p>
-              <ul className="plain hits">
-                {hits.data.map((h, i) => (
-                  <li key={i}>
-                    <button className="link" type="button" onClick={() => setPreviewing(h.path)}>{h.path}</button> <span className="badge chip">{h.type}</span>
-                    <div>{snippet(h.content, query).map((s, j) => s.hit ? <mark key={j}>{s.text}</mark> : <span key={j}>{s.text}</span>)}</div>
-                  </li>
-                ))}
-              </ul>
+              <div className="toolbar">
+                <span className="muted grow">{hits.data.length === MAX_HITS ? `The ${MAX_HITS} best matches` : `${hits.data.length} ${hits.data.length === 1 ? "match" : "matches"}`}, best first.</span>
+                <label className="check"><input type="checkbox" checked={markdown} onChange={(e) => setMarkdown(e.target.checked)} />Markdown</label>
+              </div>
+              {markdown ? <HitsMarkdown hits={hits.data} name={d.name} /> : (
+                <ul className="plain hits">
+                  {hits.data.map((h, i) => (
+                    <li key={i}>
+                      <button className="link" type="button" onClick={() => setPreviewing(h.path)}>{h.path}</button> <span className="badge chip">{h.type}</span>
+                      <div>{snippet(h.content, query).map((s, j) => s.hit ? <mark key={j}>{s.text}</mark> : <span key={j}>{s.text}</span>)}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           ) : <div className="empty">Nothing matches.</div>
         )}
