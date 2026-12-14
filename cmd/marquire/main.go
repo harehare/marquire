@@ -150,7 +150,7 @@ func serve(args []string) error {
 	s := settingsFlags(fs)
 	fs.StringVar(&s.Addr, "addr", s.Addr, "listen address; port 0 picks a free port (default 127.0.0.1:0)")
 	fs.StringVar(&s.DBURL, "db", s.DBURL, "sqlite:<path> or postgres://... (default sqlite in the data directory)")
-	fs.StringVar(&s.MailURL, "mail", s.MailURL, "file:<dir>, smtp://user:pass@host:587?from=addr or discard: (default file in the data directory)")
+	fs.StringVar(&s.MailURL, "mail", s.MailURL, "file:<dir>, smtp://user:pass@host:587?from=addr, https://token@host/path?from=addr or discard: (default file in the data directory)")
 	fs.StringVar(&s.ProvisionerURL, "provisioner", s.ProvisionerURL, "agent: (default) runs mq-db; fake:<dir> is a stand-in, chosen unasked only for a local run without mq-db")
 	fs.StringVar(&s.MqdbBin, "mqdb-bin", s.MqdbBin, "path to the mq-db executable (default: mq-db on PATH)")
 	fs.DurationVar(&s.IdleAfter, "idle-after", s.IdleAfter, "scale a database to zero after this long without queries (default 5m)")
