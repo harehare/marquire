@@ -11,3 +11,6 @@
 /internal/console/web/*
 !/internal/console/web/.gitkeep
 node_modules/
+
+# The Terraform provider build.
+/terraform/bin/

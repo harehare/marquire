@@ -90,11 +90,35 @@ type AuthResult struct {
 func (a AuthResult) Secret() string { return a.Token.Secret }
 
 type Database struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	MqdbVersion string `json:"mqdb_version"`
-	CreateTime  string `json:"create_time"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	State       string         `json:"state"`
+	MqdbVersion string         `json:"mqdb_version"`
+	Config      DatabaseConfig `json:"config"`
+	CreateTime  string         `json:"create_time"`
+}
+
+// DatabaseConfig holds a database's settings. A nil field is not set: in a request, the service
+// leaves it as it is.
+type DatabaseConfig struct {
+	TimeoutS     *int  `json:"timeout_s,omitempty"`
+	RateLimitRPS *int  `json:"rate_limit_rps,omitempty"`
+	AccessLog    *bool `json:"access_log,omitempty"`
+	Replicated   *bool `json:"replicated,omitempty"`
+}
+
+// DatabaseSpec describes a database to create. Only Name is required.
+type DatabaseSpec struct {
+	Name        string          `json:"name"`
+	MqdbVersion string          `json:"mqdb_version,omitempty"`
+	Config      *DatabaseConfig `json:"config,omitempty"`
+}
+
+// DatabasePatch is a change to a database. At least one field must be set.
+type DatabasePatch struct {
+	Name        string          `json:"name,omitempty"`
+	MqdbVersion string          `json:"mqdb_version,omitempty"`
+	Config      *DatabaseConfig `json:"config,omitempty"`
 }
 
 type Member struct {
@@ -528,8 +552,40 @@ func (c *Client) FindDatabase(ctx context.Context, idOrName string) (Database, e
 
 // CreateDatabase creates a database and waits until it is active.
 func (c *Client) CreateDatabase(ctx context.Context, name string) (Database, error) {
+	return c.CreateDatabaseWith(ctx, DatabaseSpec{Name: name})
+}
+
+// CreateDatabaseWith is CreateDatabase with settings. If the service accepted the request but the
+// database did not become ready, the error comes with a Database that holds its ID and name.
+func (c *Client) CreateDatabaseWith(ctx context.Context, spec DatabaseSpec) (Database, error) {
 	var op Operation
-	if _, err := c.do(ctx, "POST", "/v1/databases", map[string]string{"name": name}, idem(), &op); err != nil {
+	if _, err := c.do(ctx, "POST", "/v1/databases", spec, idem(), &op); err != nil {
+		return Database{}, err
+	}
+	accepted := Database{ID: strings.TrimPrefix(op.Resource, "databases/"), Name: spec.Name}
+
+	if err := c.Wait(ctx, op.ID); err != nil {
+		return accepted, err
+	}
+
+	d, err := c.GetDatabase(ctx, accepted.ID)
+	if err != nil {
+		return accepted, err
+	}
+
+	return d, nil
+}
+
+// UpdateDatabase changes a database and waits until the change is applied. It overwrites
+// whatever the database's current version is.
+func (c *Client) UpdateDatabase(ctx context.Context, id string, patch DatabasePatch) (Database, error) {
+	h, err := c.do(ctx, "GET", "/v1/databases/"+id, nil, nil, nil)
+	if err != nil {
+		return Database{}, err
+	}
+
+	var op Operation
+	if _, err := c.do(ctx, "PATCH", "/v1/databases/"+id, patch, map[string]string{"If-Match": h.Get("ETag"), "Idempotency-Key": newKey()}, &op); err != nil {
 		return Database{}, err
 	}
 
@@ -537,7 +593,7 @@ func (c *Client) CreateDatabase(ctx context.Context, name string) (Database, err
 		return Database{}, err
 	}
 
-	return c.GetDatabase(ctx, strings.TrimPrefix(op.Resource, "databases/"))
+	return c.GetDatabase(ctx, id)
 }
 
 // DeleteDatabase deletes a database and waits until it is gone.
