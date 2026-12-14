@@ -6,6 +6,7 @@ marquire-data
 *.db-shm
 .env
 docs
+terraform
 node_modules
 internal/console/web/*
 !internal/console/web/.gitkeep

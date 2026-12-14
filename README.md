@@ -93,6 +93,7 @@ marquire help-user                            # all user commands
 The password is read from a prompt, from `MARQUIRE_PASSWORD`, or from stdin. To call the API from code:
 
 - Go: `import "github.com/harehare/marquire/client"`
+- Terraform: [`terraform`](terraform) manages databases with the `marquire_database` resource
 - TypeScript (Node 20+, Deno, Bun, Workers, browsers; no dependencies): [`sdk/typescript`](sdk/typescript), published as `@marquire/client`
 
 ```ts

@@ -51,12 +51,18 @@ jobs:
           go generate ./...
           git diff --exit-code
       - name: gofmt
-        run: test -z "$(gofmt -l cmd client internal deploy)" || { gofmt -d cmd client internal deploy; exit 1; }
+        run: test -z "$(gofmt -l cmd client internal deploy terraform)" || { gofmt -d cmd client internal deploy terraform; exit 1; }
       - run: go vet ./...
       # The tests that run a real mq-db skip themselves until the release they need is out.
       - run: go test -race -count=1 ./...
         env:
           MARQUIRE_TEST_PG_URL: postgres://marquire:marquire-ci@127.0.0.1:5432/marquire?sslmode=disable
+      # A module of its own, which the commands above leave out.
+      - name: Terraform provider
+        run: go vet ./... && go test -race -count=1 ./...
+        working-directory: terraform
+        env:
+          TF_ACC: "1"
 
   vulnerabilities:
     runs-on: ubuntu-latest
@@ -69,5 +75,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        working-directory: terraform
       - run: npm audit --audit-level=high
         working-directory: internal/console/ui
