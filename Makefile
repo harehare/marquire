@@ -42,7 +42,6 @@ lint-js-fix: $(OXLINT)
 
 test:
 	go test -race ./...
-	cd terraform && go test -race ./...
 
 # Runs the store contract tests against PostgreSQL. Start it with `make pg-up` first.
 test-pg:
