@@ -7,7 +7,7 @@ Every setting is a flag or an environment variable.
 | `--data` / `MARQUIRE_DATA_DIR` | `./marquire-data` | Data, mailbox and the `pepper` secret |
 | `--addr` / `MARQUIRE_ADDR` | `127.0.0.1:0` | Listen address. `:0` picks a free port |
 | `--db` / `MARQUIRE_DB_URL` | `sqlite:<data>/marquire.db` | `sqlite:<path>` or `postgres://...` |
-| `--mail` / `MARQUIRE_MAIL_URL` | `file:<data>/mailbox` | `file:<dir>`, `smtp://user:pass@host:587?from=a@b` or `discard:` |
+| `--mail` / `MARQUIRE_MAIL_URL` | `file:<data>/mailbox` | `file:<dir>`, `smtp://user:pass@host:587?from=a@b`, `https://<token>@host/path?from=a@b` or `discard:` |
 | `--provisioner` / `MARQUIRE_PROVISIONER_URL` | `agent:` if mq-db is found, else `fake:<data>/plane` | The layer that actually creates databases |
 | `--mqdb-bin` / `MARQUIRE_MQDB_BIN` | `mq-db` on `PATH` | The mq-db the agent runs. Its version is the default for new databases |
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |

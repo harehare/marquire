@@ -54,7 +54,8 @@ type Settings struct {
 	Addr    string // MARQUIRE_ADDR, default 127.0.0.1:0 (a free port)
 	// DBURL is sqlite:<path> or postgres://...; default sqlite:<DataDir>/marquire.db.
 	DBURL string // MARQUIRE_DB_URL
-	// MailURL is file:<dir>, smtp://user:pass@host:587?from=addr or discard:; default file:<DataDir>/mailbox.
+	// MailURL is file:<dir>, smtp://user:pass@host:587?from=addr, https://token@host/path?from=addr
+	// or discard:; default file:<DataDir>/mailbox.
 	MailURL string // MARQUIRE_MAIL_URL
 	// Pepper keys token hashes and sealed MFA secrets; default is generated into <DataDir>/pepper.
 	Pepper string // MARQUIRE_TOKEN_PEPPER

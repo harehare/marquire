@@ -112,7 +112,7 @@ Every setting is a flag or an environment variable.
 | `--data` / `MARQUIRE_DATA_DIR` | `./marquire-data` | Data, mailbox and the `pepper` secret |
 | `--addr` / `MARQUIRE_ADDR` | `127.0.0.1:0` | Listen address. `:0` picks a free port |
 | `--db` / `MARQUIRE_DB_URL` | `sqlite:<data>/marquire.db` | `sqlite:<path>` or `postgres://...` |
-| `--mail` / `MARQUIRE_MAIL_URL` | `file:<data>/mailbox` | `file:<dir>`, `smtp://user:pass@host:587?from=a@b` or `discard:` |
+| `--mail` / `MARQUIRE_MAIL_URL` | `file:<data>/mailbox` | `file:<dir>`, `smtp://user:pass@host:587?from=a@b`, `https://<token>@host/path?from=a@b` or `discard:` |
 | `--provisioner` / `MARQUIRE_PROVISIONER_URL` | `agent:`; `fake:<data>/plane` for a local run without mq-db | The layer that actually creates databases |
 | `--mqdb-bin` / `MARQUIRE_MQDB_BIN` | `mq-db` on `PATH` | The mq-db the agent runs. Its version is the default for new databases |
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |
@@ -135,7 +135,7 @@ The database and the mailer are chosen by URL scheme. A new implementation is a 
 
 ## Deploy
 
-[deploy/vps](deploy/vps/) runs Marquire on one small server under systemd, serving HTTPS itself. The steps and a launch checklist are in [docs/deployment.md](docs/deployment.md). `Dockerfile` builds an image with `marquire` and `mq-db`.
+[deploy/vps](deploy/vps/) runs Marquire on one small server under systemd, serving HTTPS itself. The steps and a launch checklist are in [docs/deployment.md](docs/deployment.md). `Dockerfile` builds an image with `marquire` and `mq-db`; keep `/data` on a volume.
 
 ## Try it locally
 

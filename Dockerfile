@@ -35,11 +35,11 @@ COPY --from=build /out/marquire /usr/local/bin/marquire
 COPY --from=build --chown=10001:10001 /out/data /data
 
 USER 10001:10001
+# Mount a volume at /data. There is no VOLUME line: some hosts refuse to build one.
 ENV HOME=/data \
     MARQUIRE_DATA_DIR=/data \
     MARQUIRE_ADDR=0.0.0.0:8080 \
     MARQUIRE_MQDB_BIN=/usr/local/bin/mq-db
-VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
   CMD ["marquire", "healthcheck", "--url", "http://127.0.0.1:8080/healthz"]
