@@ -237,6 +237,7 @@ padding:var(--s2) var(--s3);font:14px var(--mono);line-height:1.5;color:var(--in
 .editor.hl-on textarea::selection{background:rgba(249,115,22,.35)}
 .editor textarea::placeholder{color:var(--faint)}
 .tok-keyword{color:var(--syn-kw)}.tok-function{color:var(--syn-fn)}.tok-string{color:var(--syn-str)}.tok-number{color:var(--syn-num)}
+.md-head{color:var(--syn-kw);font-weight:700}.md-mark{color:var(--syn-fn)}.md-code{color:var(--syn-str)}.md-link{color:var(--syn-num)}.md-strong{font-weight:700}.md-fence{color:var(--syn-com)}
 .tok-ident{color:var(--syn-str)}.tok-comment{color:var(--syn-com);font-style:italic}
 
 .menu-head .mono{font-family:var(--sans);font-weight:600}

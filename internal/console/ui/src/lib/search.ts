@@ -1,9 +1,7 @@
 import type { Hit } from "../api/docs";
 
-// Splits a block's text into plain and matched pieces, windowed around the first match, so a hit
-// in a long block shows where it is. The words are those of mq-db's `find`.
-export function snippet(content: string, query: string, window = 160): { text: string; hit: boolean }[] {
-  const chars = [...content.replace(/\s+/g, " ")];
+// Which of the characters belong to a word of the query, ignoring case.
+function matches(chars: string[], query: string): boolean[] {
   const lower = chars.map((c) => c.toLowerCase());
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean).map((t) => [...t]);
   const marked = new Array<boolean>(chars.length).fill(false);
@@ -13,6 +11,14 @@ export function snippet(content: string, query: string, window = 160): { text: s
       if (t.every((c, j) => lower[i + j] === c)) marked.fill(true, i, i + t.length);
     }
   }
+  return marked;
+}
+
+// Splits a block's text into plain and matched pieces, windowed around the first match, so a hit
+// in a long block shows where it is. The words are those of mq-db's `find`.
+export function snippet(content: string, query: string, window = 160): { text: string; hit: boolean }[] {
+  const chars = [...content.replace(/\s+/g, " ")];
+  const marked = matches(chars, query);
   const first = marked.indexOf(true);
   const start = Math.max(0, Math.min(first - window / 4, chars.length - window));
   const end = Math.min(chars.length, start + window);
@@ -71,4 +77,65 @@ export function hitsMarkdown(hits: Hit[]): string {
     // Neighbouring list items stay one list, without a blank line between them.
     return `# ${path}` + list.map((h, i) => (h.type === "list" && list[i - 1]?.type === "list" ? "\n" : "\n\n") + blockMarkdown(h)).join("") + "\n";
   }).join("\n");
+}
+
+export type MarkdownKind = "text" | "head" | "mark" | "code" | "link" | "strong" | "fence";
+
+const INLINE = /(`+)[^`]*?\1|!?\[[^\]]*\]\([^)]*\)|\*\*[^*]+\*\*/g;
+
+// Splits Markdown into pieces to colour. It reads line by line and knows only what it colours;
+// joined up, the pieces are the text again.
+function markdownTokens(text: string): [MarkdownKind, string][] {
+  const out: [MarkdownKind, string][] = [];
+  let fence = "";
+
+  text.split("\n").forEach((line, n) => {
+    if (n) out.push(["text", "\n"]);
+    const bar = /^\s*(?:>\s*|-\s+)*(`{3,}|\${2,})/.exec(line)?.[1];
+
+    if (fence) {
+      const closes = bar && bar[0] === fence[0] && bar.length >= fence.length && line.trim() === bar;
+      out.push([closes ? "fence" : "code", line]);
+
+      if (closes) fence = "";
+      return;
+    }
+
+    if (bar) { fence = bar; out.push(["fence", line]); return; }
+
+    if (/^#{1,6} /.test(line)) { out.push(["head", line]); return; }
+    const lead = /^\s*(?:(?:>|[-*+] |\d+\. )\s*)+/.exec(line)?.[0] || "";
+
+    if (lead) out.push(["mark", lead]);
+    const rest = line.slice(lead.length);
+    let at = 0;
+
+    for (const m of rest.matchAll(INLINE)) {
+      out.push(["text", rest.slice(at, m.index)]);
+      out.push([m[0].startsWith("`") ? "code" : m[0].startsWith("**") ? "strong" : "link", m[0]]);
+      at = m.index + m[0].length;
+    }
+    out.push(["text", rest.slice(at)]);
+  });
+  return out.filter(([, s]) => s);
+}
+
+// The coloured pieces, each cut again where a word of the query starts or ends.
+export function highlightMarkdown(text: string, query: string): { kind: MarkdownKind; text: string; hit: boolean }[] {
+  const marked = matches([...text], query);
+  const out: { kind: MarkdownKind; text: string; hit: boolean }[] = [];
+  let i = 0;
+
+  for (const [kind, s] of markdownTokens(text)) {
+    let first = true;
+
+    for (const c of s) {
+      const hit = marked[i++];
+
+      if (!first && out[out.length - 1].hit === hit) out[out.length - 1].text += c;
+      else out.push({ kind, text: c, hit });
+      first = false;
+    }
+  }
+  return out;
 }

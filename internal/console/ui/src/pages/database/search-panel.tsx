@@ -5,12 +5,12 @@ import type { Database } from "../../api/types";
 import { useMe } from "../../auth/session";
 import { CopyButton, Note } from "../../components/ui";
 import { stamp } from "../../lib/format";
-import { hitsMarkdown, snippet } from "../../lib/search";
+import { highlightMarkdown, hitsMarkdown, snippet } from "../../lib/search";
 import { download } from "../../lib/table";
 import { PreviewDialog } from "./preview";
 
 // The matches as Markdown, to read, copy or keep.
-function HitsMarkdown({ hits, name }: { hits: Hit[]; name: string }) {
+function HitsMarkdown({ hits, name, query }: { hits: Hit[]; name: string; query: string }) {
   const text = hitsMarkdown(hits);
   return (
     <>
@@ -18,7 +18,12 @@ function HitsMarkdown({ hits, name }: { hits: Hit[]; name: string }) {
         <CopyButton text={text} />
         <button className="secondary small" type="button" onClick={() => download(`${name}-search-${stamp()}.md`, "text/markdown;charset=utf-8", text)}>Download .md</button>
       </div>
-      <pre className="mono cellfull" tabIndex={0} aria-label="Search results as Markdown">{text}</pre>
+      <pre className="mono cellfull" tabIndex={0} aria-label="Search results as Markdown">
+        {highlightMarkdown(text, query).map((s, i) => {
+          const piece = s.hit ? <mark>{s.text}</mark> : s.text;
+          return <span key={i} className={s.kind === "text" ? undefined : "md-" + s.kind}>{piece}</span>;
+        })}
+      </pre>
     </>
   );
 }
@@ -61,7 +66,7 @@ export function SearchPanel({ d }: { d: Database }) {
                 <span className="muted grow">{hits.data.length === MAX_HITS ? `The ${MAX_HITS} best matches` : `${hits.data.length} ${hits.data.length === 1 ? "match" : "matches"}`}, best first.</span>
                 <label className="check"><input type="checkbox" checked={markdown} onChange={(e) => setMarkdown(e.target.checked)} />Markdown</label>
               </div>
-              {markdown ? <HitsMarkdown hits={hits.data} name={d.name} /> : (
+              {markdown ? <HitsMarkdown hits={hits.data} name={d.name} query={query} /> : (
                 <ul className="plain hits">
                   {hits.data.map((h, i) => (
                     <li key={i}>

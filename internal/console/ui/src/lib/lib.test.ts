@@ -1,4 +1,4 @@
-import { hitsMarkdown, snippet } from "./search";
+import { highlightMarkdown, hitsMarkdown, snippet } from "./search";
 import { SQL_BUILTIN_TABLES, sqlSuggestions, sqlTokens } from "./sql";
 import { extractTable, toCsv } from "./table";
 import { device, human, shortIds } from "./format";
@@ -86,5 +86,22 @@ describe("hitsMarkdown lists", () => {
   it("keeps neighbouring items in one list", () => {
     const item = (content: string, pre: number) => ({ path: "a.md", type: "list", content, pre, depth: 0, lang: "" });
     expect(hitsMarkdown([item("one", 1), item("two", 2)])).toBe("# a.md\n\n- one\n- two\n");
+  });
+});
+
+describe("highlightMarkdown", () => {
+  const text = "# a.md\n\n- see `x` and [docs](u)\n\n````md\n```\n# not a heading\n````\n\nSee 𝒳 SEE";
+
+  it("loses no text", () => {
+    expect(highlightMarkdown(text, "see").map((s) => s.text).join("")).toBe(text);
+  });
+  it("colours the syntax, leaving what a fence holds as code", () => {
+    const got = highlightMarkdown(text, "");
+    expect(got).toContainEqual({ kind: "head", text: "# a.md", hit: false });
+    expect(got).toContainEqual({ kind: "code", text: "# not a heading", hit: false });
+    expect(got).toContainEqual({ kind: "link", text: "[docs](u)", hit: false });
+  });
+  it("marks the words of the query, ignoring case", () => {
+    expect(highlightMarkdown(text, "see").filter((s) => s.hit).map((s) => s.text)).toEqual(["see", "See", "SEE"]);
   });
 });
