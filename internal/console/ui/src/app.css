@@ -25,9 +25,9 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sidebar{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--line)}
 .side-head{display:flex;flex:none;align-items:center;justify-content:space-between;height:56px;padding:0 var(--s4);margin-bottom:var(--s3);border-bottom:1px solid var(--line)}
 .content{display:flex;flex-direction:column;min-width:0;min-height:100vh}.content>main{flex:1}
-.foot{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5);width:100%;max-width:1440px;margin:0 auto;padding:var(--s4) var(--s7);border-top:1px solid var(--line);font:400 12px var(--sans);color:var(--faint)}
+.foot{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5);width:100%;padding:var(--s4) var(--s5);border-top:1px solid var(--line);font:400 12px var(--sans);color:var(--faint)}
 .auth .foot{justify-content:center;margin-top:var(--s5)}.foot a{color:var(--dim)}.foot a:hover{color:var(--ink)}
-.topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:var(--s5);height:56px;padding:0 var(--s5) 0 var(--s7);background:var(--surface);border-bottom:1px solid var(--line)}
+.topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:var(--s5);height:56px;padding:0 var(--s5);background:var(--surface);border-bottom:1px solid var(--line)}
 .crumbs{flex:1;min-width:0}.crumbs ol{display:flex;list-style:none;margin:0;padding:0;font:500 14px var(--sans);color:var(--dim);white-space:nowrap}
 .crumbs li{overflow:hidden;text-overflow:ellipsis}.crumbs li+li::before{content:"/";margin:0 var(--s3);color:var(--faint)}
 .crumbs li:last-child{color:var(--ink)}.crumbs a{color:var(--dim)}.crumbs a:hover{color:var(--ink)}
@@ -45,7 +45,7 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .side-title{font:600 12px var(--sans);color:var(--faint);padding:var(--s5) var(--s3) var(--s2)}
 .navtoggle{display:none;background:none;border:1px solid var(--line);color:var(--ink);padding:var(--s1) var(--s3);min-height:32px;font:500 13px var(--sans);cursor:pointer}
 
-main{width:100%;max-width:1440px;margin:0 auto;padding:var(--s6) var(--s7) var(--s8);min-width:0}
+main{width:100%;margin:0 auto;padding:var(--s6) var(--s5) var(--s8);min-width:0}
 /* Wide screens give data the room; forms and prose stay a readable width. */
 .narrow{max-width:960px}#panel-connect,#panel-backups{max-width:960px}
 form.row:has(>label>input[aria-label="database name"]){max-width:640px}

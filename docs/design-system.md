@@ -42,7 +42,7 @@ Implementation notes: React builds the DOM from text nodes only (no `dangerously
 - Sidebar (232px): the logo; Databases with each database under it and a square for its state; Usage; the settings screens (`/settings/account`, `/settings/tokens`, `/settings/organization`); Below 900px it folds into a bar with a Menu button.
 - Top bar (56px): breadcrumbs on the left; API reference, Status and the account menu on the right.
 - Footer: one quiet line (version, Documentation, GitHub) at the foot of every screen, at the bottom even when the screen is short.
-- Width: the screen takes up to 1440px. Settings, Connect and Backups stop at 960px.
+- Width: the screen takes the whole window. Settings, Connect and Backups stop at 960px.
 - Secondary buttons are neutral; orange is for the primary action and the current position.
 - Database page: a summary (ID, size, documents, version) above five tabs: Overview (what the documents hold: block kinds, code languages, tags, largest documents), Query, Documents, Connect, Backups. The open tab is in the address (`#documents`). The per-day chart is on Usage.
 - Documents: a filterable list; a path opens a preview built from the stored blocks. mq-db does not keep the source Markdown, so the preview is not the file and there is no editor.
