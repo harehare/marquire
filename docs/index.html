@@ -71,6 +71,7 @@
           <span class="text-lg font-bold tracking-tight font-headline">Marquire</span>
         </a>
         <div class="hidden md:flex gap-7 text-sm text-ink-dim">
+          <a class="hover:text-ink" href="#team">For teams</a>
           <a class="hover:text-ink" href="#how">How it works</a>
           <a class="hover:text-ink" href="#uses">What you can ask</a>
           <a class="hover:text-ink" href="#assistant">MCP</a>
@@ -92,7 +93,7 @@
             <h1 class="text-5xl sm:text-6xl font-headline font-bold tracking-tight leading-[1.05] mb-6 text-balance">Query your Markdown with SQL.</h1>
             <p class="text-lg text-ink-dim max-w-xl mb-9 leading-relaxed">
               Marquire is serverless <a href="https://github.com/harehare/mq-db" class="text-accent hover:underline">mq-db</a>, managed.
-              Upload your notes, docs or runbooks and ask them questions.
+              Give each project a knowledge base that your team, their AI assistants and your CI can all ask.
               <span data-app hidden>Use the hosted service, or run the same open source code yourself.</span>
               <span data-no-app>Run the open source code yourself today; a hosted service is in preparation.</span>
             </p>
@@ -120,6 +121,43 @@ imported 2 documents
 <span class="p">$ </span>marquire search docs rollback
 deploy.md  [heading]  Rollback</pre>
           </div>
+        </div>
+      </section>
+
+      <section id="team" class="scroll-mt-14 border-b border-line py-20">
+        <div class="max-w-[1200px] mx-auto px-6">
+          <h2 class="text-3xl sm:text-4xl font-headline font-bold tracking-tight mb-4">One knowledge base per project</h2>
+          <p class="text-ink-dim max-w-2xl mb-10 leading-relaxed">
+            Keep your Markdown in git and publish it to a database for the project. Everyone in your organization can use it.
+          </p>
+          <div class="grid lg:grid-cols-3 gap-5">
+            <div class="min-w-0 border border-line bg-surface">
+              <div class="p-5 border-b border-line">
+                <h3 class="font-headline font-semibold text-lg mb-1.5">Your team's AI</h3>
+                <p class="text-sm text-ink-dim">Assistants search and read it over MCP, with a read-only token.</p>
+              </div>
+              <pre class="p-5 text-xs font-mono leading-relaxed"><span class="c"># in Claude Code</span>
+<span class="p">&gt; </span>How do we roll back a deploy?</pre>
+            </div>
+            <div class="min-w-0 border border-line bg-surface">
+              <div class="p-5 border-b border-line">
+                <h3 class="font-headline font-semibold text-lg mb-1.5">Your team</h3>
+                <p class="text-sm text-ink-dim">Search in the web console or from a terminal.</p>
+              </div>
+              <pre class="p-5 text-xs font-mono leading-relaxed"><span class="p">$ </span>marquire search myproject rollback
+deploy.md  [heading]  Rollback</pre>
+            </div>
+            <div class="min-w-0 border border-line bg-surface">
+              <div class="p-5 border-b border-line">
+                <h3 class="font-headline font-semibold text-lg mb-1.5">Your CI</h3>
+                <p class="text-sm text-ink-dim">Publish on merge, then check the docs or feed them to your scripts.</p>
+              </div>
+              <pre class="p-5 text-xs font-mono leading-relaxed"><span class="p">$ </span>marquire upload myproject ./docs
+<span class="p">$ </span>marquire query myproject \
+    <span class="s">"SELECT path FROM documents"</span></pre>
+            </div>
+          </div>
+          <p class="text-sm mt-6"><a class="text-accent hover:underline" href="./book/guides/knowledge-base.html">Set up a project knowledge base</a></p>
         </div>
       </section>
 

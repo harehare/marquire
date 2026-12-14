@@ -17,6 +17,16 @@ Marquire takes its name from *quire*, a bundle of sheets: it keeps your bundles 
   <img src="docs/assets/demo.gif" width="960" alt="The web console: create a database, add documents, query them with SQL and preview one" />
 </p>
 
+## What it is for
+
+Make a database for each project and share it with your team as that project's knowledge base.
+
+- **For your AI assistants**: Claude Code and other MCP clients search and read it. Commit a `.mcp.json` and everyone on the project uses the same database, each with their own token.
+- **For people**: search it in the web console or with `marquire search`.
+- **For CI and scripts**: publish the docs on merge, then query them through the API, for example to fail a build when a runbook lacks a rollback.
+
+Your Markdown stays in git; Marquire is where it is searched and queried. [Set it up](docs/books/src/guides/knowledge-base.md).
+
 ## Features
 
 - **Accounts and organizations**: sign-up with email verification, password reset, invitations by email, roles, TOTP multi-factor authentication, login rate limits, sign-in with GitHub or Google, a list of signed-in devices that you can sign out one by one
