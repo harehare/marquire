@@ -6,6 +6,14 @@ The name comes from *quire*, a bundle of sheets: it keeps your bundles of Markdo
 
 > **Under active development.** The API may change. The control plane, agent, gateway and web console work today.
 
+## What it is for
+
+A [knowledge base for each project](guides/knowledge-base.md), shared by a team:
+
+- **AI assistants** search and read it over MCP.
+- **People** search it in the web console or from a terminal.
+- **CI and scripts** publish to it and query it through the API, for example to fail a build when a runbook lacks a rollback.
+
 ## What it does
 
 - **Databases as a service.** Create, list and delete through an asynchronous, idempotent API (`202` plus an operation you can poll).
