@@ -14,7 +14,7 @@ import (
 
 // HTTPSMailer posts each message to a mail service's HTTPS API, for hosts that block outbound
 // SMTP. The request is the JSON {"from", "to": [..], "subject", "text"} with a bearer token, and
-// any 2xx answer means the message was accepted.
+// any 2xx answer means the message was accepted. Redirects are not followed, so they are failures.
 type HTTPSMailer struct {
 	// Endpoint is the https:// address messages are posted to.
 	Endpoint, From, Token string
@@ -46,10 +46,14 @@ func (h HTTPSMailer) Send(ctx context.Context, m Message) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "marquire") // some services refuse a request without their client's name
 
-	client := h.Client
-	if client == nil {
-		client = http.DefaultClient
+	base := h.Client
+	if base == nil {
+		base = http.DefaultClient
 	}
+	// Following a 301, 302 or 303 sends a GET without the message, and its 2xx would pass for
+	// delivery. The copy leaves the shared client as it was.
+	client := *base
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	res, err := client.Do(req)
 	if err != nil {

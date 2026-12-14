@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,28 @@ func TestHTTPSSendRefused(t *testing.T) {
 	err := m.Send(context.Background(), mail.Message{To: "to@example.com"})
 	if err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "not allowed") || strings.Contains(err.Error(), m.Token) {
 		t.Fatal(err)
+	}
+}
+
+// A followed redirect becomes a GET without the message, whose 2xx would pass for delivery.
+func TestHTTPSSendRedirected(t *testing.T) {
+	for _, status := range []int{
+		http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect,
+	} {
+		m := fakeMailAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/sign-in" {
+				http.Redirect(w, r, "/sign-in", status)
+			}
+		})
+
+		err := m.Send(context.Background(), mail.Message{To: "to@example.com"})
+		if err == nil || !strings.Contains(err.Error(), strconv.Itoa(status)) {
+			t.Errorf("%d: %v", status, err)
+		}
+		if m.Client.CheckRedirect != nil {
+			t.Errorf("%d: the caller's client was changed", status)
+		}
 	}
 }
 
