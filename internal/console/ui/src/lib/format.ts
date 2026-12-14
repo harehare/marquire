@@ -18,4 +18,4 @@ export function device(ua?: string): string {
   return ua.length > 40 ? ua.slice(0, 40) + "…" : ua;
 }
 
-export const DB_NAME_PATTERN = "[a-z][a-z0-9\\-]{1,61}[a-z0-9]";
+export const DB_NAME_PATTERN = "[a-z]([a-z0-9\\-]{0,61}[a-z0-9])?";

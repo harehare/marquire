@@ -816,3 +816,16 @@ func TestCustomRateLimiterIsUsed(t *testing.T) {
 		t.Fatalf("Retry-After = %q", r.Header.Get("Retry-After"))
 	}
 }
+
+func TestDatabaseNameLength(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("names@example.com")
+
+	for _, name := range []string{"a", strings.Repeat("a", 63)} {
+		if r := e.do("POST", "/databases", u.Token, map[string]any{"name": name}, "Idempotency-Key", key()); r.Status != 202 {
+			t.Fatalf("%q: %d %s", name, r.Status, r.Body)
+		}
+	}
+
+	problem(t, e.do("POST", "/databases", u.Token, map[string]any{"name": strings.Repeat("a", 64)}, "Idempotency-Key", key()), 400, "bad-request")
+}

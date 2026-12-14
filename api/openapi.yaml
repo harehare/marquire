@@ -820,6 +820,9 @@ components:
     Slug:
       type: string
       pattern: '^[a-z][a-z0-9-]{1,61}[a-z0-9]$'
+    DatabaseName:
+      type: string
+      pattern: '^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
     Problem:
       type: object
       required: [type, title, status]
@@ -1357,13 +1360,13 @@ components:
       type: object
       required: [name]
       properties:
-        name: {$ref: '#/components/schemas/Slug'}
+        name: {$ref: '#/components/schemas/DatabaseName'}
         mqdb_version: {type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'}
         config: {$ref: '#/components/schemas/DatabaseConfig'}
     DatabasePatch:
       type: object
       properties:
-        name: {allOf: [{$ref: '#/components/schemas/Slug'}], description: 'Unique within the organization. Can be changed'}
+        name: {allOf: [{$ref: '#/components/schemas/DatabaseName'}], description: 'Unique within the organization. Can be changed'}
         mqdb_version: {type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'}
         config: {$ref: '#/components/schemas/DatabaseConfig'}
     Database:
@@ -1371,7 +1374,7 @@ components:
       required: [id, name, state, mqdb_version, config, version, generation, create_time]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
-        name: {$ref: '#/components/schemas/Slug'}
+        name: {$ref: '#/components/schemas/DatabaseName'}
         state: {type: string, enum: [creating, active, deleting, failed]}
         mqdb_version: {type: string}
         config: {$ref: '#/components/schemas/DatabaseConfig'}
@@ -1442,7 +1445,7 @@ components:
       required: [backup_id, name]
       properties:
         backup_id: {$ref: '#/components/schemas/Uuid'}
-        name: {allOf: [{$ref: '#/components/schemas/Slug'}], description: 'Name of the new database'}
+        name: {allOf: [{$ref: '#/components/schemas/DatabaseName'}], description: 'Name of the new database'}
         to_time: {type: string, format: date-time, description: 'Restore the state at this time. If omitted, up to the latest time the latest point the backup log reaches. A time before the backup was taken is not allowed'}
     MaintenanceWindow:
       type: object
