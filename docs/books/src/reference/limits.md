@@ -18,3 +18,9 @@ read-only (the answer carries `X-Marquire-Storage-Full: true`). Reading and dele
 scheduled backups still run. A database file does not always shrink when documents are deleted, so
 delete a database or a backup to free space. Sizes are measured about once a minute, and once more before an idle
 database stops, so usage can pass the limit by a little.
+
+## Suspension
+
+A platform operator can suspend an organization, for abuse or a breach of the terms. A suspended organization cannot add or change anything: its API tokens and the gateway answer `403 org-suspended`, and so does everything that writes. People signed in to the console can still look around, see why in the banner, and delete databases, backups and tokens. The contents of backups (export and download) are closed. Suspending and lifting it are recorded in the organization's activity log (`org.suspend`, `org.resume`).
+
+A platform operator can also suspend a user. Every token of theirs then answers `403 user-suspended`, in every organization, and so does signing in. Their organizations and the other members are untouched; suspend the organization as well to close its data. The change is recorded in the audit log of the operator's organization (`user.suspend`, `user.resume`).

@@ -41,7 +41,7 @@ func scanOrg(r scanner) (store.Org, error) {
 	var o store.Org
 
 	var created int64
-	if err := r.Scan(&o.ID, &o.Name, &o.Plan, &created); err != nil {
+	if err := r.Scan(&o.ID, &o.Name, &o.Plan, &created, &o.Suspended); err != nil {
 		return o, notFound(err)
 	}
 	o.CreatedAt = fromMicros(created)
@@ -49,7 +49,7 @@ func scanOrg(r scanner) (store.Org, error) {
 	return o, nil
 }
 
-const orgCols = `id, name, plan, created_at`
+const orgCols = `id, name, plan, created_at, suspended`
 
 func (s *Store) Overview(ctx context.Context) (store.Overview, error) {
 	var o store.Overview
@@ -124,6 +124,10 @@ func (s *Store) CountOrgDatabases(ctx context.Context, orgID ids.OrgID) (int64, 
 
 func (s *Store) SetOrgPlan(ctx context.Context, orgID ids.OrgID, plan string) error {
 	return s.one(ctx, `UPDATE orgs SET plan = ? WHERE id = ?`, plan, orgID)
+}
+
+func (s *Store) SetOrgSuspended(ctx context.Context, orgID ids.OrgID, suspended bool) error {
+	return s.one(ctx, `UPDATE orgs SET suspended = ? WHERE id = ?`, suspended, orgID)
 }
 
 func (s *Store) ListOperationsByState(ctx context.Context, state store.OperationState, p store.Page) ([]store.Operation, *store.Cursor, error) {

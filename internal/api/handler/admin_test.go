@@ -2,11 +2,13 @@ package handler_test
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/ids"
 )
 
 func (e *env) makeAdmin(u user, withMFA bool) {
@@ -128,5 +130,192 @@ func TestStatusIsPublicAndReflectsBacklog(t *testing.T) {
 
 	if st.Status != gen.ServiceStatusStatusOutage {
 		t.Fatalf("after 37 minutes: %+v", st)
+	}
+}
+
+func TestAdminSuspendsAnOrganization(t *testing.T) {
+	e := newEnv(t)
+	boss := e.verifiedUser("boss@example.com")
+	cust := e.verifiedUser("cust@example.com")
+	e.makeAdmin(boss, true)
+	id, _ := e.createDB(cust.Token, "docs")
+
+	// What signup returns is an API token; signing in makes a session, which is what the console holds.
+	api, session := cust.Token, e.session(cust)
+	problem(t, e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]any{}), 400, "bad-request")
+
+	var upd gen.AdminOrg
+	r := e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]bool{"suspended": true})
+	r.decode(t, &upd)
+
+	if r.Status != 200 || !upd.Suspended || upd.Plan != "free" {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	// Someone signed in can still look around, and sees why.
+	var org gen.Org
+	r = e.do("GET", "/orgs/"+string(cust.OrgID), session, nil)
+	r.decode(t, &org)
+
+	if org.Suspended == nil || !*org.Suspended {
+		t.Fatalf("the organization does not say it is suspended: %d %s", r.Status, r.Body)
+	}
+
+	for _, path := range []string{"/databases", "/databases/" + id, "/databases/" + id + "/backups", "/me"} {
+		if r := e.do("GET", path, session, nil); r.Status != 200 {
+			t.Fatalf("GET %s while suspended: %d %s", path, r.Status, r.Body)
+		}
+	}
+	// Nothing is written, and the contents of backups stay closed.
+	problem(t, e.do("POST", "/databases", session, map[string]string{"name": "more"}), 403, "org-suspended")
+	problem(t, e.do("POST", "/databases/"+id+"/backups", session, nil), 403, "org-suspended")
+	problem(t, e.do("GET", "/backups/"+ids.New()+"/download", session, nil), 403, "org-suspended")
+	// An API token gets nothing at all.
+	problem(t, e.do("GET", "/databases", api, nil), 403, "org-suspended")
+	// The gateway checks tokens the same way and lets neither in.
+	for _, tok := range []string{api, session} {
+		req := httptest.NewRequest("GET", "/v1/databases/"+id+"/query", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+
+		if _, ok := e.authn.Authenticate(w, req); ok || w.Code != 403 || !strings.Contains(w.Body.String(), "org-suspended") {
+			t.Fatalf("the gateway let a suspended organization in: %v %d %s", ok, w.Code, w.Body)
+		}
+	}
+	// Deleting is open.
+	if r := e.do("DELETE", "/databases/"+id, session, nil); r.Status == 403 {
+		t.Fatalf("deleting while suspended: %s", r.Body)
+	}
+
+	log := e.do("GET", "/orgs/"+string(cust.OrgID)+"/audit-log?action=org.suspend", session, nil)
+	if !strings.Contains(string(log.Body), "org.suspend") {
+		t.Fatalf("audit: %s", log.Body)
+	}
+
+	e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]bool{"suspended": false}).decode(t, &upd)
+
+	if upd.Suspended {
+		t.Fatalf("still suspended: %+v", upd)
+	}
+
+	if r := e.do("GET", "/databases", api, nil); r.Status != 200 {
+		t.Fatalf("after the suspension is lifted: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestAdminSuspendsAUser(t *testing.T) {
+	e := newEnv(t)
+	boss := e.verifiedUser("boss@example.com")
+	cust := e.verifiedUser("cust@example.com")
+	e.makeAdmin(boss, true)
+	session := e.session(cust)
+
+	var found gen.AdminUser
+	e.do("GET", "/admin/users?email=Cust@Example.com", boss.Token, nil).decode(t, &found)
+
+	if found.Id != cust.ID || found.Suspended || !found.EmailVerified {
+		t.Fatalf("%+v", found)
+	}
+	problem(t, e.do("GET", "/admin/users?email=nobody@example.com", boss.Token, nil), 404, "not-found")
+	problem(t, e.do("GET", "/admin/users?email=cust@example.com", cust.Token, nil), 404, "not-found")
+	problem(t, e.do("PATCH", "/admin/users/"+boss.ID, boss.Token, map[string]bool{"suspended": true}), 409, "conflict")
+	// Nobody who is not a platform administrator can find a user, or even tell the endpoint exists,
+	// whatever they sign in with. Their answers match those of a path that does not exist.
+	other := e.verifiedUser("other@example.com")
+	var made gen.TokenCreated
+	e.do("POST", "/tokens", other.Token, map[string]any{"name": "narrow", "scopes": []string{"db:read"}}).decode(t, &made)
+
+	for _, tok := range []string{cust.Token, session, other.Token, e.session(other), made.Secret, ""} {
+		want := 404
+		if tok == "" {
+			want = 401
+		}
+
+		for _, c := range [][]string{{"GET", "/admin/users?email=boss@example.com"}, {"PATCH", "/admin/users/" + boss.ID}} {
+			r := e.do(c[0], c[1], tok, map[string]bool{"suspended": true})
+
+			if r.Status != want || strings.Contains(string(r.Body), "boss@example.com") {
+				t.Fatalf("%s %s with %q: %d %s", c[0], c[1], tok, r.Status, r.Body)
+			}
+		}
+	}
+
+	if b, _ := e.store.GetUser(context.Background(), boss.ID); b.Suspended {
+		t.Fatal("a customer suspended the administrator")
+	}
+
+	// The answer carries what an operator needs and no credentials.
+	raw := e.do("GET", "/admin/users?email=cust@example.com", boss.Token, nil)
+
+	for _, leak := range []string{"password", "mfa", "hash"} {
+		if strings.Contains(strings.ToLower(string(raw.Body)), leak) {
+			t.Fatalf("a user lookup returns %q: %s", leak, raw.Body)
+		}
+	}
+
+	log := e.do("GET", "/orgs/"+string(boss.OrgID)+"/audit-log?action=admin.user_lookup", boss.Token, nil)
+	if !strings.Contains(string(log.Body), "users/"+cust.ID) {
+		t.Fatalf("the lookup is not in the audit log: %s", log.Body)
+	}
+
+	var upd gen.AdminUser
+	r := e.do("PATCH", "/admin/users/"+cust.ID, boss.Token, map[string]bool{"suspended": true})
+	r.decode(t, &upd)
+
+	if r.Status != 200 || !upd.Suspended {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	// Every token of theirs stops, the session and the API token alike, and so does signing in.
+	for _, tok := range []string{session, cust.Token} {
+		problem(t, e.do("GET", "/me", tok, nil), 403, "user-suspended")
+	}
+	problem(t, e.do("POST", "/login", "", map[string]string{"email": cust.Email, "password": testPassword}), 403, "user-suspended")
+	// The wrong password still says nothing about the account.
+	problem(t, e.do("POST", "/login", "", map[string]string{"email": cust.Email, "password": "not the password"}), 401, "invalid-credentials")
+
+	req := httptest.NewRequest("GET", "/v1/databases/"+ids.New()+"/query", nil)
+	req.Header.Set("Authorization", "Bearer "+cust.Token)
+	w := httptest.NewRecorder()
+
+	if _, ok := e.authn.Authenticate(w, req); ok || w.Code != 403 {
+		t.Fatalf("the gateway let a suspended user in: %v %d %s", ok, w.Code, w.Body)
+	}
+	// Somebody else in the same organization is not affected.
+	if r := e.do("GET", "/me", boss.Token, nil); r.Status != 200 {
+		t.Fatalf("another user: %d %s", r.Status, r.Body)
+	}
+
+	e.do("PATCH", "/admin/users/"+cust.ID, boss.Token, map[string]bool{"suspended": false}).decode(t, &upd)
+
+	if upd.Suspended {
+		t.Fatalf("still suspended: %+v", upd)
+	}
+
+	if r := e.do("GET", "/me", session, nil); r.Status != 200 {
+		t.Fatalf("after the suspension is lifted: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestAdminUserLookupsAreLimited(t *testing.T) {
+	e := newEnv(t)
+	boss := e.verifiedUser("boss@example.com")
+	e.makeAdmin(boss, true)
+
+	var last resp
+	n := 0
+
+	for ; n < 100; n++ {
+		last = e.do("GET", "/admin/users?email=nobody"+strings.Repeat("x", n%5)+"@example.com", boss.Token, nil)
+
+		if last.Status == 429 {
+			break
+		}
+	}
+
+	if last.Status != 429 || n < 30 {
+		t.Fatalf("lookups stopped after %d: %d %s", n, last.Status, last.Body)
+	}
+	// The limit is the operator's own; the rest of the API is unaffected.
+	if r := e.do("GET", "/me", boss.Token, nil); r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Body)
 	}
 }

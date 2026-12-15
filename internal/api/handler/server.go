@@ -78,6 +78,8 @@ type limiters struct {
 	// The authorization server of MCP clients: registrations, authorization requests, and failed
 	// token requests.
 	oauthRegisterIP, oauthAuthorizeIP, oauthTokenIP RateLimiter
+	// Operators looking users up, per operator.
+	adminLookup RateLimiter
 }
 
 // Server implements gen.StrictServerInterface.
@@ -145,18 +147,19 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 		return nil, nil, err
 	}
 	s := &Server{cfg: cfg, router: router, lim: limiters{
-		loginPair:  cfg.NewLimiter(5, 15*time.Minute),
-		loginEmail: cfg.NewLimiter(100, time.Hour),
-		loginIP:    cfg.NewLimiter(30, 15*time.Minute),
-		signupIP:   cfg.NewLimiter(10, time.Hour),
-		verifyIP:   cfg.NewLimiter(10, 15*time.Minute),
-		mfaUser:    cfg.NewLimiter(5, 15*time.Minute),
-		resendUser: cfg.NewLimiter(3, time.Hour),
-		resetIP:    cfg.NewLimiter(10, time.Hour),
-		resetEmail: cfg.NewLimiter(3, time.Hour),
-		confirmIP:  cfg.NewLimiter(10, 15*time.Minute),
-		pwUser:     cfg.NewLimiter(5, 15*time.Minute),
-		inviteOrg:  cfg.NewLimiter(20, time.Hour),
+		loginPair:   cfg.NewLimiter(5, 15*time.Minute),
+		loginEmail:  cfg.NewLimiter(100, time.Hour),
+		loginIP:     cfg.NewLimiter(30, 15*time.Minute),
+		signupIP:    cfg.NewLimiter(10, time.Hour),
+		verifyIP:    cfg.NewLimiter(10, 15*time.Minute),
+		mfaUser:     cfg.NewLimiter(5, 15*time.Minute),
+		resendUser:  cfg.NewLimiter(3, time.Hour),
+		resetIP:     cfg.NewLimiter(10, time.Hour),
+		resetEmail:  cfg.NewLimiter(3, time.Hour),
+		confirmIP:   cfg.NewLimiter(10, 15*time.Minute),
+		pwUser:      cfg.NewLimiter(5, 15*time.Minute),
+		inviteOrg:   cfg.NewLimiter(20, time.Hour),
+		adminLookup: cfg.NewLimiter(60, time.Minute),
 
 		oauthIP:         cfg.NewLimiter(40, 15*time.Minute),
 		oauthExchangeIP: cfg.NewLimiter(10, 15*time.Minute),
@@ -238,6 +241,8 @@ func (a *Authenticator) Resolve(w http.ResponseWriter, r *http.Request) (Caller,
 		e = errAddress(p.refusedIP)
 	case e == nil && p.needsMFA:
 		e = errOrgMFA()
+	case e == nil && p.suspended:
+		e = errSuspended()
 	case e == nil:
 		return Caller{s: a.s, UserID: p.UserID, OrgID: p.OrgID, Role: p.Role, Verified: p.Verified, p: p}, AuthOK
 	case e.Status == http.StatusServiceUnavailable:

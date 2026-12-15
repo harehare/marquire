@@ -62,7 +62,7 @@ func list[T any](s *Store, ctx context.Context, q string, args []any, size int, 
 
 // Users
 
-const userCols = `id, email, password_hash, email_verified_at, mfa_secret, mfa_enabled_at, mfa_last_step, created_at, no_password`
+const userCols = `id, email, password_hash, email_verified_at, mfa_secret, mfa_enabled_at, mfa_last_step, created_at, no_password, suspended`
 
 func scanUser(r scanner) (store.User, error) {
 	var u store.User
@@ -70,7 +70,7 @@ func scanUser(r scanner) (store.User, error) {
 	var secret sql.NullString
 
 	var created int64
-	if err := r.Scan(&u.ID, &u.Email, &u.PasswordHash, &verified, &secret, &mfaOn, &u.MFALastStep, &created, &u.NoPassword); err != nil {
+	if err := r.Scan(&u.ID, &u.Email, &u.PasswordHash, &verified, &secret, &mfaOn, &u.MFALastStep, &created, &u.NoPassword, &u.Suspended); err != nil {
 		return u, notFound(err)
 	}
 	u.EmailVerifiedAt, u.MFAEnabledAt, u.MFASecret, u.CreatedAt = ptrTime(verified), ptrTime(mfaOn), secret.String, fromMicros(created)
@@ -91,6 +91,10 @@ func (s *Store) GetUser(ctx context.Context, id string) (store.User, error) {
 
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (store.User, error) {
 	return scanUser(s.queryRow(ctx, `SELECT `+userCols+` FROM users WHERE email = ?`, email))
+}
+
+func (s *Store) SetUserSuspended(ctx context.Context, userID string, suspended bool) error {
+	return s.one(ctx, `UPDATE users SET suspended = ? WHERE id = ?`, suspended, userID)
 }
 
 func (s *Store) MarkEmailVerified(ctx context.Context, userID string, at time.Time) error {
@@ -249,7 +253,7 @@ func (s *Store) GetOrg(ctx context.Context, id ids.OrgID) (store.Org, error) {
 	var o store.Org
 	var created int64
 	var cidrs string
-	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA)
+	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa, suspended FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA, &o.Suspended)
 	o.CreatedAt = fromMicros(created)
 	if cidrs != "" {
 		o.AllowedCIDRs = strings.Split(cidrs, ",")

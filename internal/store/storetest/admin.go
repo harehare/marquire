@@ -76,6 +76,65 @@ func adminCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("%+v", got)
 			}
 			is(t, s.SetOrgPlan(ctx, "nope", "pro"), store.ErrNotFound)
+
+			if err := s.SetOrgSuspended(ctx, b.ID, true); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetOrg(ctx, b.ID); !got.Suspended {
+				t.Fatalf("not suspended: %+v", got)
+			}
+
+			all, _, _ := s.ListOrgs(ctx, store.Page{Size: 10})
+			n := 0
+
+			for _, o := range all {
+				if o.Suspended {
+					n++
+				}
+			}
+
+			if n != 1 {
+				t.Fatalf("one organization is suspended, the list says %d: %+v", n, all)
+			}
+
+			if err := s.SetOrgSuspended(ctx, b.ID, false); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetOrg(ctx, b.ID); got.Suspended {
+				t.Fatalf("still suspended: %+v", got)
+			}
+			is(t, s.SetOrgSuspended(ctx, "nope", true), store.ErrNotFound)
+		},
+		"a user can be suspended and restored": func(t *testing.T, s store.Store) {
+			u := newUser(t, s, "a@example.com")
+			other := newUser(t, s, "b@example.com")
+
+			if err := s.SetUserSuspended(ctx, u.ID, true); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetUser(ctx, u.ID); !got.Suspended {
+				t.Fatalf("not suspended: %+v", got)
+			}
+
+			if got, _ := s.GetUserByEmail(ctx, "a@example.com"); !got.Suspended {
+				t.Fatalf("not suspended by email: %+v", got)
+			}
+
+			if got, _ := s.GetUser(ctx, other.ID); got.Suspended {
+				t.Fatalf("the other user is suspended: %+v", got)
+			}
+
+			if err := s.SetUserSuspended(ctx, u.ID, false); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetUser(ctx, u.ID); got.Suspended {
+				t.Fatalf("still suspended: %+v", got)
+			}
+			is(t, s.SetUserSuspended(ctx, "nope", true), store.ErrNotFound)
 		},
 		"operations can be listed by state across organizations": func(t *testing.T, s store.Store) {
 			a, _ := newOrg(t, s, "aa")

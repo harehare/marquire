@@ -63,9 +63,34 @@ func (p *principal) refused(method, path string) *Error {
 		return errAddress(p.refusedIP)
 	case p.needsMFA && !allowedElsewhere(p, method, path) && !setsUpMFA(p, method, path):
 		return errOrgMFA()
+	case p.suspended && !allowedElsewhere(p, method, path) && !mayLookAndDelete(p, method, path):
+		return errSuspended()
 	}
 
 	return nil
+}
+
+func errUserSuspended() *Error {
+	return newError(http.StatusForbidden, problem.UserSuspended, "Forbidden", "this account has been suspended. Contact the service operator")
+}
+
+func errSuspended() *Error {
+	return newError(http.StatusForbidden, problem.OrgSuspended, "Forbidden", "this organization has been suspended; its data is closed, and signing in, looking around and deleting are still open. Contact the service operator")
+}
+
+// mayLookAndDelete is what someone signed in to a suspended organization may still do: read
+// everything but the contents of backups, and delete.
+func mayLookAndDelete(p *principal, method, path string) bool {
+	if p.Kind != store.TokenSession {
+		return false
+	}
+
+	switch {
+	case path == "/backups/{id}/export" || path == "/backups/{id}/download":
+		return false
+	}
+
+	return method == http.MethodGet || method == http.MethodDelete
 }
 
 func setsUpMFA(p *principal, method, path string) bool {
