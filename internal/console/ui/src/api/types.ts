@@ -82,7 +82,7 @@ export interface AdminOverview {
   users: number; orgs: number; running_instances: number; deliveries_waiting: number; deliveries_failed: number;
   databases: Record<string, number>; operations: Record<string, number>;
 }
-export interface AdminOrg { id: string; name: string; plan: string; databases: number; members: number; queries_this_month: number; create_time: string }
+export interface AdminOrg { id: string; name: string; plan: string; databases: number; members: number; queries_this_month: number; storage_bytes: number; max_storage_bytes: number; create_time: string }
 export interface AdminOperation { org_id: string; operation: { create_time: string; type: string; target: string; state: string; attempt?: number } }
 
 export interface ImportResult {

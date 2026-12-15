@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
 	"sync"
 	"time"
 
@@ -89,7 +90,13 @@ func (s *Server) adminOrg(ctx context.Context, o store.Org, queries map[ids.OrgI
 		return gen.AdminOrg{}, err
 	}
 
-	return gen.AdminOrg{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Databases: dbs, Members: members, QueriesThisMonth: queries[o.ID], CreateTime: o.CreatedAt}, nil
+	stored, err := s.cfg.Store.StorageUsed(ctx, o.ID)
+	if err != nil {
+		return gen.AdminOrg{}, err
+	}
+
+	return gen.AdminOrg{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Databases: dbs, Members: members, QueriesThisMonth: queries[o.ID],
+		StorageBytes: stored, MaxStorageBytes: plan.For(o.Plan).MaxStorageBytes, CreateTime: o.CreatedAt}, nil
 }
 
 func (s *Server) monthQueries(ctx context.Context) (map[ids.OrgID]int64, error) {

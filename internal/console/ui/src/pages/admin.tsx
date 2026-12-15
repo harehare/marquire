@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import type { AdminAgent, AdminOperation, AdminOrg, AdminOverview, List } from "../api/types";
 import { useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Table, useTitle } from "../components/ui";
-import { fmt } from "../lib/format";
+import { fmt, human } from "../lib/format";
 import { useAction } from "../lib/hooks";
 
 const by = (m: Record<string, number>) => Object.entries(m).map(([k, v]) => `${v} ${k}`).join(", ") || "none";
@@ -89,7 +89,7 @@ export function AdminPage() {
       <Agents list={agents.data.items} />
       <h2>Organizations</h2>
       <div className="card">
-        <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Created"]}>
+        <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Storage", "Created"]}>
           {orgs.data.items.map((o) => (
             <tr key={o.id}>
               <td>{o.name}</td>
@@ -103,7 +103,9 @@ export function AdminPage() {
                   {["free", "pro"].map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </td>
-              <td>{String(o.databases)}</td><td>{String(o.members)}</td><td>{String(o.queries_this_month)}</td><td>{fmt(o.create_time)}</td>
+              <td>{String(o.databases)}</td><td>{String(o.members)}</td><td>{String(o.queries_this_month)}</td>
+              <td title={`${Math.round((o.storage_bytes / o.max_storage_bytes) * 100)}% of the ${o.plan} plan`}>{human(o.storage_bytes)} / {human(o.max_storage_bytes)}</td>
+              <td>{fmt(o.create_time)}</td>
             </tr>
           ))}
         </Table>

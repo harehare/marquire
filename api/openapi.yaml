@@ -1046,7 +1046,7 @@ components:
         deliveries_failed: {type: integer, format: int64}
     AdminOrg:
       type: object
-      required: [id, name, plan, databases, members, queries_this_month, create_time]
+      required: [id, name, plan, databases, members, queries_this_month, storage_bytes, max_storage_bytes, create_time]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
@@ -1054,6 +1054,8 @@ components:
         databases: {type: integer, format: int64}
         members: {type: integer}
         queries_this_month: {type: integer, format: int64}
+        storage_bytes: {type: integer, format: int64, description: 'Databases as last measured, plus backups'}
+        max_storage_bytes: {type: integer, format: int64, description: "The plan's storage limit"}
         create_time: {type: string, format: date-time}
     AdminOrgPatch:
       type: object
