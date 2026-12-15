@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api/client";
-import type { AdminAgent, AdminOperation, AdminOrg, AdminOverview, List } from "../api/types";
+import type { AdminAgent, AdminOperation, AdminOrg, AdminOverview, AdminUser, List } from "../api/types";
 import { useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Table, useTitle } from "../components/ui";
 import { fmt, human } from "../lib/format";
@@ -34,6 +35,62 @@ function Operations({ title, list }: { title: string; list: List<AdminOperation>
 }
 
 const gib = (n?: number) => (n === undefined ? "unknown" : (n / 2 ** 30).toFixed(1) + " GiB");
+
+function Users() {
+  const run = useAction();
+  const ask = useConfirm();
+  const [email, setEmail] = useState("");
+  const [found, setFound] = useState<AdminUser | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  const look = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setMissing(false);
+
+    try {
+      setFound(await api<AdminUser>("GET", "/admin/users?email=" + encodeURIComponent(email.trim())));
+    } catch {
+      setFound(null);
+      setMissing(true);
+    }
+  };
+
+  const toggle = async (u: AdminUser) => {
+    const suspended = !u.suspended;
+    const text = suspended
+      ? `${u.email} can no longer sign in, and every token of theirs stops working in every organization. Their organizations stay as they are.`
+      : `${u.email} can sign in again.`;
+
+    if (!(await ask(suspended ? "Suspend user?" : "Lift the suspension?", text, suspended ? "Suspend" : "Lift"))) return;
+    await run(async () => { setFound(await api<AdminUser>("PATCH", `/admin/users/${u.id}`, { suspended })); }, suspended ? `${u.email} is suspended.` : `${u.email} can sign in again.`);
+  };
+
+  return (
+    <div>
+      <h2>Users</h2>
+      <div className="card">
+        <form className="row" onSubmit={(ev) => void look(ev)}>
+          <label>Email<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="someone@example.com" /></label>
+          <button className="secondary" type="submit">Find</button>
+        </form>
+        {missing && <p className="muted">No user has that address.</p>}
+        {found && (
+          <Table head={["Email", "Verified", "Created", "Status"]}>
+            <tr>
+              <td>{found.email}</td>
+              <td>{found.email_verified ? "yes" : "no"}</td>
+              <td>{fmt(found.create_time)}</td>
+              <td>
+                {found.suspended && <Badge state="failed">suspended</Badge>}{" "}
+                <button className="secondary" onClick={() => void toggle(found)}>{found.suspended ? "Lift" : "Suspend"}</button>
+              </td>
+            </tr>
+          </Table>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function Agents({ list }: { list: AdminAgent[] }) {
   return (
@@ -89,7 +146,7 @@ export function AdminPage() {
       <Agents list={agents.data.items} />
       <h2>Organizations</h2>
       <div className="card">
-        <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Storage", "Created"]}>
+        <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Storage", "Created", "Status"]}>
           {orgs.data.items.map((o) => (
             <tr key={o.id}>
               <td>{o.name}</td>
@@ -106,10 +163,23 @@ export function AdminPage() {
               <td>{String(o.databases)}</td><td>{String(o.members)}</td><td>{String(o.queries_this_month)}</td>
               <td title={`${Math.round((o.storage_bytes / o.max_storage_bytes) * 100)}% of the ${o.plan} plan`}>{human(o.storage_bytes)} / {human(o.max_storage_bytes)}</td>
               <td>{fmt(o.create_time)}</td>
+              <td>
+                {o.suspended && <Badge state="failed">suspended</Badge>}{" "}
+                <button className="secondary" onClick={async () => {
+                  const suspended = !o.suspended;
+                  const text = suspended
+                    ? `${o.name} can no longer add or change anything, and its API tokens stop working. Its members can still sign in, look around and delete. The organization sees this in its activity log.`
+                    : `${o.name} gets its data back. The organization sees this in its activity log.`;
+
+                  if (!(await ask(suspended ? "Suspend organization?" : "Lift the suspension?", text, suspended ? "Suspend" : "Lift"))) return;
+                  await run(() => api("PATCH", `/admin/orgs/${o.id}`, { suspended }), suspended ? `${o.name} is suspended.` : `${o.name} is open again.`);
+                }}>{o.suspended ? "Lift" : "Suspend"}</button>
+              </td>
             </tr>
           ))}
         </Table>
       </div>
+      <Users />
       <Operations title="Failed operations" list={failed.data} />
       <Operations title="Waiting operations" list={waiting.data} />
       <p className="muted"><Link to="/status">Public status page</Link></p>

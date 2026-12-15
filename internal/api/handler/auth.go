@@ -30,6 +30,8 @@ type principal struct {
 	refusedIP string
 	// needsMFA is set when the organization requires a second factor the user has not set up.
 	needsMFA bool
+	// suspended is set when a platform administrator has suspended the organization.
+	suspended bool
 	// cidrs is the organization's allowlist.
 	cidrs []string
 	// dbs is the set of databases a limited token may use; nil means every database of the org.
@@ -245,6 +247,10 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		return nil, s.notFoundOr(ctx, err)
 	}
 
+	if user.Suspended {
+		return nil, errUserSuspended()
+	}
+
 	m, err := s.cfg.Store.GetMembership(ctx, t.OrgID, t.UserID)
 	if err != nil {
 		return nil, s.notFoundOr(ctx, err)
@@ -270,6 +276,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		p.refusedIP = ip
 	}
 	p.needsMFA = org.RequireMFA && user.MFAEnabledAt == nil
+	p.suspended = org.Suspended
 	for _, sc := range t.Scopes {
 		if allowed[sc] {
 			p.scopes[sc] = true

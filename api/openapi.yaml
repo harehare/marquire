@@ -219,10 +219,29 @@ paths:
     patch:
       operationId: updateAdminOrg
       tags: [admin]
-      summary: Change an organization's plan. Recorded in that organization's audit log
+      summary: Change an organization's plan, or suspend it or lift that. Recorded in that organization's audit log
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrgPatch'}}}}
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrg'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /admin/users:
+    get:
+      operationId: findAdminUser
+      tags: [admin]
+      summary: Look a user up by email address. Platform administrators with MFA only
+      parameters: [{name: email, in: query, required: true, schema: {type: string, maxLength: 254}}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminUser'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /admin/users/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    patch:
+      operationId: updateAdminUser
+      tags: [admin]
+      summary: Suspend a user or lift that. Recorded in the audit log of the administrator's organization
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AdminUserPatch'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminUser'}}}}
         default: {$ref: '#/components/responses/Problem'}
   /admin/agents:
     get:
@@ -963,6 +982,7 @@ components:
         name: {$ref: '#/components/schemas/Slug'}
         plan: {$ref: '#/components/schemas/Plan'}
         role: {$ref: '#/components/schemas/Role'}
+        suspended: {type: boolean, description: 'A platform administrator has suspended the organization'}
         limits: {$ref: '#/components/schemas/Limits'}
         usage: {$ref: '#/components/schemas/Usage'}
         create_time: {type: string, format: date-time}
@@ -1046,11 +1066,12 @@ components:
         deliveries_failed: {type: integer, format: int64}
     AdminOrg:
       type: object
-      required: [id, name, plan, databases, members, queries_this_month, storage_bytes, max_storage_bytes, create_time]
+      required: [id, name, plan, suspended, databases, members, queries_this_month, storage_bytes, max_storage_bytes, create_time]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
         plan: {type: string}
+        suspended: {type: boolean}
         databases: {type: integer, format: int64}
         members: {type: integer}
         queries_this_month: {type: integer, format: int64}
@@ -1059,9 +1080,24 @@ components:
         create_time: {type: string, format: date-time}
     AdminOrgPatch:
       type: object
-      required: [plan]
+      minProperties: 1
       properties:
         plan: {type: string, enum: [free, pro]}
+        suspended: {type: boolean, description: 'true closes the organization''s data to it; false lifts that'}
+    AdminUser:
+      type: object
+      required: [id, email, email_verified, suspended, create_time]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string}
+        email_verified: {type: boolean}
+        suspended: {type: boolean}
+        create_time: {type: string, format: date-time}
+    AdminUserPatch:
+      type: object
+      required: [suspended]
+      properties:
+        suspended: {type: boolean, description: 'true makes every token of the user stop working, in every organization; false lifts that'}
     AdminOrgList:
       type: object
       required: [items]

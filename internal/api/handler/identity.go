@@ -39,7 +39,7 @@ func toUser(u store.User) gen.User {
 
 func toOrg(o store.Org, role store.Role) gen.Org {
 	r := gen.Role(role)
-	return gen.Org{Id: string(o.ID), Name: o.Name, Plan: gen.Plan(o.Plan), Role: &r, CreateTime: o.CreatedAt}
+	return gen.Org{Id: string(o.ID), Name: o.Name, Plan: gen.Plan(o.Plan), Role: &r, Suspended: &o.Suspended, CreateTime: o.CreatedAt}
 }
 
 // orgDetail adds the plan's limits and the org's current usage.
@@ -229,6 +229,10 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 
 	if !auth.VerifyPassword(req.Body.Password, user.PasswordHash) {
 		return nil, fail(bad)
+	}
+
+	if user.Suspended {
+		return nil, errUserSuspended()
 	}
 
 	if user.MFAEnabledAt != nil {

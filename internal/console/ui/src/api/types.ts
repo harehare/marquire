@@ -4,7 +4,7 @@ export interface List<T> { items: T[] }
 
 export interface Limits { max_databases: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number }
 export interface OrgUsage { databases: number; members: number; tokens: number; queries_this_month: number; storage_bytes: number }
-export interface Org { id: string; name: string; plan: string; usage: OrgUsage; limits: Limits }
+export interface Org { id: string; name: string; plan: string; suspended?: boolean; usage: OrgUsage; limits: Limits }
 export interface OrgSummary { id: string; name: string; role: string }
 
 export interface Me {
@@ -82,7 +82,8 @@ export interface AdminOverview {
   users: number; orgs: number; running_instances: number; deliveries_waiting: number; deliveries_failed: number;
   databases: Record<string, number>; operations: Record<string, number>;
 }
-export interface AdminOrg { id: string; name: string; plan: string; databases: number; members: number; queries_this_month: number; storage_bytes: number; max_storage_bytes: number; create_time: string }
+export interface AdminUser { id: string; email: string; email_verified: boolean; suspended: boolean; create_time: string }
+export interface AdminOrg { id: string; name: string; plan: string; suspended: boolean; databases: number; members: number; queries_this_month: number; storage_bytes: number; max_storage_bytes: number; create_time: string }
 export interface AdminOperation { org_id: string; operation: { create_time: string; type: string; target: string; state: string; attempt?: number } }
 
 export interface ImportResult {

@@ -41,6 +41,7 @@ export function Shell() {
         <main ref={main} tabIndex={-1}>
           <Flash />
           <VerifyBanner me={me} />
+          <SuspendedBanner me={me} />
           <Outlet />
         </main>
         <SiteFooter />
@@ -132,6 +133,15 @@ function AccountMenu({ me }: { me: Me }) {
         <a className="menu-item narrow-only" role="menuitem" href="/api">API reference</a>
         <button className="menu-item" role="menuitem" type="button" onClick={() => void logout()}>Log out</button>
       </div>
+    </div>
+  );
+}
+
+function SuspendedBanner({ me }: { me: Me }) {
+  if (!me.org.suspended) return null;
+  return (
+    <div className="notice error" role="alert">
+      <p className="flush">{me.org.name} has been suspended. Its data is closed: you can look around and delete, but not add or change anything, and API tokens do not work. Contact the service operator.</p>
     </div>
   );
 }

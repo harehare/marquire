@@ -33,6 +33,8 @@ type User struct {
 	// NoPassword is true for a user who signed up with an identity provider and has not set a
 	// password. PasswordHash then holds a hash nobody can match.
 	NoPassword bool
+	// Suspended is set by a platform administrator: none of the user's tokens work, in any organization.
+	Suspended bool
 }
 
 // Identity links a user to a person at an identity provider.
@@ -53,6 +55,9 @@ type Org struct {
 	// RequireMFA closes the organization to members without multi-factor authentication.
 	RequireMFA   bool
 	AllowedCIDRs []string
+	// Suspended is set by a platform administrator: the organization's data is closed to it, and
+	// what is left is looking around and deleting.
+	Suspended bool
 }
 
 type Membership struct {
@@ -535,6 +540,8 @@ type Store interface {
 	CreateUser(ctx context.Context, u User) error
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
+	// SetUserSuspended suspends a user, or lifts the suspension.
+	SetUserSuspended(ctx context.Context, userID string, suspended bool) error
 	MarkEmailVerified(ctx context.Context, userID string, at time.Time) error
 	// SetPassword replaces the password hash, and clears NoPassword.
 	SetPassword(ctx context.Context, userID, hash string) error
@@ -762,6 +769,8 @@ type Store interface {
 	CountOrgDatabases(ctx context.Context, orgID ids.OrgID) (int64, error)
 	// SetOrgPlan changes an organization's plan.
 	SetOrgPlan(ctx context.Context, orgID ids.OrgID, plan string) error
+	// SetOrgSuspended suspends an organization, or lifts the suspension.
+	SetOrgSuspended(ctx context.Context, orgID ids.OrgID, suspended bool) error
 	// ListOperationsByState returns operations of any organization in a state, oldest first.
 	ListOperationsByState(ctx context.Context, state OperationState, p Page) ([]Operation, *Cursor, error)
 	// IsPlatformAdmin and SetPlatformAdmin (by email) manage who operates the service.

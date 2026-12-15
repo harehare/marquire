@@ -3,12 +3,14 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/harehare/marquire/internal/ids"
-	"github.com/harehare/marquire/internal/plan"
+	"net/http"
 	"sync"
 	"time"
 
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
+	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -17,6 +19,12 @@ import (
 // not advertise itself; an administrator without MFA is told why.
 func (s *Server) needAdmin(ctx context.Context) (*principal, error) {
 	p, err := need(ctx, gen.OrgAdmin)
+
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden {
+		return nil, errNotFound("endpoint")
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +103,7 @@ func (s *Server) adminOrg(ctx context.Context, o store.Org, queries map[ids.OrgI
 		return gen.AdminOrg{}, err
 	}
 
-	return gen.AdminOrg{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Databases: dbs, Members: members, QueriesThisMonth: queries[o.ID],
+	return gen.AdminOrg{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Suspended: o.Suspended, Databases: dbs, Members: members, QueriesThisMonth: queries[o.ID],
 		StorageBytes: stored, MaxStorageBytes: plan.For(o.Plan).MaxStorageBytes, CreateTime: o.CreatedAt}, nil
 }
 
@@ -148,7 +156,6 @@ func (s *Server) UpdateAdminOrg(ctx context.Context, req gen.UpdateAdminOrgReque
 	if err != nil {
 		return nil, err
 	}
-	newPlan := string(req.Body.Plan)
 	var org store.Org
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
@@ -161,13 +168,37 @@ func (s *Server) UpdateAdminOrg(ctx context.Context, req gen.UpdateAdminOrgReque
 			return err
 		}
 
-		if err := tx.SetOrgPlan(ctx, o.ID, newPlan); err != nil {
-			return err
-		}
 		org = o
-		org.Plan = newPlan
-		// The change is visible to the organization, with who made it.
-		return s.audit(ctx, tx, o.ID, p.UserID, store.AuditOrgPlanChange, o.ID.Resource(), o.Plan+" -> "+newPlan+" (platform administrator)")
+		// Each change is visible to the organization, with who made it.
+		if req.Body.Plan != nil && string(*req.Body.Plan) != o.Plan {
+			newPlan := string(*req.Body.Plan)
+			if err := tx.SetOrgPlan(ctx, o.ID, newPlan); err != nil {
+				return err
+			}
+
+			if err := s.audit(ctx, tx, o.ID, p.UserID, store.AuditOrgPlanChange, o.ID.Resource(), o.Plan+" -> "+newPlan+" (platform administrator)"); err != nil {
+				return err
+			}
+			org.Plan = newPlan
+		}
+
+		if req.Body.Suspended != nil && *req.Body.Suspended != o.Suspended {
+			action := store.AuditOrgResume
+			if *req.Body.Suspended {
+				action = store.AuditOrgSuspend
+			}
+
+			if err := tx.SetOrgSuspended(ctx, o.ID, *req.Body.Suspended); err != nil {
+				return err
+			}
+
+			if err := s.audit(ctx, tx, o.ID, p.UserID, action, o.ID.Resource(), "platform administrator"); err != nil {
+				return err
+			}
+			org.Suspended = *req.Body.Suspended
+		}
+
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -311,4 +342,87 @@ func (s *Server) computeStatus(ctx context.Context, now time.Time) gen.ServiceSt
 	}
 
 	return out
+}
+
+func toAdminUser(u store.User) gen.AdminUser {
+	return gen.AdminUser{Id: u.ID, Email: u.Email, EmailVerified: u.EmailVerifiedAt != nil, Suspended: u.Suspended, CreateTime: u.CreatedAt}
+}
+
+func (s *Server) FindAdminUser(ctx context.Context, req gen.FindAdminUserRequestObject) (gen.FindAdminUserResponseObject, error) {
+	p, err := s.needAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if ok, wait := s.lim.adminLookup.Allow(p.UserID); !ok {
+		return nil, errTooMany(wait)
+	}
+	s.lim.adminLookup.Fail(p.UserID) // every lookup counts, found or not
+
+	email, err := normalizeEmail(req.Params.Email)
+	if err != nil {
+		return nil, err
+	}
+
+	u, err := s.cfg.Store.GetUserByEmail(ctx, email)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errNotFound("user")
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	// Looking someone up is itself recorded, in the administrator's own organization.
+	if err := s.audit(ctx, s.cfg.Store, p.OrgID, p.UserID, store.AuditAdminUserLookup, "users/"+u.ID, ""); err != nil {
+		return nil, err
+	}
+
+	return gen.FindAdminUser200JSONResponse(toAdminUser(u)), nil
+}
+
+func (s *Server) UpdateAdminUser(ctx context.Context, req gen.UpdateAdminUserRequestObject) (gen.UpdateAdminUserResponseObject, error) {
+	p, err := s.needAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if req.Id == p.UserID {
+		return nil, newError(http.StatusConflict, problem.Conflict, "Conflict", "you cannot suspend yourself")
+	}
+
+	var user store.User
+
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		u, err := tx.GetUser(ctx, req.Id)
+		if errors.Is(err, store.ErrNotFound) {
+			return errNotFound("user")
+		}
+
+		if err != nil {
+			return err
+		}
+		user = u
+
+		if req.Body.Suspended == u.Suspended {
+			return nil
+		}
+
+		action := store.AuditUserResume
+		if req.Body.Suspended {
+			action = store.AuditUserSuspend
+		}
+
+		if err := tx.SetUserSuspended(ctx, u.ID, req.Body.Suspended); err != nil {
+			return err
+		}
+		user.Suspended = req.Body.Suspended
+
+		return s.audit(ctx, tx, p.OrgID, p.UserID, action, "users/"+u.ID, u.Email)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.UpdateAdminUser200JSONResponse(toAdminUser(user)), nil
 }

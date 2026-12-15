@@ -30,6 +30,7 @@ import (
 type env struct {
 	t     *testing.T
 	h     http.Handler
+	authn *handler.Authenticator
 	store store.Store
 	mail  *mail.Recorder
 	clock *atomic.Int64
@@ -60,7 +61,7 @@ func newEnv(t *testing.T, mut ...func(*handler.Config)) *env {
 		m(&cfg)
 	}
 
-	h, err := handler.New(cfg)
+	h, authn, err := handler.NewWithAuth(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func newEnv(t *testing.T, mut ...func(*handler.Config)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, h: h, store: st, mail: rec, clock: clock, ip: "192.0.2.1:4000"}
+	e := &env{t: t, h: h, authn: authn, store: st, mail: rec, clock: clock, ip: "192.0.2.1:4000"}
 	e.route = func(r *http.Request) (*openapi3filter.RequestValidationInput, error) {
 		route, params, err := router.FindRoute(r)
 		if err != nil {
