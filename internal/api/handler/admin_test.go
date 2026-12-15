@@ -81,7 +81,7 @@ func TestAdminOverviewOrgsAndPlanChange(t *testing.T) {
 		}
 	}
 
-	if len(list.Items) != 2 || mine == nil || mine.Databases != 1 || mine.Members != 1 || mine.Plan != "free" {
+	if len(list.Items) != 2 || mine == nil || mine.Databases != 1 || mine.Members != 1 || mine.Plan != "free" || mine.StorageBytes != 0 || mine.MaxStorageBytes != 100_000_000 {
 		t.Fatalf("%+v", list)
 	}
 
@@ -89,7 +89,7 @@ func TestAdminOverviewOrgsAndPlanChange(t *testing.T) {
 	r := e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]string{"plan": "pro"})
 	r.decode(t, &upd)
 
-	if r.Status != 200 || upd.Plan != "pro" {
+	if r.Status != 200 || upd.Plan != "pro" || upd.MaxStorageBytes != 10_000_000_000 {
 		t.Fatalf("%d %s", r.Status, r.Body)
 	}
 	// The customer sees the change and who is behind it in their own audit log.
