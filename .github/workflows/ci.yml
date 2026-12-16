@@ -55,7 +55,7 @@ jobs:
       - run: go vet ./...
       # The release that has what Marquire needs is not out yet, so build mq-db from source.
       - name: Build mq-db
-        run: cargo install --git https://github.com/harehare/mq-db --rev 8865d8625ec61ce5eddfd1e7f36be7d1de4bd147 --locked
+        run: cargo install --git https://github.com/harehare/mq-db --rev 8865d8625ec61ce5eddfd1e7f36be7d1de4bd147 --locked mq-db
       # Elsewhere these skip on a kernel without Landlock; here that must not pass unnoticed.
       - name: Sandbox tests run
         run: |
