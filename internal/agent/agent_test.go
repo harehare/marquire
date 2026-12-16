@@ -25,6 +25,7 @@ import (
 	"github.com/harehare/marquire/internal/agentapi"
 	"github.com/harehare/marquire/internal/datakey"
 	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 	_ "github.com/harehare/marquire/internal/store/sqlstore"
 )
@@ -96,7 +97,11 @@ func newRig(t *testing.T, id string, bins map[string]string) *rig {
 
 func (r *rig) start(id string, bins map[string]string) {
 	r.ctx, r.stop = context.WithCancel(context.Background())
-	r.agent = agent.New(agent.Config{ID: id, Dir: r.dir, Control: &agentapi.Client{Base: r.srv.URL, Token: token},
+	sandboxed, err := sandbox.Enabled(false, slog.New(slog.DiscardHandler))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.agent = agent.New(agent.Config{Sandbox: sandboxed, ID: id, Dir: r.dir, Control: &agentapi.Client{Base: r.srv.URL, Token: token},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Binaries: bins, MaxDatabases: r.max, Data: r.data,
 		Wait: 200 * time.Millisecond, StartTimeout: 5 * time.Second, StopTimeout: 3 * time.Second, ArchiveEvery: 50 * time.Millisecond, MeasureEvery: cmp.Or(r.measureEvery, 50*time.Millisecond), RestartBackoff: 50 * time.Millisecond, ControlBackoff: 20 * time.Millisecond, ControlBackoffMax: 100 * time.Millisecond})
 

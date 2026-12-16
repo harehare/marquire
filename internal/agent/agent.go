@@ -56,6 +56,9 @@ type Config struct {
 	// ArchiveEvery is how often the write-ahead log of each database is copied into its backups,
 	// so a restore can reach a time after the backup. Default 1m; negative turns it off.
 	ArchiveEvery time.Duration
+	// Sandbox confines every mq-db that touches a database to that database's files (see package
+	// sandbox). The host must support it.
+	Sandbox bool
 	// Remote, if set, is where finished backups are also copied, off this host.
 	Remote backupstore.Store
 	// MeasureEvery is how often a running database's size is read and reported. Default 1m; negative turns it off.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -131,7 +132,7 @@ func (a *Agent) rebuild(ctx context.Context, bin string, in agentapi.Instance) e
 		return err
 	}
 
-	if out, err := a.mqdb(ctx, bin, dir, "restore", "--from", a.backupDir(in.ID, name), "--output", storePath); err != nil {
+	if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{a.backupDir(in.ID, name)}}, bin, dir, "restore", "--from", a.backupDir(in.ID, name), "--output", storePath); err != nil {
 		_ = os.Remove(storePath)
 		return fmt.Errorf("mq-db restore: %s", out)
 	}

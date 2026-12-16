@@ -10,13 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -167,7 +167,7 @@ func (a *Agent) backup(ctx context.Context, bin string, op agentapi.Op) agentapi
 		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
 	}
 
-	if out, err := a.mqdb(ctx, bin, a.instDir(op.DatabaseID), "backup", "--db", storePath, "--to", dir); err != nil {
+	if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{filepath.Dir(dir)}}, bin, a.instDir(op.DatabaseID), "backup", "--db", storePath, "--to", dir); err != nil {
 		_ = os.RemoveAll(dir)
 		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "mq-db backup: " + out}
 	}
@@ -217,7 +217,7 @@ func (a *Agent) restore(ctx context.Context, bin string, op agentapi.Op) agentap
 		args = append(args, "--to-time", op.ToTime)
 	}
 	a.archiveMu.Lock() // the log must not grow while it is read
-	out, err := a.mqdb(ctx, bin, dst, args...)
+	out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{src}}, bin, dst, args...)
 	a.archiveMu.Unlock()
 
 	if err != nil {
@@ -238,7 +238,7 @@ func (a *Agent) restore(ctx context.Context, bin string, op agentapi.Op) agentap
 // enableWAL turns on the write-ahead log of a store nobody has open, so later backups can be
 // restored to a point in time.
 func (a *Agent) enableWAL(ctx context.Context, bin, dir string) error {
-	out, err := a.mqdb(ctx, bin, dir, "wal", "enable", "--db", filepath.Join(dir, "store.mq-db"))
+	out, err := a.mqdb(ctx, sandbox.Paths{}, bin, dir, "wal", "enable", "--db", filepath.Join(dir, "store.mq-db"))
 	if err != nil {
 		return fmt.Errorf("%s", out)
 	}
@@ -247,8 +247,13 @@ func (a *Agent) enableWAL(ctx context.Context, bin, dir string) error {
 }
 
 // mqdb runs one mq-db command in dir and returns its output, trimmed to the tail on failure.
-func (a *Agent) mqdb(ctx context.Context, bin, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
+// It runs in dir, which it may write, along with whatever grant names.
+func (a *Agent) mqdb(ctx context.Context, grant sandbox.Paths, bin, dir string, args ...string) (string, error) {
+	grant.Write = append(grant.Write, dir)
+	cmd, err := a.command(ctx, grant, bin, args...)
+	if err != nil {
+		return err.Error(), err
+	}
 	cmd.Dir, cmd.Env = dir, minimalEnv(dir)
 	out, err := cmd.CombinedOutput()
 
@@ -363,7 +368,7 @@ func (a *Agent) archive(ctx context.Context, bin, storePath, dir string) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	out, err := a.mqdb(ctx, bin, filepath.Dir(storePath), "wal", "archive", "--db", storePath, "--to", dir)
+	out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{dir}}, bin, filepath.Dir(storePath), "wal", "archive", "--db", storePath, "--to", dir)
 	switch {
 	case err == nil:
 		delete(a.warned, dir)

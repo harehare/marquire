@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/sandbox"
 )
 
 // proc is one running mq-db.
@@ -96,6 +97,15 @@ func (r *ring) String() string {
 	return s
 }
 
+// command prepares one run of mq-db that may reach only what grant names.
+func (a *Agent) command(ctx context.Context, grant sandbox.Paths, bin string, args ...string) (*exec.Cmd, error) {
+	if !a.Sandbox {
+		return exec.CommandContext(ctx, bin, args...), nil
+	}
+
+	return sandbox.Command(ctx, grant, bin, args...)
+}
+
 // minimalEnv is all a child gets: not the agent's environment, which holds the agent token.
 func minimalEnv(home string) []string {
 	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
@@ -133,7 +143,15 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		args = append(args, "--rate-limit", strconv.Itoa(*in.Config.RateLimitRPS))
 	}
 	out := &ring{secrets: secrets(in)}
-	cmd := exec.Command(bin, args...)
+	grant := sandbox.Paths{Write: []string{dir}}
+	if a.Data.secure() {
+		grant.Read = []string{a.Data.CertFile, a.Data.KeyFile}
+	}
+	// The context does not stop it: terminate does, in order.
+	cmd, err := a.command(context.Background(), grant, bin, args...)
+	if err != nil {
+		return nil, err
+	}
 	// Documents have paths a tenant chose, and mq-db 0.4 releases can read files at those paths
 	// (its /mq endpoint, which the gateway does not expose). It runs in an empty directory so that
 	// nothing on the host is reachable that way.

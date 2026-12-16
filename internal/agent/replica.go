@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/harehare/marquire/internal/sandbox"
 )
 
 const (
@@ -232,7 +234,7 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 			return err
 		}
 
-		if out, err := a.mqdb(ctx, bin, a.instDir(databaseID), "backup", "--db", storePath, "--to", dir); err != nil {
+		if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{filepath.Dir(dir)}}, bin, a.instDir(databaseID), "backup", "--db", storePath, "--to", dir); err != nil {
 			_ = os.RemoveAll(dir)
 			return fmt.Errorf("mq-db backup: %s", out)
 		}
@@ -243,7 +245,7 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 		current = dir
 	} else {
 		a.archiveMu.Lock()
-		out, err := a.mqdb(ctx, bin, a.instDir(databaseID), "wal", "archive", "--db", storePath, "--to", current)
+		out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{current}}, bin, a.instDir(databaseID), "wal", "archive", "--db", storePath, "--to", current)
 		a.archiveMu.Unlock()
 
 		if err != nil {
