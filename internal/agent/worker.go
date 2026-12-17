@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/cgroup"
 	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 	"github.com/harehare/marquire/internal/telemetry"
@@ -269,6 +270,10 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		}
 
 		if w.proc != nil {
+			// Not a reason to restart: the process is given its new limits where it runs.
+			if err := w.proc.group.Update(limitsOf(in)); err != nil {
+				w.log().Warn("cannot change the limits of a database", "error", err)
+			}
 			w.report(ctx, in, store.PhaseRunning, w.proc.addr, "") // same spec: only the generation moved
 			return nil, false
 		}
@@ -359,11 +364,11 @@ func (a *Agent) initStore(ctx context.Context, bin, dir string) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd, release, err := a.command(ctx, sandbox.Paths{Write: []string{dir}}, bin, "index", "-o", storePath, "empty")
+	cmd, group, err := a.command(ctx, sandbox.Paths{Write: []string{dir}}, cgroup.Limits{}, bin, "index", "-o", storePath, "empty")
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer group.Release()
 	cmd.Dir = dir
 
 	cmd.Env = minimalEnv(dir)

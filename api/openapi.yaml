@@ -219,7 +219,7 @@ paths:
     patch:
       operationId: updateAdminOrg
       tags: [admin]
-      summary: Change an organization's plan, or suspend it or lift that. Recorded in that organization's audit log
+      summary: Change an organization's plan or its own limits, or suspend it or lift that. Recorded in that organization's audit log
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrgPatch'}}}}
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminOrg'}}}}
@@ -242,6 +242,14 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AdminUserPatch'}}}}
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminUser'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /admin/plans:
+    get:
+      operationId: listAdminPlans
+      tags: [admin]
+      summary: The plans of this service, from its plans file. Platform administrators with MFA only
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPlanList'}}}}
         default: {$ref: '#/components/responses/Problem'}
   /admin/agents:
     get:
@@ -914,7 +922,7 @@ components:
       enum: [owner, admin, member]
     Plan:
       type: string
-      enum: [free, pro]
+      description: 'A plan of the service''s plans file; free and pro unless it says otherwise'
     Limits:
       type: object
       required: [max_databases, max_backups_per_database, max_tokens, max_members, max_queries_per_month, max_storage_bytes]
@@ -925,6 +933,20 @@ components:
         max_members: {type: integer}
         max_queries_per_month: {type: integer, format: int64}
         max_storage_bytes: {type: integer, format: int64, description: 'Databases and backups together'}
+        db_memory_bytes: {type: integer, format: int64, description: 'Memory each database may use while it runs; 0 leaves it to the host'}
+        db_cpus: {type: number, format: double, description: 'CPU cores each database may use; 0 leaves it to the host'}
+    LimitOverrides:
+      type: object
+      description: 'Limits set for one organization, over its plan''s. A field that is left out keeps the plan''s'
+      properties:
+        max_databases: {type: integer, minimum: 0}
+        max_backups_per_database: {type: integer, minimum: 0}
+        max_tokens: {type: integer, minimum: 0}
+        max_members: {type: integer, minimum: 0}
+        max_queries_per_month: {type: integer, format: int64, minimum: 0}
+        max_storage_bytes: {type: integer, format: int64, minimum: 0}
+        db_memory_bytes: {type: integer, format: int64, minimum: 0, description: 'At least 64 MiB; 0 leaves it to the host'}
+        db_cpus: {type: number, format: double, minimum: 0, maximum: 256, description: 'At least 0.1; 0 leaves it to the host'}
     UsageAmounts:
       type: object
       required: [queries, errors, bytes_out, running_seconds]
@@ -1066,7 +1088,7 @@ components:
         deliveries_failed: {type: integer, format: int64}
     AdminOrg:
       type: object
-      required: [id, name, plan, suspended, databases, members, queries_this_month, storage_bytes, max_storage_bytes, create_time]
+      required: [id, name, plan, suspended, databases, members, queries_this_month, storage_bytes, max_storage_bytes, limits, limit_overrides, create_time]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
@@ -1076,13 +1098,16 @@ components:
         members: {type: integer}
         queries_this_month: {type: integer, format: int64}
         storage_bytes: {type: integer, format: int64, description: 'Databases as last measured, plus backups'}
-        max_storage_bytes: {type: integer, format: int64, description: "The plan's storage limit"}
+        max_storage_bytes: {type: integer, format: int64, description: "The organization's storage limit"}
+        limits: {$ref: '#/components/schemas/Limits'}
+        limit_overrides: {$ref: '#/components/schemas/LimitOverrides'}
         create_time: {type: string, format: date-time}
     AdminOrgPatch:
       type: object
       minProperties: 1
       properties:
-        plan: {type: string, enum: [free, pro]}
+        plan: {type: string, description: 'One of GET /admin/plans'}
+        limit_overrides: {allOf: [{$ref: '#/components/schemas/LimitOverrides'}], description: 'Replaces every limit set for this organization; {} removes them'}
         suspended: {type: boolean, description: 'true closes the organization''s data to it; false lifts that'}
     AdminUser:
       type: object
@@ -1098,6 +1123,18 @@ components:
       required: [suspended]
       properties:
         suspended: {type: boolean, description: 'true makes every token of the user stop working, in every organization; false lifts that'}
+    AdminPlanList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, limits]
+            properties:
+              name: {type: string}
+              limits: {$ref: '#/components/schemas/Limits'}
     AdminOrgList:
       type: object
       required: [items]

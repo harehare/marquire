@@ -59,15 +59,18 @@ func (s *Store) ListRunningInstances(ctx context.Context, limit int) ([]store.In
 }
 
 func (s *Store) QueriesByOrg(ctx context.Context, fromDay, toDay string) ([]store.OrgQueries, error) {
-	rows, err := s.query(ctx, `SELECT u.org_id, o.plan, SUM(u.queries) FROM usage_daily u JOIN orgs o ON o.id = u.org_id
-		WHERE u.day >= ? AND u.day <= ? GROUP BY u.org_id, o.plan HAVING SUM(u.queries) > 0 ORDER BY u.org_id`, fromDay, toDay)
+	rows, err := s.query(ctx, `SELECT u.org_id, o.plan, o.limit_overrides, SUM(u.queries) FROM usage_daily u JOIN orgs o ON o.id = u.org_id
+		WHERE u.day >= ? AND u.day <= ? GROUP BY u.org_id, o.plan, o.limit_overrides HAVING SUM(u.queries) > 0 ORDER BY u.org_id`, fromDay, toDay)
 	if err != nil {
 		return nil, err
 	}
 
 	return collect(rows, func(r scanner) (store.OrgQueries, error) {
 		var q store.OrgQueries
-		err := r.Scan(&q.OrgID, &q.Plan, &q.Queries)
+
+		var overrides string
+		err := r.Scan(&q.OrgID, &q.Plan, &overrides, &q.Queries)
+		q.Overrides = decodeOverrides(overrides)
 
 		return q, err
 	})

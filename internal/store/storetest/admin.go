@@ -1,9 +1,11 @@
 package storetest
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/harehare/marquire/internal/plan"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -76,6 +78,29 @@ func adminCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("%+v", got)
 			}
 			is(t, s.SetOrgPlan(ctx, "nope", "pro"), store.ErrNotFound)
+
+			dbs, mem, zero := 7, int64(512<<20), 0
+			if err := s.SetOrgLimits(ctx, b.ID, plan.Override{MaxDatabases: &dbs, DBMemoryBytes: &mem, MaxTokens: &zero}); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetOrg(ctx, b.ID); got.LimitOverrides.MaxDatabases == nil || *got.LimitOverrides.MaxDatabases != 7 ||
+				*got.LimitOverrides.DBMemoryBytes != 512<<20 || got.LimitOverrides.MaxTokens == nil || *got.LimitOverrides.MaxTokens != 0 || got.LimitOverrides.MaxMembers != nil {
+				t.Fatalf("limits not kept: %+v", got.LimitOverrides)
+			}
+
+			if listed, _, _ := s.ListOrgs(ctx, store.Page{Size: 10}); !slices.ContainsFunc(listed, func(o store.Org) bool { return o.ID == b.ID && o.LimitOverrides.MaxDatabases != nil }) {
+				t.Fatalf("a listed organization lacks its limits: %+v", listed)
+			}
+
+			if err := s.SetOrgLimits(ctx, b.ID, plan.Override{}); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetOrg(ctx, b.ID); !got.LimitOverrides.IsZero() {
+				t.Fatalf("limits not removed: %+v", got.LimitOverrides)
+			}
+			is(t, s.SetOrgLimits(ctx, "nope", plan.Override{}), store.ErrNotFound)
 
 			if err := s.SetOrgSuspended(ctx, b.ID, true); err != nil {
 				t.Fatal(err)

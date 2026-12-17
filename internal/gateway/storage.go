@@ -102,7 +102,7 @@ func (g *Gateway) loadStorage(ctx context.Context, orgID ids.OrgID, now time.Tim
 		g.Log.WarnContext(ctx, "gateway: storage limit: size lookup failed; admitting", "error", err)
 		return nil
 	}
-	st := &storageState{used: used, limit: plan.For(org.Plan).MaxStorageBytes, measured: map[ids.DatabaseID]time.Time{}, loadedAt: now}
+	st := &storageState{used: used, limit: plan.For(org.Plan, org.LimitOverrides).MaxStorageBytes, measured: map[ids.DatabaseID]time.Time{}, loadedAt: now}
 
 	for _, in := range instances {
 		var at time.Time

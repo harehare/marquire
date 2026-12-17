@@ -44,7 +44,7 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 	if err != nil {
 		return nil, err
 	}
-	out := gen.UsageReport{Month: at.UTC().Format("2006-01"), From: from, To: to, QueriesLimit: plan.For(org.Plan).MaxQueriesPerMonth,
+	out := gen.UsageReport{Month: at.UTC().Format("2006-01"), From: from, To: to, QueriesLimit: plan.For(org.Plan, org.LimitOverrides).MaxQueriesPerMonth,
 		Databases: []gen.UsageByDatabase{}, Days: []gen.UsageByDay{}}
 	byDB, byDay := map[string]*store.UsageRow{}, map[string]*store.UsageRow{}
 	add := func(m map[string]*store.UsageRow, k string, r store.UsageRow) {

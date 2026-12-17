@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/harehare/marquire/internal/ids"
 	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
 )
 
 var (
@@ -58,6 +60,8 @@ type Org struct {
 	// Suspended is set by a platform administrator: the organization's data is closed to it, and
 	// what is left is looking around and deleting.
 	Suspended bool
+	// LimitOverrides are limits an operator set for this organization alone, over its plan's.
+	LimitOverrides plan.Override
 }
 
 type Membership struct {
@@ -384,9 +388,10 @@ type UsageRow struct {
 
 // OrgQueries is an organization's plan and its query count over a range of days.
 type OrgQueries struct {
-	OrgID   ids.OrgID
-	Plan    string
-	Queries int64
+	OrgID     ids.OrgID
+	Plan      string
+	Overrides plan.Override
+	Queries   int64
 }
 
 // Overview counts what the service holds, for operators. It contains no tenant content.
@@ -769,6 +774,8 @@ type Store interface {
 	CountOrgDatabases(ctx context.Context, orgID ids.OrgID) (int64, error)
 	// SetOrgPlan changes an organization's plan.
 	SetOrgPlan(ctx context.Context, orgID ids.OrgID, plan string) error
+	// SetOrgLimits replaces the limits set for an organization alone; the zero value removes them.
+	SetOrgLimits(ctx context.Context, orgID ids.OrgID, o plan.Override) error
 	// SetOrgSuspended suspends an organization, or lifts the suspension.
 	SetOrgSuspended(ctx context.Context, orgID ids.OrgID, suspended bool) error
 	// ListOperationsByState returns operations of any organization in a state, oldest first.

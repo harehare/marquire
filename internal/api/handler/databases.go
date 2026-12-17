@@ -166,7 +166,7 @@ func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseReque
 			return operationResult{}, err
 		}
 
-		if limit := plan.For(org.Plan).MaxDatabases; n >= limit {
+		if limit := plan.For(org.Plan, org.LimitOverrides).MaxDatabases; n >= limit {
 			return operationResult{}, errQuota("databases", limit)
 		}
 		now := s.cfg.Now()

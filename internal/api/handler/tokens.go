@@ -145,7 +145,7 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 				return err
 			}
 
-			if limit := plan.For(org.Plan).MaxTokens; n >= limit {
+			if limit := plan.For(org.Plan, org.LimitOverrides).MaxTokens; n >= limit {
 				return errQuota("active tokens", limit)
 			}
 		}

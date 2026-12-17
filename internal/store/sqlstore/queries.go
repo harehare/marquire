@@ -252,9 +252,10 @@ func (s *Store) CreateOrg(ctx context.Context, o store.Org) error {
 func (s *Store) GetOrg(ctx context.Context, id ids.OrgID) (store.Org, error) {
 	var o store.Org
 	var created int64
-	var cidrs string
-	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa, suspended FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA, &o.Suspended)
+	var cidrs, overrides string
+	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa, suspended, limit_overrides FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA, &o.Suspended, &overrides)
 	o.CreatedAt = fromMicros(created)
+	o.LimitOverrides = decodeOverrides(overrides)
 	if cidrs != "" {
 		o.AllowedCIDRs = strings.Split(cidrs, ",")
 	}

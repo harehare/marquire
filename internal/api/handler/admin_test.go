@@ -99,8 +99,68 @@ func TestAdminOverviewOrgsAndPlanChange(t *testing.T) {
 	if !strings.Contains(string(log.Body), "free -") || !strings.Contains(string(log.Body), "pro (platform administrator)") {
 		t.Fatalf("audit: %s", log.Body)
 	}
-	problem(t, e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]string{"plan": "enterprise"}), 400, "bad-request")
+	problem(t, e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]string{"plan": "enterprise"}), 422, "invalid-request")
 	problem(t, e.do("PATCH", "/admin/orgs/0192f3b0-7c1e-7a4b-9d3e-5f6a7b8c9d0e", boss.Token, map[string]string{"plan": "pro"}), 404, "not-found")
+}
+
+func TestAdminSetsLimitsOfOneOrganization(t *testing.T) {
+	e := newEnv(t)
+	boss := e.verifiedUser("boss@example.com")
+	cust := e.verifiedUser("cust@example.com")
+	e.makeAdmin(boss, true)
+
+	var plans gen.AdminPlanList
+	e.do("GET", "/admin/plans", boss.Token, nil).decode(t, &plans)
+
+	if len(plans.Items) != 2 || plans.Items[0].Name != "free" || plans.Items[1].Name != "pro" || plans.Items[1].Limits.MaxDatabases != 50 {
+		t.Fatalf("plans: %+v", plans)
+	}
+	problem(t, e.do("GET", "/admin/plans", cust.Token, nil), 404, "not-found")
+
+	// One database only, and a database that may use 512 MiB.
+	var upd gen.AdminOrg
+	r := e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]any{"limit_overrides": map[string]any{"max_databases": 1, "db_memory_bytes": 512 << 20}})
+	r.decode(t, &upd)
+
+	if r.Status != 200 || upd.Limits.MaxDatabases != 1 || *upd.Limits.DbMemoryBytes != 512<<20 || upd.Limits.MaxMembers != 3 || *upd.LimitOverrides.MaxDatabases != 1 || upd.Plan != "free" {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+
+	e.createDB(cust.Token, "one")
+	problem(t, e.do("POST", "/databases", cust.Token, map[string]string{"name": "two"}, "Idempotency-Key", "two-0001"), 403, "quota-exceeded")
+
+	// The organization sees its limits, and the change in its log.
+	var org gen.Org
+	e.do("GET", "/orgs/"+string(cust.OrgID), cust.Token, nil).decode(t, &org)
+
+	if org.Limits == nil || org.Limits.MaxDatabases != 1 || *org.Limits.DbMemoryBytes != 512<<20 {
+		t.Fatalf("org: %+v", org)
+	}
+	log := e.do("GET", "/orgs/"+string(cust.OrgID)+"/audit-log?action=org.limits_change", cust.Token, nil)
+
+	if !strings.Contains(string(log.Body), "none -") || !strings.Contains(string(log.Body), "max_databases") || !strings.Contains(string(log.Body), "(platform administrator)") {
+		t.Fatalf("audit: %s", log.Body)
+	}
+
+	// Changing the plan keeps what was set for the organization; an empty set removes it.
+	e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]string{"plan": "pro"}).decode(t, &upd)
+
+	if upd.Limits.MaxDatabases != 1 || upd.Limits.MaxMembers != 50 {
+		t.Fatalf("after the plan changed: %+v", upd.Limits)
+	}
+
+	var cleared gen.AdminOrg
+	e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]any{"limit_overrides": map[string]any{}}).decode(t, &cleared)
+
+	if cleared.Limits.MaxDatabases != 50 || cleared.LimitOverrides.MaxDatabases != nil || cleared.LimitOverrides.DbMemoryBytes != nil {
+		t.Fatalf("not removed: %+v", cleared)
+	}
+
+	// What no organization could run with is refused, and nothing changes.
+	for _, bad := range []map[string]any{{"db_memory_bytes": 1}, {"db_cpus": 0.01}} {
+		problem(t, e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]any{"limit_overrides": bad}), 422, "invalid-request")
+	}
+	problem(t, e.do("PATCH", "/admin/orgs/"+string(cust.OrgID), boss.Token, map[string]any{"limit_overrides": map[string]any{"max_databases": -1}}), 400, "bad-request")
 }
 
 func TestStatusIsPublicAndReflectsBacklog(t *testing.T) {

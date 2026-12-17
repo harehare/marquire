@@ -48,28 +48,28 @@ func manager(t *testing.T, l Limits, logs *bytes.Buffer) *Manager {
 	return m
 }
 
-func probe(t *testing.T, m *Manager, mode string) (*exec.Cmd, func()) {
+func probe(t *testing.T, m *Manager, mode string, l Limits) (*exec.Cmd, *Group) {
 	t.Helper()
 
 	self, _ := os.Executable()
 	cmd := exec.CommandContext(context.Background(), self)
 	cmd.Env = []string{"PROBE=" + mode}
 
-	release, err := m.Attach(cmd, mode)
+	g, err := m.Attach(cmd, mode, l)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return cmd, release
+	return cmd, g
 }
 
 func TestLimitsApply(t *testing.T) {
 	var logs bytes.Buffer
 	m := manager(t, Limits{Memory: 128 << 20, CPUs: 0.5}, &logs)
 
-	cmd, release := probe(t, m, "sleep")
+	cmd, group := probe(t, m, "sleep", Limits{})
 	if err := cmd.Start(); err != nil {
-		release()
+		group.Release()
 		t.Fatal(err)
 	}
 
@@ -93,9 +93,28 @@ func TestLimitsApply(t *testing.T) {
 		t.Errorf("memory.swap.max %q", got)
 	}
 
+	// A process is given new limits where it runs; zero is the manager's default.
+	if err := group.Update(Limits{Memory: 256 << 20, CPUs: 2}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := read("memory.max"); got != "268435456" {
+		t.Errorf("memory.max after an update %q", got)
+	}
+
+	if got := read("cpu.max"); got != "200000 100000" {
+		t.Errorf("cpu.max after an update %q", got)
+	}
+
+	_ = group.Update(Limits{})
+
+	if got := read("memory.max"); got != "134217728" {
+		t.Errorf("memory.max back to the default %q", got)
+	}
+
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	release()
+	group.Release()
 
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the cgroup is still there: %v", err)
@@ -106,9 +125,9 @@ func TestOverTheMemoryLimitIsKilled(t *testing.T) {
 	var logs bytes.Buffer
 	m := manager(t, Limits{Memory: 64 << 20}, &logs)
 
-	cmd, release := probe(t, m, "alloc")
+	cmd, group := probe(t, m, "alloc", Limits{})
 	out, err := cmd.Output()
-	release()
+	group.Release()
 
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || len(out) != 0 {

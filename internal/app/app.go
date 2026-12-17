@@ -37,6 +37,7 @@ import (
 	"github.com/harehare/marquire/internal/mcpserver"
 	"github.com/harehare/marquire/internal/oauth"
 	"github.com/harehare/marquire/internal/pki"
+	"github.com/harehare/marquire/internal/plan"
 	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/provision"
 	_ "github.com/harehare/marquire/internal/provision/agentprov" // registers agent:
@@ -79,8 +80,10 @@ type Settings struct {
 	// of the service; their X-Forwarded-For is used as the client address for rate limits.
 	TrustedProxies string // MARQUIRE_TRUSTED_PROXIES
 	// DBMemory and DBCPUs limit each mq-db started by the in-process agent (see OpenCgroup).
-	DBMemory string  // MARQUIRE_DB_MEMORY, such as 1GiB
-	DBCPUs   float64 // MARQUIRE_DB_CPUS
+	// PlansFile defines plans besides the built-in free and pro, or changes them (package plan).
+	PlansFile string  // MARQUIRE_PLANS_FILE
+	DBMemory  string  // MARQUIRE_DB_MEMORY, such as 1GiB
+	DBCPUs    float64 // MARQUIRE_DB_CPUS
 	// IdleAfter is how long a database may go without a query before it is scaled to zero.
 	IdleAfter time.Duration // MARQUIRE_IDLE_AFTER, default 5m
 	// ArchiveEvery is how often the in-process agent copies each database's write-ahead log into
@@ -189,6 +192,7 @@ func FromEnv() Settings {
 		s.ArchiveEvery = d
 	}
 
+	s.PlansFile = os.Getenv("MARQUIRE_PLANS_FILE")
 	s.DBMemory = os.Getenv("MARQUIRE_DB_MEMORY")
 	if n, err := strconv.ParseFloat(os.Getenv("MARQUIRE_DB_CPUS"), 64); err == nil {
 		s.DBCPUs = n
@@ -574,6 +578,10 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	s = s.Defaults()
 	if err := os.MkdirAll(s.DataDir, 0o700); err != nil {
 		return nil, err
+	}
+
+	if err := plan.Load(s.PlansFile); err != nil {
+		return nil, fmt.Errorf("plans: %w", err)
 	}
 
 	autoCerts, err := publicTLS(&s)

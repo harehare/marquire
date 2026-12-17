@@ -1,0 +1,16 @@
+{
+  "plans": {
+    "free": { "db_memory_bytes": "256MiB", "db_cpus": 0.5 },
+    "pro": { "max_storage_bytes": "20GB" },
+    "team": {
+      "max_databases": 200,
+      "max_backups_per_database": 100,
+      "max_tokens": 500,
+      "max_members": 100,
+      "max_queries_per_month": 5000000,
+      "max_storage_bytes": "100GB",
+      "db_memory_bytes": "4GiB",
+      "db_cpus": 4
+    }
+  }
+}

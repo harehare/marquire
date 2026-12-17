@@ -156,7 +156,7 @@ func (s *Scheduler) apply(ctx context.Context, p store.BackupPolicy) error {
 			return err
 		}
 
-		if limit := plan.For(org.Plan).MaxBackupsPerDatabase; len(all)-removed >= limit {
+		if limit := plan.For(org.Plan, org.LimitOverrides).MaxBackupsPerDatabase; len(all)-removed >= limit {
 			s.Log.WarnContext(ctx, "scheduler: no room for a scheduled backup; remove manual backups or lower the retention",
 				"database_id", p.DatabaseID, "tenant", p.OrgID, "limit", limit)
 

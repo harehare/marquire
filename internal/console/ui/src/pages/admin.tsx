@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api/client";
-import type { AdminAgent, AdminOperation, AdminOrg, AdminOverview, AdminUser, List } from "../api/types";
-import { useConfirm } from "../components/dialog";
+import type { AdminAgent, AdminOperation, AdminOrg, AdminOverview, AdminPlan, AdminUser, LimitOverrides, Limits, List } from "../api/types";
+import { Modal, useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Table, useTitle } from "../components/ui";
 import { fmt, human } from "../lib/format";
 import { useAction } from "../lib/hooks";
@@ -114,6 +114,82 @@ function Agents({ list }: { list: AdminAgent[] }) {
   );
 }
 
+const MIB = 1024 * 1024;
+
+// How each limit is typed in the form: the key, its label, and what one unit is in the API's.
+const LIMIT_FIELDS: { key: keyof Limits; label: string; unit: number; step?: string }[] = [
+  { key: "max_databases", label: "Databases", unit: 1 },
+  { key: "max_backups_per_database", label: "Backups per database", unit: 1 },
+  { key: "max_tokens", label: "API tokens", unit: 1 },
+  { key: "max_members", label: "Members", unit: 1 },
+  { key: "max_queries_per_month", label: "Queries per month", unit: 1 },
+  { key: "max_storage_bytes", label: "Storage (MB)", unit: 1e6 },
+  { key: "db_memory_bytes", label: "Memory per database (MiB)", unit: MIB },
+  { key: "db_cpus", label: "CPU cores per database", unit: 1, step: "0.1" },
+];
+
+const overridden = (o: LimitOverrides) => Object.values(o).some((v) => v !== undefined && v !== null);
+
+// The limits of one organization alone, over its plan's. A field left empty keeps the plan's.
+function LimitsDialog({ org, plan, onClose }: { org: AdminOrg; plan?: Limits; onClose: () => void }) {
+  const run = useAction();
+  const [text, setText] = useState<Record<string, string>>(() =>
+    Object.fromEntries(LIMIT_FIELDS.map((f) => [f.key, org.limit_overrides[f.key] === undefined ? "" : String(org.limit_overrides[f.key]! / f.unit)])));
+  const save = async (limit_overrides: LimitOverrides) => {
+    if (await run(() => api("PATCH", `/admin/orgs/${org.id}`, { limit_overrides }), `Limits of ${org.name} saved.`)) onClose();
+  };
+  return (
+    <Modal wide onClose={onClose} labelledBy="limits-title">
+      <h3 id="limits-title">Limits of {org.name}</h3>
+      <p className="muted">Leave a field empty to use the {org.plan} plan's. The organization sees the change in its activity log, and its running databases take it up within a minute.</p>
+      <form onSubmit={(e) => {
+        e.preventDefault();
+        const out: Record<string, number> = {};
+
+        for (const f of LIMIT_FIELDS) if (text[f.key] !== "") out[f.key] = Math.round(Number(text[f.key]) * f.unit * 1000) / 1000;
+        void save(out);
+      }}>
+        <div className="row">
+          {LIMIT_FIELDS.map((f) => (
+            <label key={f.key}>{f.label}
+              <input type="number" min="0" step={f.step ?? "any"} aria-label={f.label} value={text[f.key]}
+                placeholder={plan?.[f.key] === undefined ? "" : String(plan[f.key]! / f.unit)}
+                onChange={(e) => setText({ ...text, [f.key]: e.target.value })} />
+            </label>
+          ))}
+        </div>
+        <div className="toolbar end">
+          <button type="button" className="secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="secondary" disabled={!overridden(org.limit_overrides)} onClick={() => void save({})}>Use the plan's</button>
+          <button type="submit">Save</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// The plans of the service's plans file, as the service has them.
+function Plans({ plans }: { plans: AdminPlan[] }) {
+  const cell = (n: number | undefined, unit = 1, suffix = "") => (n ? `${n / unit}${suffix}` : "default");
+  return (
+    <div>
+      <h2>Plans</h2>
+      <div className="card">
+        <Table head={["Plan", "Databases", "Backups each", "Tokens", "Members", "Queries a month", "Storage", "Memory each", "CPUs each"]}>
+          {plans.map(({ name, limits: l }) => (
+            <tr key={name}>
+              <td>{name}</td><td>{l.max_databases}</td><td>{l.max_backups_per_database}</td><td>{l.max_tokens}</td><td>{l.max_members}</td>
+              <td>{l.max_queries_per_month}</td><td>{human(l.max_storage_bytes)}</td>
+              <td>{cell(l.db_memory_bytes, MIB, " MiB")}</td><td>{cell(l.db_cpus)}</td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+      <p className="muted">Defined by the file named by <code>MARQUIRE_PLANS_FILE</code>; a change takes a restart. An organization can have limits of its own, over its plan's.</p>
+    </div>
+  );
+}
+
 // Operations for people who run the service. The server decides who may see this; a customer
 // gets a 404 and sees an empty page.
 export function AdminPage() {
@@ -122,15 +198,17 @@ export function AdminPage() {
   const ask = useConfirm();
   const overview = useQuery({ queryKey: ["admin", "overview"], queryFn: () => api<AdminOverview>("GET", "/admin/overview") });
   const orgs = useQuery({ queryKey: ["admin", "orgs"], queryFn: () => api<List<AdminOrg>>("GET", "/admin/orgs?page_size=100") });
+  const plans = useQuery({ queryKey: ["admin", "plans"], queryFn: () => api<{ items: AdminPlan[] }>("GET", "/admin/plans") });
+  const [editing, setEditing] = useState<string | null>(null);
   const agents = useQuery({ queryKey: ["admin", "agents"], queryFn: () => api<{ items: AdminAgent[] }>("GET", "/admin/agents") });
   const failed = useQuery({ queryKey: ["admin", "failed"], queryFn: () => api<List<AdminOperation>>("GET", "/admin/operations?state=failed&page_size=20") });
   const waiting = useQuery({ queryKey: ["admin", "waiting"], queryFn: () => api<List<AdminOperation>>("GET", "/admin/operations?state=pending&page_size=20") });
 
-  const error = overview.error ?? orgs.error ?? failed.error ?? waiting.error ?? agents.error;
+  const error = overview.error ?? orgs.error ?? failed.error ?? waiting.error ?? agents.error ?? plans.error;
 
   if (error) return <LoadError error={error} />;
 
-  if (!overview.data || !orgs.data || !failed.data || !waiting.data || !agents.data) return <Loading />;
+  if (!overview.data || !orgs.data || !failed.data || !waiting.data || !agents.data || !plans.data) return <Loading />;
   const ov = overview.data;
   return (
     <div>
@@ -144,6 +222,7 @@ export function AdminPage() {
       </div>
       <p className="muted">{"Databases: " + by(ov.databases) + ". Operations: " + by(ov.operations) + "."}</p>
       <Agents list={agents.data.items} />
+      <Plans plans={plans.data.items} />
       <h2>Organizations</h2>
       <div className="card">
         <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Storage", "Created", "Status"]}>
@@ -157,8 +236,10 @@ export function AdminPage() {
                   if (!(await ask("Change plan?", `${o.name} moves from ${o.plan} to ${plan}. The organization sees this in its activity log.`, "Change plan"))) return;
                   await run(() => api("PATCH", `/admin/orgs/${o.id}`, { plan }), `${o.name} is now on ${plan}.`);
                 }}>
-                  {["free", "pro"].map((p) => <option key={p} value={p}>{p}</option>)}
+                  {plans.data.items.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
                 </select>
+                {overridden(o.limit_overrides) && <> <Badge state="pending">own limits</Badge></>}
+                {" "}<button className="secondary" onClick={() => setEditing(o.id)}>Limits</button>
               </td>
               <td>{String(o.databases)}</td><td>{String(o.members)}</td><td>{String(o.queries_this_month)}</td>
               <td title={`${Math.round((o.storage_bytes / o.max_storage_bytes) * 100)}% of the ${o.plan} plan`}>{human(o.storage_bytes)} / {human(o.max_storage_bytes)}</td>
@@ -179,6 +260,9 @@ export function AdminPage() {
           ))}
         </Table>
       </div>
+      {orgs.data.items.filter((o) => o.id === editing).map((o) => (
+        <LimitsDialog key={o.id} org={o} plan={plans.data.items.find((p) => p.name === o.plan)?.limits} onClose={() => setEditing(null)} />
+      ))}
       <Users />
       <Operations title="Failed operations" list={failed.data} />
       <Operations title="Waiting operations" list={waiting.data} />

@@ -2,7 +2,10 @@
 
 export interface List<T> { items: T[] }
 
-export interface Limits { max_databases: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number }
+export interface Limits { max_databases: number; max_backups_per_database?: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number; db_memory_bytes?: number; db_cpus?: number }
+// What an operator set for one organization over its plan's. A key that is missing keeps the plan's.
+export type LimitOverrides = Partial<Limits>;
+export interface AdminPlan { name: string; limits: Limits }
 export interface OrgUsage { databases: number; members: number; tokens: number; queries_this_month: number; storage_bytes: number }
 export interface Org { id: string; name: string; plan: string; suspended?: boolean; usage: OrgUsage; limits: Limits }
 export interface OrgSummary { id: string; name: string; role: string }
@@ -83,7 +86,7 @@ export interface AdminOverview {
   databases: Record<string, number>; operations: Record<string, number>;
 }
 export interface AdminUser { id: string; email: string; email_verified: boolean; suspended: boolean; create_time: string }
-export interface AdminOrg { id: string; name: string; plan: string; suspended: boolean; databases: number; members: number; queries_this_month: number; storage_bytes: number; max_storage_bytes: number; create_time: string }
+export interface AdminOrg { id: string; name: string; plan: string; suspended: boolean; databases: number; members: number; queries_this_month: number; storage_bytes: number; max_storage_bytes: number; limits: Limits; limit_overrides: LimitOverrides; create_time: string }
 export interface AdminOperation { org_id: string; operation: { create_time: string; type: string; target: string; state: string; attempt?: number } }
 
 export interface ImportResult {

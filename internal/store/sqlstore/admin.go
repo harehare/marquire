@@ -3,8 +3,11 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
-	"github.com/harehare/marquire/internal/ids"
+	"encoding/json"
 	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
 
 	"github.com/harehare/marquire/internal/store"
 )
@@ -41,15 +44,41 @@ func scanOrg(r scanner) (store.Org, error) {
 	var o store.Org
 
 	var created int64
-	if err := r.Scan(&o.ID, &o.Name, &o.Plan, &created, &o.Suspended); err != nil {
+
+	var overrides string
+	if err := r.Scan(&o.ID, &o.Name, &o.Plan, &created, &o.Suspended, &overrides); err != nil {
 		return o, notFound(err)
 	}
 	o.CreatedAt = fromMicros(created)
+	o.LimitOverrides = decodeOverrides(overrides)
 
 	return o, nil
 }
 
-const orgCols = `id, name, plan, created_at, suspended`
+const orgCols = `id, name, plan, created_at, suspended, limit_overrides`
+
+// A limit that cannot be read is not applied: the plan's is, which is the safe side.
+func decodeOverrides(s string) (o plan.Override) {
+	if s != "" {
+		_ = json.Unmarshal([]byte(s), &o)
+	}
+
+	return o
+}
+
+func (s *Store) SetOrgLimits(ctx context.Context, orgID ids.OrgID, o plan.Override) error {
+	text := ""
+
+	if !o.IsZero() {
+		b, err := json.Marshal(o)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	}
+
+	return s.one(ctx, `UPDATE orgs SET limit_overrides = ? WHERE id = ?`, text, orgID)
+}
 
 func (s *Store) Overview(ctx context.Context) (store.Overview, error) {
 	var o store.Overview
