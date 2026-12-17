@@ -10,8 +10,12 @@ Limits apply per organization.
 | Members | 3 | 50 |
 | Queries per UTC month | 10,000 | 1,000,000 |
 | Storage (databases and backups) | 100 MB | 10 GB |
+| Memory of each running database | 256 MiB | 2 GiB |
+| CPU of each running database | 0.5 core | 2 cores |
 
-Going over returns `403 quota-exceeded`. Owners and admins get an email at 80% and 100% of the monthly query limit. A platform operator changes an organization's plan.
+Going over returns `403 quota-exceeded`. Owners and admins get an email at 80% and 100% of the monthly query limit. A platform operator changes an organization's plan, or sets limits for it alone. A service can define other plans.
+
+A database that uses more memory than its limit is stopped and starts again; queries fail meanwhile.
 
 At the storage limit, document writes, imports, manual backups and restores are refused, and SQL runs
 read-only (the answer carries `X-Marquire-Storage-Full: true`). Reading and deleting still work, and

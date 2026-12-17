@@ -103,8 +103,10 @@ func (s *Server) adminOrg(ctx context.Context, o store.Org, queries map[ids.OrgI
 		return gen.AdminOrg{}, err
 	}
 
+	l := plan.For(o.Plan, o.LimitOverrides)
+
 	return gen.AdminOrg{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Suspended: o.Suspended, Databases: dbs, Members: members, QueriesThisMonth: queries[o.ID],
-		StorageBytes: stored, MaxStorageBytes: plan.For(o.Plan).MaxStorageBytes, CreateTime: o.CreatedAt}, nil
+		StorageBytes: stored, MaxStorageBytes: l.MaxStorageBytes, Limits: toLimits(l), LimitOverrides: toOverrides(o.LimitOverrides), CreateTime: o.CreatedAt}, nil
 }
 
 func (s *Server) monthQueries(ctx context.Context) (map[ids.OrgID]int64, error) {
@@ -170,8 +172,11 @@ func (s *Server) UpdateAdminOrg(ctx context.Context, req gen.UpdateAdminOrgReque
 
 		org = o
 		// Each change is visible to the organization, with who made it.
-		if req.Body.Plan != nil && string(*req.Body.Plan) != o.Plan {
-			newPlan := string(*req.Body.Plan)
+		if req.Body.Plan != nil && *req.Body.Plan != o.Plan {
+			newPlan := *req.Body.Plan
+			if !plan.Exists(newPlan) {
+				return errInvalid("plan", "there is no plan named "+newPlan)
+			}
 			if err := tx.SetOrgPlan(ctx, o.ID, newPlan); err != nil {
 				return err
 			}
@@ -180,6 +185,25 @@ func (s *Server) UpdateAdminOrg(ctx context.Context, req gen.UpdateAdminOrgReque
 				return err
 			}
 			org.Plan = newPlan
+		}
+
+		if req.Body.LimitOverrides != nil {
+			ov := fromOverrides(*req.Body.LimitOverrides)
+			if err := ov.Validate(); err != nil {
+				return errInvalid("limit_overrides", err.Error())
+			}
+
+			if ov != o.LimitOverrides {
+				if err := tx.SetOrgLimits(ctx, o.ID, ov); err != nil {
+					return err
+				}
+
+				detail := describeOverrides(o.LimitOverrides) + " -> " + describeOverrides(ov) + " (platform administrator)"
+				if err := s.audit(ctx, tx, o.ID, p.UserID, store.AuditOrgLimitsChange, o.ID.Resource(), detail); err != nil {
+					return err
+				}
+				org.LimitOverrides = ov
+			}
 		}
 
 		if req.Body.Suspended != nil && *req.Body.Suspended != o.Suspended {

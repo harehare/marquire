@@ -53,7 +53,7 @@ func (a *UsageAlerter) RunOnce(ctx context.Context) error {
 	var first error
 
 	for _, o := range orgs {
-		limit := plan.For(o.Plan).MaxQueriesPerMonth
+		limit := plan.For(o.Plan, o.Overrides).MaxQueriesPerMonth
 		if limit <= 0 {
 			continue
 		}

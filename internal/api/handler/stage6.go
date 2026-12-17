@@ -75,7 +75,7 @@ func (s *Server) PutBackupPolicy(ctx context.Context, req gen.PutBackupPolicyReq
 			return err
 		}
 		// Leave room for at least one manual backup: the plan limit counts every kind.
-		if max := plan.For(org.Plan).MaxBackupsPerDatabase - 1; b.Retain > max {
+		if max := plan.For(org.Plan, org.LimitOverrides).MaxBackupsPerDatabase - 1; b.Retain > max {
 			return errInvalid("retain", fmt.Sprintf("the plan allows at most %d scheduled backups kept (the limit of %d includes manual ones)", max, max+1))
 		}
 
@@ -257,7 +257,7 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 			return operationResult{}, err
 		}
 
-		if limit := plan.For(org.Plan).MaxDatabases; n >= limit {
+		if limit := plan.For(org.Plan, org.LimitOverrides).MaxDatabases; n >= limit {
 			return operationResult{}, errQuota("databases", limit)
 		}
 
@@ -266,7 +266,7 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 			return operationResult{}, err
 		}
 		// The restored copy is about the size of the backup.
-		if limit := plan.For(org.Plan).MaxStorageBytes; used+bk.Bytes > limit {
+		if limit := plan.For(org.Plan, org.LimitOverrides).MaxStorageBytes; used+bk.Bytes > limit {
 			return operationResult{}, errStorageFull(limit)
 		}
 		now := s.cfg.Now()

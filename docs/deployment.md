@@ -52,11 +52,19 @@ All settings are in the [README](../README.md#configuration). The ones that matt
 | `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | `1` lets webhooks use http and private addresses. Development only: otherwise a webhook could reach your internal network |
 | `MARQUIRE_IDLE_AFTER` | How soon idle databases scale to zero (default `5m`) |
 
+## Plans and limits
+
+An organization's limits come from its plan, and an operator can change them for one organization.
+
+- **Plans** are `free` and `pro` built in. `MARQUIRE_PLANS_FILE` (`--plans-file`) points to a JSON file that adds plans or changes those two; [deploy/vps/plans.example.json](../deploy/vps/plans.example.json) is an example. A field a plan leaves out is the built-in plan's of that name, or else the free plan's. Sizes are numbers of bytes or text such as `"512MiB"` and `"10GB"`. The file is read at startup. An organization whose plan is no longer in it gets the free limits.
+- **One organization**: the **Administration** page has a **Limits** button for each. An empty field keeps the plan's value. Each change is in the organization's activity log (`org.limits_change`).
+- The limits are: databases, backups per database, API tokens, members, queries a month, storage, and what each database may use of memory and CPU (below).
+
 ## Limits on each database
 
-Each `mq-db` runs in a cgroup of its own, limited to 1 GiB of memory and one CPU core (`--db-memory`, `--db-cpus`), so that one database cannot starve the others. A database over its memory limit is killed, logged as `mq-db was killed for using more memory than its limit`, and restarted; its queries fail meanwhile. A database of a few thousand documents needs about 100 MB.
+Each `mq-db` runs in a cgroup of its own, limited to the memory and CPU of its organization's plan (`db_memory_bytes` and `db_cpus`: 256 MiB and half a core on `free`, 2 GiB and two cores on `pro`), so that one database cannot starve the others. A new value reaches a running database within a minute, without restarting it. Where the plan has none, `--db-memory` and `--db-cpus` apply (1 GiB and one core). A database over its memory limit is killed, logged as `mq-db was killed for using more memory than its limit`, and restarted; its queries fail meanwhile. A database of a few thousand documents needs about 100 MB.
 
-This needs Linux with cgroup v2 and a cgroup the service may write to. The unit in [deploy/vps](../deploy/vps/) has `Delegate=yes` (and no `ProtectControlGroups=`, which makes cgroups read-only); do the same in the unit of a `marquire agent`. Where the host cannot, the service starts and logs a warning, unless you set a limit yourself, which then makes it an error. `MARQUIRE_CGROUP=off` turns the limits off.
+This needs Linux with cgroup v2 and a cgroup the service may write to. The unit in [deploy/vps](../deploy/vps/) has `Delegate=yes` (and no `ProtectControlGroups=`, which makes cgroups read-only); do the same in the unit of a `marquire agent`. Where the host cannot, the service starts and logs a warning, unless you set `--db-memory` or `--db-cpus` yourself, which then makes it an error. `MARQUIRE_CGROUP=off` turns the limits off.
 
 ## Sign in with GitHub or Google
 

@@ -96,7 +96,7 @@ func (s *Server) CreateInvitation(ctx context.Context, req gen.CreateInvitationR
 
 		if n, err := tx.CountMembers(ctx, org.ID); err != nil {
 			return err
-		} else if limit := plan.For(org.Plan).MaxMembers; n >= limit {
+		} else if limit := plan.For(org.Plan, org.LimitOverrides).MaxMembers; n >= limit {
 			return errQuota("members", limit)
 		}
 
@@ -205,7 +205,7 @@ func (s *Server) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationR
 
 		if n, err := tx.CountMembers(ctx, org.ID); err != nil {
 			return err
-		} else if limit := plan.For(org.Plan).MaxMembers; n >= limit {
+		} else if limit := plan.For(org.Plan, org.LimitOverrides).MaxMembers; n >= limit {
 			return errQuota("members", limit)
 		}
 

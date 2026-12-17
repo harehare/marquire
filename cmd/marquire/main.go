@@ -168,6 +168,7 @@ func serve(args []string) error {
 	fs.StringVar(&s.BackupURL, "backup-url", s.BackupURL, "also copy backups here: file:<dir>, s3://bucket/prefix or rclone:remote:path")
 	fs.StringVar(&s.StatusURL, "status-url", s.StatusURL, "a status page hosted elsewhere, which the console links to")
 	fs.BoolVar(&s.WebhookAllowPrivate, "webhook-allow-private", s.WebhookAllowPrivate, "development only: let webhooks use http and local or private addresses")
+	fs.StringVar(&s.PlansFile, "plans-file", s.PlansFile, "JSON file that defines plans, or changes free and pro (docs/deployment.md)")
 	fs.StringVar(&s.DBMemory, "db-memory", s.DBMemory, "most memory one database may use, such as 512MiB (default 1GiB); above it the process is killed and restarted. Linux with cgroup v2")
 	fs.Float64Var(&s.DBCPUs, "db-cpus", s.DBCPUs, "most CPU cores one database may use (default 1)")
 	fs.IntVar(&s.Workers, "workers", s.Workers, "operations that run at once (default 2); negative disables the job executor")

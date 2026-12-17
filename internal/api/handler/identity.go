@@ -39,14 +39,15 @@ func toUser(u store.User) gen.User {
 
 func toOrg(o store.Org, role store.Role) gen.Org {
 	r := gen.Role(role)
-	return gen.Org{Id: string(o.ID), Name: o.Name, Plan: gen.Plan(o.Plan), Role: &r, Suspended: &o.Suspended, CreateTime: o.CreatedAt}
+	return gen.Org{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Role: &r, Suspended: &o.Suspended, CreateTime: o.CreatedAt}
 }
 
 // orgDetail adds the plan's limits and the org's current usage.
 func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (gen.Org, error) {
 	out := toOrg(o, role)
-	l := plan.For(o.Plan)
-	out.Limits = &gen.Limits{MaxDatabases: l.MaxDatabases, MaxBackupsPerDatabase: l.MaxBackupsPerDatabase, MaxTokens: l.MaxTokens, MaxMembers: l.MaxMembers, MaxQueriesPerMonth: l.MaxQueriesPerMonth, MaxStorageBytes: l.MaxStorageBytes}
+	l := plan.For(o.Plan, o.LimitOverrides)
+	limits := toLimits(l)
+	out.Limits = &limits
 
 	dbs, err := s.cfg.Store.CountDatabases(ctx, o.ID)
 	if err != nil {

@@ -170,4 +170,27 @@ describe("console", () => {
     expect(await screen.findByRole("button", { name: "Set up MFA" })).toBeInTheDocument();
     expect(calls).not.toContain("GET /v1/databases");
   });
+  it("sets limits for one organization over its plan's", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const free = { max_databases: 3, max_backups_per_database: 5, max_tokens: 20, max_members: 3, max_queries_per_month: 10000, max_storage_bytes: 100000000, db_memory_bytes: 268435456, db_cpus: 0.5 };
+    const org = { id: "o2", name: "globex", plan: "free", suspended: false, databases: 1, members: 1, queries_this_month: 0, storage_bytes: 0, max_storage_bytes: 100000000, limits: free, limit_overrides: {}, create_time: "2026-01-01T00:00:00Z" };
+    mockApi({
+      "GET /v1/admin/overview": { users: 2, orgs: 2, databases: {}, operations: {}, running_instances: 0, deliveries_waiting: 0, deliveries_failed: 0 },
+      "GET /v1/admin/orgs": { items: [org] }, "GET /v1/admin/agents": { items: [] }, "GET /v1/admin/operations": { items: [] },
+      "GET /v1/admin/plans": { items: [{ name: "free", limits: free }, { name: "team", limits: { ...free, max_databases: 200 } }] },
+      "PATCH /v1/admin/orgs/o2": org,
+    });
+    mount("/admin");
+    // The plan's values are what an empty field means, and every plan of the file can be chosen.
+    expect(await screen.findByRole("option", { name: "team" })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Limits" }));
+    expect(screen.getByLabelText("Memory per database (MiB)")).toHaveAttribute("placeholder", "256");
+    await userEvent.type(screen.getByLabelText("Databases"), "7");
+    await userEvent.type(screen.getByLabelText("Memory per database (MiB)"), "512");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const patch = (fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls.find(([, init]) => init?.method === "PATCH");
+      expect(JSON.parse(String(patch?.[1].body))).toEqual({ limit_overrides: { max_databases: 7, db_memory_bytes: 536870912 } });
+    });
+  });
 });

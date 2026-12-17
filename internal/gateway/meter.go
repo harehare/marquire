@@ -105,7 +105,7 @@ func (g *Gateway) loadMonth(ctx context.Context, orgID ids.OrgID, now time.Time)
 			pending += r.Queries
 		}
 	}
-	st := &monthState{month: monthOf(now), count: committed + pending, limit: plan.For(org.Plan).MaxQueriesPerMonth, loadedAt: now}
+	st := &monthState{month: monthOf(now), count: committed + pending, limit: plan.For(org.Plan, org.LimitOverrides).MaxQueriesPerMonth, loadedAt: now}
 	g.meter.months[orgID] = st
 
 	return st
