@@ -39,6 +39,7 @@ import (
 	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/provision"
 	_ "github.com/harehare/marquire/internal/provision/agentprov" // registers agent:
+	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 	_ "github.com/harehare/marquire/internal/store/sqlstore" // registers sqlite and postgres
 	"github.com/harehare/marquire/internal/supervise"
@@ -389,6 +390,12 @@ func OpenBackupURL(rawURL string) (backupstore.Store, error) {
 	return backupstore.Open(rawURL)
 }
 
+// sandbox says whether the in-process agent confines mq-db. Anything beyond a try-out on one
+// machine must, on Linux.
+func (a *App) sandbox() (bool, error) {
+	return sandbox.Enabled(!a.settings.local() || a.settings.TLSDomain != "", a.log)
+}
+
 // CheckAgent fails if the in-process agent could not run, for example because mq-db is missing
 // or its version cannot be read. Call it before serving: a control plane that cannot start databases should not
 // look healthy.
@@ -398,6 +405,10 @@ func (a *App) CheckAgent() error {
 	}
 
 	if _, err := Binaries(a.settings.MqdbBin); err != nil {
+		return err
+	}
+
+	if _, err := a.sandbox(); err != nil {
 		return err
 	}
 	_, err := OpenBackupURL(a.settings.BackupURL)
@@ -427,9 +438,13 @@ func (a *App) RunAgent(ctx context.Context, baseURL string) error {
 	if err != nil {
 		return err
 	}
+	sandboxed, err := a.sandbox()
+	if err != nil {
+		return err
+	}
 	super := a.supervisor()
 	super.Run(ctx, "in-process agent", func(ctx context.Context) error {
-		return agent.New(agent.Config{Remote: remote, ID: "local", Dir: filepath.Join(a.settings.DataDir, "agent"), Log: a.log.With("component", "agent"),
+		return agent.New(agent.Config{Sandbox: sandboxed, Remote: remote, ID: "local", Dir: filepath.Join(a.settings.DataDir, "agent"), Log: a.log.With("component", "agent"),
 			Control: &agentapi.Client{Base: baseURL, Token: a.agentToken}, Binaries: bins, Tel: a.Telemetry, ArchiveEvery: a.settings.ArchiveEvery, Super: super}).Run(ctx)
 	})
 

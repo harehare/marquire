@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 	"github.com/harehare/marquire/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
@@ -359,7 +359,10 @@ func (a *Agent) initStore(ctx context.Context, bin, dir string) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "index", "-o", storePath, "empty")
+	cmd, err := a.command(ctx, sandbox.Paths{Write: []string{dir}}, bin, "index", "-o", storePath, "empty")
+	if err != nil {
+		return err
+	}
 	cmd.Dir = dir
 
 	cmd.Env = minimalEnv(dir)

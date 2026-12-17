@@ -28,6 +28,7 @@ import (
 	"github.com/harehare/marquire/internal/auditlog"
 	"github.com/harehare/marquire/internal/pki"
 	"github.com/harehare/marquire/internal/probe"
+	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 	"github.com/harehare/marquire/internal/telemetry"
 )
@@ -373,7 +374,12 @@ func agentCmd(args []string) error {
 		return err
 	}
 
-	return agent.New(agent.Config{Data: data, Remote: remote, ID: *id, Dir: *dir, Log: log, Binaries: bins, Control: client, ArchiveEvery: *archiveEvery, MaxDatabases: *maxDBs}).Run(ctx)
+	sandboxed, err := sandbox.Enabled(true, log)
+	if err != nil {
+		return err
+	}
+
+	return agent.New(agent.Config{Sandbox: sandboxed, Data: data, Remote: remote, ID: *id, Dir: *dir, Log: log, Binaries: bins, Control: client, ArchiveEvery: *archiveEvery, MaxDatabases: *maxDBs}).Run(ctx)
 }
 
 // pkiCmd manages the small CA behind mutual TLS.

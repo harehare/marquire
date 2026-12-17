@@ -53,9 +53,18 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l cmd client internal deploy)" || { gofmt -d cmd client internal deploy; exit 1; }
       - run: go vet ./...
-      # The tests that run a real mq-db skip themselves until the release they need is out.
+      # The release that has what Marquire needs is not out yet, so build mq-db from source.
+      - name: Build mq-db
+        run: cargo install --git https://github.com/harehare/mq-db --rev 8865d8625ec61ce5eddfd1e7f36be7d1de4bd147 --locked mq-db
+      # Elsewhere these skip on a kernel without Landlock; here that must not pass unnoticed.
+      - name: Sandbox tests run
+        run: |
+          out=$(go test -count=1 -v ./internal/sandbox) || { echo "$out"; exit 1; }
+          echo "$out"
+          ! grep -q -e '--- SKIP' <<<"$out"
       - run: go test -race -count=1 ./...
         env:
+          MARQUIRE_MQDB_BIN: /home/runner/.cargo/bin/mq-db
           MARQUIRE_TEST_PG_URL: postgres://marquire:marquire-ci@127.0.0.1:5432/marquire?sslmode=disable
 
   vulnerabilities:
