@@ -25,7 +25,8 @@ ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true
-ProtectControlGroups=true
+# Marquire gives each database its own cgroup, with limits on memory and CPU.
+Delegate=yes
 RestrictSUIDSGID=true
 LimitNOFILE=65536
 

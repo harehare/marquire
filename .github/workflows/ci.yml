@@ -62,6 +62,13 @@ jobs:
           out=$(go test -count=1 -v ./internal/sandbox) || { echo "$out"; exit 1; }
           echo "$out"
           ! grep -q -e '--- SKIP' <<<"$out"
+      # Needs a cgroup of its own, which systemd hands over with Delegate=yes.
+      - name: cgroup tests run
+        run: |
+          go test -c -o "$RUNNER_TEMP/cgroup.test" ./internal/cgroup
+          out=$(sudo systemd-run --pipe --wait --collect -p Delegate=yes -p User="$(id -un)" -p WorkingDirectory="$PWD" "$RUNNER_TEMP/cgroup.test" -test.v) || { echo "$out"; exit 1; }
+          echo "$out"
+          ! grep -q -e '--- SKIP' <<<"$out"
       - run: go test -race -count=1 ./...
         env:
           MARQUIRE_MQDB_BIN: /home/runner/.cargo/bin/mq-db

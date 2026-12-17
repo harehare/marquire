@@ -97,13 +97,26 @@ func (r *ring) String() string {
 	return s
 }
 
-// command prepares one run of mq-db that may reach only what grant names.
-func (a *Agent) command(ctx context.Context, grant sandbox.Paths, bin string, args ...string) (*exec.Cmd, error) {
-	if !a.Sandbox {
-		return exec.CommandContext(ctx, bin, args...), nil
+// command prepares one run of mq-db that may reach only what grant names, and use only what the
+// agent's limits allow. Call release when it is done, whether or not it started.
+func (a *Agent) command(ctx context.Context, grant sandbox.Paths, bin string, args ...string) (*exec.Cmd, func(), error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if a.Sandbox {
+		var err error
+		if cmd, err = sandbox.Command(ctx, grant, bin, args...); err != nil {
+			return nil, nil, err
+		}
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 
-	return sandbox.Command(ctx, grant, bin, args...)
+	release, err := a.Cgroup.Attach(cmd, args[0])
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return cmd, release, nil
 }
 
 // minimalEnv is all a child gets: not the agent's environment, which holds the agent token.
@@ -150,10 +163,16 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		grant.Read = []string{a.Data.CertFile, a.Data.KeyFile}
 	}
 	// The context does not stop it: terminate does, in order.
-	cmd, err := a.command(context.Background(), grant, bin, args...)
+	cmd, release, err := a.command(context.Background(), grant, bin, args...)
 	if err != nil {
 		return nil, err
 	}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
 	// Documents have paths a tenant chose, and mq-db 0.4 releases can read files at those paths
 	// (its /mq endpoint, which the gateway does not expose). It runs in an empty directory so that
 	// nothing on the host is reachable that way.
@@ -169,10 +188,11 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 	}
 	// Own process group: a Ctrl-C aimed at the agent must not kill children before the agent has
 	// stopped them in order.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr.Setpgid = true
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	started = true
 	p := &proc{cmd: cmd, client: a.dataClient, spec: specKey(in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
 	addrs := make(chan string, 1)
 
@@ -189,7 +209,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		}
 		_, _ = io.Copy(out, r)
 	}()
-	go func() { p.err = cmd.Wait(); close(p.done) }()
+	go func() { p.err = cmd.Wait(); release(); close(p.done) }()
 	_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintf("%d %s\n", cmd.Process.Pid, bin)), 0o600)
 
 	deadline := time.Now().Add(a.StartTimeout)

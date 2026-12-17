@@ -250,10 +250,11 @@ func (a *Agent) enableWAL(ctx context.Context, bin, dir string) error {
 // It runs in dir, which it may write, along with whatever grant names.
 func (a *Agent) mqdb(ctx context.Context, grant sandbox.Paths, bin, dir string, args ...string) (string, error) {
 	grant.Write = append(grant.Write, dir)
-	cmd, err := a.command(ctx, grant, bin, args...)
+	cmd, release, err := a.command(ctx, grant, bin, args...)
 	if err != nil {
 		return err.Error(), err
 	}
+	defer release()
 	cmd.Dir, cmd.Env = dir, minimalEnv(dir)
 	out, err := cmd.CombinedOutput()
 
