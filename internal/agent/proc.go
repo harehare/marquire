@@ -107,8 +107,10 @@ func (a *Agent) command(ctx context.Context, grant sandbox.Paths, bin string, ar
 }
 
 // minimalEnv is all a child gets: not the agent's environment, which holds the agent token.
+// TMPDIR is the database's own directory: mq-db keeps its lock files in the temporary directory,
+// and the sandbox lets it write nowhere else.
 func minimalEnv(home string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + home}
 }
 
 // listening is the first line mq-db prints on stdout once it is bound: the address it actually got.
