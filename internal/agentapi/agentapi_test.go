@@ -13,6 +13,7 @@ import (
 
 	"github.com/harehare/marquire/internal/agentapi"
 	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
 	"github.com/harehare/marquire/internal/store"
 	_ "github.com/harehare/marquire/internal/store/sqlstore"
 )
@@ -90,6 +91,58 @@ func TestListGivesThePlainKeyAndOnlyTheAgentsWork(t *testing.T) {
 	items, etag, changed, err := c.List(ctx, "a1", "", 0)
 	if err != nil || !changed || etag == "" || len(items) != 1 || items[0].ID != string(mine.DatabaseID) || items[0].DataKey != "k1" || items[0].Run != "running" {
 		t.Fatalf("%+v %q %v %v", items, etag, changed, err)
+	}
+}
+
+// An agent is told what each database may use: its organization's plan, and what an operator set
+// for the organization alone. A change reaches it in the next list, without restarting anything.
+func TestListSaysWhatADatabaseMayUse(t *testing.T) {
+	st, _, c := setup(t, "secret")
+
+	org := store.Org{ID: ids.NewOrgID(), Name: "acme", Plan: "free", CreatedAt: time.Now()}
+	if err := st.CreateOrg(ctx, org); err != nil {
+		t.Fatal(err)
+	}
+
+	in := store.Instance{DatabaseID: ids.NewDatabaseID(), OrgID: org.ID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "sealed:k1", Run: "running", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := st.PutInstance(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.ClaimInstance(ctx, in.DatabaseID, "a1")
+
+	list := func() agentapi.Instance {
+		t.Helper()
+
+		items, _, _, err := c.List(ctx, "a1", "", 0)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("%+v %v", items, err)
+		}
+
+		return items[0]
+	}
+
+	if l := list().Limits; l == nil || l.MemoryBytes != 256<<20 || l.CPUs != 0.5 {
+		t.Fatalf("the free plan's: %+v", l)
+	}
+
+	mem := int64(1 << 30)
+	if err := st.SetOrgLimits(ctx, org.ID, plan.Override{DBMemoryBytes: &mem}); err != nil {
+		t.Fatal(err)
+	}
+
+	if l := list().Limits; l == nil || l.MemoryBytes != 1<<30 || l.CPUs != 0.5 {
+		t.Fatalf("the organization's own memory, the plan's CPU: %+v", l)
+	}
+
+	// An organization the control plane does not know leaves it to the agent.
+	other := put(t, st)
+	_ = st.ClaimInstance(ctx, other.DatabaseID, "a1")
+
+	items, _, _, _ := c.List(ctx, "a1", "", 0)
+	for _, it := range items {
+		if it.ID == string(other.DatabaseID) && it.Limits != nil {
+			t.Fatalf("limits of an unknown organization: %+v", it.Limits)
+		}
 	}
 }
 

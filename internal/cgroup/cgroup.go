@@ -22,16 +22,10 @@ type Limits struct {
 	CPUs   float64 // CPU time, in cores
 }
 
-func (l Limits) none() bool { return l.Memory <= 0 && l.CPUs <= 0 }
-
-// Open prepares the limits, or returns nil (which Attach accepts) when there is nothing to limit,
+// Open prepares the limits, which are the defaults of what is started with none of its own, or returns nil (which Attach accepts) when
 // MARQUIRE_CGROUP=off, or the host cannot do it and required is false. On Linux a host that cannot
 // is an error when required.
 func Open(l Limits, required bool, log *slog.Logger) (*Manager, error) {
-	if l.none() {
-		return nil, nil
-	}
-
 	if os.Getenv("MARQUIRE_CGROUP") == "off" {
 		log.Warn("mq-db has no memory or CPU limit: MARQUIRE_CGROUP=off")
 		return nil, nil

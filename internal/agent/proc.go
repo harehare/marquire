@@ -20,11 +20,13 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
+	"github.com/harehare/marquire/internal/cgroup"
 	"github.com/harehare/marquire/internal/sandbox"
 )
 
 // proc is one running mq-db.
 type proc struct {
+	group   *cgroup.Group // nil when nothing is limited
 	cmd     *exec.Cmd
 	url     string // where the agent reaches it, such as http://127.0.0.1:1234
 	addr    string // what the control plane is told
@@ -99,7 +101,7 @@ func (r *ring) String() string {
 
 // command prepares one run of mq-db that may reach only what grant names, and use only what the
 // agent's limits allow. Call release when it is done, whether or not it started.
-func (a *Agent) command(ctx context.Context, grant sandbox.Paths, bin string, args ...string) (*exec.Cmd, func(), error) {
+func (a *Agent) command(ctx context.Context, grant sandbox.Paths, limits cgroup.Limits, bin string, args ...string) (*exec.Cmd, *cgroup.Group, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	if a.Sandbox {
 		var err error
@@ -111,12 +113,12 @@ func (a *Agent) command(ctx context.Context, grant sandbox.Paths, bin string, ar
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 
-	release, err := a.Cgroup.Attach(cmd, args[0])
+	g, err := a.Cgroup.Attach(cmd, args[0], limits)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	return cmd, release, nil
+	return cmd, g, nil
 }
 
 // minimalEnv is all a child gets: not the agent's environment, which holds the agent token.
@@ -163,14 +165,14 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		grant.Read = []string{a.Data.CertFile, a.Data.KeyFile}
 	}
 	// The context does not stop it: terminate does, in order.
-	cmd, release, err := a.command(context.Background(), grant, bin, args...)
+	cmd, group, err := a.command(context.Background(), grant, limitsOf(in), bin, args...)
 	if err != nil {
 		return nil, err
 	}
 	started := false
 	defer func() {
 		if !started {
-			release()
+			group.Release()
 		}
 	}()
 	// Documents have paths a tenant chose, and mq-db 0.4 releases can read files at those paths
@@ -193,7 +195,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		return nil, err
 	}
 	started = true
-	p := &proc{cmd: cmd, client: a.dataClient, spec: specKey(in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
+	p := &proc{group: group, cmd: cmd, client: a.dataClient, spec: specKey(in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
 	addrs := make(chan string, 1)
 
 	go func() {
@@ -209,7 +211,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		}
 		_, _ = io.Copy(out, r)
 	}()
-	go func() { p.err = cmd.Wait(); release(); close(p.done) }()
+	go func() { p.err = cmd.Wait(); group.Release(); close(p.done) }()
 	_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintf("%d %s\n", cmd.Process.Pid, bin)), 0o600)
 
 	deadline := time.Now().Add(a.StartTimeout)
@@ -281,4 +283,13 @@ func sameProgram(pid int, bin string) bool {
 	}
 
 	return filepath.Base(strings.TrimSpace(string(out))) == filepath.Base(bin)
+}
+
+// limitsOf is what the control plane says this database may use.
+func limitsOf(in agentapi.Instance) cgroup.Limits {
+	if in.Limits == nil {
+		return cgroup.Limits{}
+	}
+
+	return cgroup.Limits{Memory: in.Limits.MemoryBytes, CPUs: in.Limits.CPUs}
 }

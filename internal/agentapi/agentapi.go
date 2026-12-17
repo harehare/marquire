@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/harehare/marquire/internal/ids"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,6 +22,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
 
 	"github.com/harehare/marquire/internal/pki"
 	"github.com/harehare/marquire/internal/store"
@@ -51,6 +53,15 @@ type Instance struct {
 	Copied bool `json:"copied,omitempty"`
 	// MoveTo asks the agent to hand the database to another (Report.Handoff).
 	MoveTo string `json:"move_to,omitempty"`
+	// Limits are what the database may use while it runs: its organization's plan, and whatever an
+	// operator set for the organization. A zero field leaves it to the agent's own default.
+	Limits *Limits `json:"limits,omitempty"`
+}
+
+// Limits of a running database. They do not restart it.
+type Limits struct {
+	MemoryBytes int64   `json:"memory_bytes,omitempty"`
+	CPUs        float64 `json:"cpus,omitempty"`
 }
 
 // Op is a one-off job for the agent's host: take a backup, restore one, or remove one. The
@@ -213,6 +224,7 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 		return List{}, "", err
 	}
 	out := List{Instances: []Instance{}}
+	orgs := map[ids.OrgID]*Limits{} // what each organization's databases may use, read once
 
 	for _, in := range rows {
 		item := Instance{ID: string(in.DatabaseID), MqdbVersion: in.MqdbVersion, Generation: in.Generation, Run: in.Run, Config: in.Config, KeyEpoch: in.KeyEpoch, Traceparent: in.Traceparent}
@@ -230,6 +242,15 @@ func (s *Server) snapshot(ctx context.Context, agent string) (List, string, erro
 
 		item.DataKey, item.Epoch, item.ReplicaEpoch = key, in.Epoch, in.ReplicaEpoch
 		item.Copied, item.MoveTo = in.ReplicatedAt != nil, in.MoveTo
+
+		limits, seen := orgs[in.OrgID]
+		if !seen {
+			if limits, err = s.limitsOf(ctx, in.OrgID); err != nil {
+				return List{}, "", err
+			}
+			orgs[in.OrgID] = limits
+		}
+		item.Limits = limits
 		for sealed, dst := range map[string]*string{in.NextDataKey: &item.NextDataKey, in.PrevDataKey: &item.PrevDataKey} {
 			if sealed == "" {
 				continue
@@ -655,4 +676,23 @@ func (c *Client) Report(ctx context.Context, id string, r Report) error {
 // ReportOp reports the result of an op.
 func (c *Client) ReportOp(ctx context.Context, id string, r OpReport) error {
 	return c.post(ctx, "/agent/v1/ops/"+id+"/report", r)
+}
+
+// limitsOf is what the databases of an organization may use, or nil if it has no say.
+func (s *Server) limitsOf(ctx context.Context, orgID ids.OrgID) (*Limits, error) {
+	org, err := s.Store.GetOrg(ctx, orgID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil // the organization is gone; its databases are being removed
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	l := plan.For(org.Plan, org.LimitOverrides)
+	if l.DBMemoryBytes == 0 && l.DBCPUs == 0 {
+		return nil, nil
+	}
+
+	return &Limits{MemoryBytes: l.DBMemoryBytes, CPUs: l.DBCPUs}, nil
 }
