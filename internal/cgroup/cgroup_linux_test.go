@@ -88,6 +88,11 @@ func TestLimitsApply(t *testing.T) {
 		t.Errorf("cpu.max %q", got)
 	}
 
+	// Memory over the limit must not go to swap, or the process is not killed.
+	if got := read("memory.swap.max"); got != "0" && !m.noSwapLimit.Load() {
+		t.Errorf("memory.swap.max %q", got)
+	}
+
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	release()

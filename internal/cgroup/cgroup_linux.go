@@ -3,6 +3,7 @@ package cgroup
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -30,6 +31,8 @@ type Manager struct {
 	res    *cgroup2.Resources
 	log    *slog.Logger
 	seq    atomic.Uint64
+	// noSwapLimit is set once the kernel turns out not to account swap (no memory.swap.max).
+	noSwapLimit atomic.Bool
 }
 
 func open(l Limits, log *slog.Logger) (*Manager, error) {
@@ -92,6 +95,32 @@ func open(l Limits, log *slog.Logger) (*Manager, error) {
 	return &Manager{parent: parent, root: root, res: res, log: log}, nil
 }
 
+// resources are the settings of a new cgroup. Memory over the limit must not go to swap, or the
+// process would not be killed, only slow the whole host down.
+func (m *Manager) resources() *cgroup2.Resources {
+	r := *m.res
+	if r.Memory != nil && !m.noSwapLimit.Load() {
+		mem := *r.Memory
+		mem.Swap = ptr(int64(0))
+		r.Memory = &mem
+	}
+
+	return &r
+}
+
+// swapNotAccounted says whether err is the kernel saying it has no limit for swap, and from now
+// on leaves it out.
+func (m *Manager) swapNotAccounted(err error) bool {
+	if !errors.Is(err, fs.ErrNotExist) || m.noSwapLimit.Load() {
+		return false
+	}
+
+	m.noSwapLimit.Store(true)
+	m.log.Warn("this kernel does not account swap, so a database over its memory limit may use swap before it is killed (boot with swapaccount=1)")
+
+	return true
+}
+
 // Attach makes cmd start inside a new cgroup with the limits. Call release once the process has
 // been waited for: it removes the cgroup and says if the process was killed for its memory.
 // A nil Manager attaches nothing.
@@ -102,7 +131,11 @@ func (m *Manager) Attach(cmd *exec.Cmd, name string) (release func(), err error)
 
 	label := fmt.Sprintf("mq-db-%s-%d", name, m.seq.Add(1))
 
-	child, err := m.root.NewChild(label, m.res)
+	child, err := m.root.NewChild(label, m.resources())
+	if m.swapNotAccounted(err) {
+		child, err = m.root.NewChild(label, m.resources())
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("cannot make a cgroup: %w", err)
 	}
