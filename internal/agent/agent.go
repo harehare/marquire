@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/harehare/marquire/internal/cgroup"
+
 	"github.com/harehare/marquire/internal/agentapi"
 	"github.com/harehare/marquire/internal/backupstore"
 	"github.com/harehare/marquire/internal/store"
@@ -59,6 +61,8 @@ type Config struct {
 	// Sandbox confines every mq-db that touches a database to that database's files (see package
 	// sandbox). The host must support it.
 	Sandbox bool
+	// Cgroup limits the memory and CPU of each mq-db. Nil means no limit.
+	Cgroup *cgroup.Manager
 	// Remote, if set, is where finished backups are also copied, off this host.
 	Remote backupstore.Store
 	// MeasureEvery is how often a running database's size is read and reported. Default 1m; negative turns it off.

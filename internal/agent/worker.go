@@ -359,10 +359,11 @@ func (a *Agent) initStore(ctx context.Context, bin, dir string) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd, err := a.command(ctx, sandbox.Paths{Write: []string{dir}}, bin, "index", "-o", storePath, "empty")
+	cmd, release, err := a.command(ctx, sandbox.Paths{Write: []string{dir}}, bin, "index", "-o", storePath, "empty")
 	if err != nil {
 		return err
 	}
+	defer release()
 	cmd.Dir = dir
 
 	cmd.Env = minimalEnv(dir)

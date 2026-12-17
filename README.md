@@ -130,6 +130,8 @@ Every setting is a flag or an environment variable.
 | `--agent-cert-any-name` / `MARQUIRE_AGENT_CERT_ANY_NAME=1` | off | With mutual TLS, accept an agent certificate whose name is not the agent's `-id`. Any agent can then speak for another |
 | `--data-ca` / `MARQUIRE_DATA_CA` | system CAs | CA that issued the certificates of databases on other hosts ([runbook](docs/runbooks/mtls.md)) |
 | `MARQUIRE_AGENT_TOKEN` | generated in `<data>/agent-token` | Agent authentication. Give the same value to a remote agent |
+| `--db-memory` / `MARQUIRE_DB_MEMORY` | `1GiB` | Most memory one database may use, such as `512MiB`. Above it the process is killed and restarted. Needs Linux with cgroup v2 and `Delegate=yes` (see [deployment](docs/deployment.md#limits-on-each-database)) |
+| `--db-cpus` / `MARQUIRE_DB_CPUS` | `1` | Most CPU cores one database may use |
 | `--workers` / `MARQUIRE_WORKERS` | `2` | Concurrent operations. A negative value turns job execution off |
 | `--trusted-proxies` / `MARQUIRE_TRUSTED_PROXIES` | none | CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limits |
 | `--webhook-allow-private` / `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | off | development only: let webhooks use http and private addresses |

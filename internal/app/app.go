@@ -29,6 +29,7 @@ import (
 	"github.com/harehare/marquire/internal/apidocs"
 	"github.com/harehare/marquire/internal/auth"
 	"github.com/harehare/marquire/internal/backupstore"
+	"github.com/harehare/marquire/internal/cgroup"
 	"github.com/harehare/marquire/internal/console"
 	"github.com/harehare/marquire/internal/gateway"
 	"github.com/harehare/marquire/internal/jobs"
@@ -77,6 +78,9 @@ type Settings struct {
 	// TrustedProxies is a comma-separated list of CIDRs or addresses of reverse proxies in front
 	// of the service; their X-Forwarded-For is used as the client address for rate limits.
 	TrustedProxies string // MARQUIRE_TRUSTED_PROXIES
+	// DBMemory and DBCPUs limit each mq-db started by the in-process agent (see OpenCgroup).
+	DBMemory string  // MARQUIRE_DB_MEMORY, such as 1GiB
+	DBCPUs   float64 // MARQUIRE_DB_CPUS
 	// IdleAfter is how long a database may go without a query before it is scaled to zero.
 	IdleAfter time.Duration // MARQUIRE_IDLE_AFTER, default 5m
 	// ArchiveEvery is how often the in-process agent copies each database's write-ahead log into
@@ -183,6 +187,11 @@ func FromEnv() Settings {
 	s.BackupURL = os.Getenv("MARQUIRE_BACKUP_URL")
 	if d, err := time.ParseDuration(os.Getenv("MARQUIRE_ARCHIVE_EVERY")); err == nil {
 		s.ArchiveEvery = d
+	}
+
+	s.DBMemory = os.Getenv("MARQUIRE_DB_MEMORY")
+	if n, err := strconv.ParseFloat(os.Getenv("MARQUIRE_DB_CPUS"), 64); err == nil {
+		s.DBCPUs = n
 	}
 
 	if n, err := strconv.Atoi(os.Getenv("MARQUIRE_WORKERS")); err == nil {
@@ -396,6 +405,37 @@ func (a *App) sandbox() (bool, error) {
 	return sandbox.Enabled(!a.settings.local() || a.settings.TLSDomain != "", a.log)
 }
 
+// Default limits of each database. A database of a few thousand documents needs about 100 MB.
+const (
+	DefaultDBMemory = 1 << 30
+	DefaultDBCPUs   = 1.0
+)
+
+// OpenCgroup limits the memory and CPU of each mq-db an agent starts, 1 GiB and one core unless
+// told otherwise. When the limits are set explicitly, a Linux host that cannot apply them is an
+// error; otherwise it is a warning.
+func OpenCgroup(memory string, cpus float64, log *slog.Logger) (*cgroup.Manager, error) {
+	l := cgroup.Limits{Memory: DefaultDBMemory, CPUs: DefaultDBCPUs}
+
+	if memory != "" {
+		n, err := cgroup.ParseBytes(memory)
+		if err != nil || n == 0 {
+			return nil, fmt.Errorf("the memory limit of a database: %q is not a size such as 512MiB or 2GiB", memory)
+		}
+		l.Memory = n
+	}
+
+	if cpus < 0 {
+		return nil, errors.New("the CPU limit of a database cannot be negative")
+	}
+
+	if cpus > 0 {
+		l.CPUs = cpus
+	}
+
+	return cgroup.Open(l, memory != "" || cpus > 0, log)
+}
+
 // CheckAgent fails if the in-process agent could not run, for example because mq-db is missing
 // or its version cannot be read. Call it before serving: a control plane that cannot start databases should not
 // look healthy.
@@ -410,6 +450,10 @@ func (a *App) CheckAgent() error {
 
 	if _, err := a.sandbox(); err != nil {
 		return err
+	}
+
+	if _, err := cgroup.ParseBytes(a.settings.DBMemory); a.settings.DBMemory != "" && err != nil {
+		return fmt.Errorf("MARQUIRE_DB_MEMORY: %w", err)
 	}
 	_, err := OpenBackupURL(a.settings.BackupURL)
 
@@ -442,9 +486,13 @@ func (a *App) RunAgent(ctx context.Context, baseURL string) error {
 	if err != nil {
 		return err
 	}
+	limits, err := OpenCgroup(a.settings.DBMemory, a.settings.DBCPUs, a.log)
+	if err != nil {
+		return err
+	}
 	super := a.supervisor()
 	super.Run(ctx, "in-process agent", func(ctx context.Context) error {
-		return agent.New(agent.Config{Sandbox: sandboxed, Remote: remote, ID: "local", Dir: filepath.Join(a.settings.DataDir, "agent"), Log: a.log.With("component", "agent"),
+		return agent.New(agent.Config{Sandbox: sandboxed, Cgroup: limits, Remote: remote, ID: "local", Dir: filepath.Join(a.settings.DataDir, "agent"), Log: a.log.With("component", "agent"),
 			Control: &agentapi.Client{Base: baseURL, Token: a.agentToken}, Binaries: bins, Tel: a.Telemetry, ArchiveEvery: a.settings.ArchiveEvery, Super: super}).Run(ctx)
 	})
 

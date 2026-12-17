@@ -52,6 +52,12 @@ All settings are in the [README](../README.md#configuration). The ones that matt
 | `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | `1` lets webhooks use http and private addresses. Development only: otherwise a webhook could reach your internal network |
 | `MARQUIRE_IDLE_AFTER` | How soon idle databases scale to zero (default `5m`) |
 
+## Limits on each database
+
+Each `mq-db` runs in a cgroup of its own, limited to 1 GiB of memory and one CPU core (`--db-memory`, `--db-cpus`), so that one database cannot starve the others. A database over its memory limit is killed, logged as `mq-db was killed for using more memory than its limit`, and restarted; its queries fail meanwhile. A database of a few thousand documents needs about 100 MB.
+
+This needs Linux with cgroup v2 and a cgroup the service may write to. The unit in [deploy/vps](../deploy/vps/) has `Delegate=yes` (and no `ProtectControlGroups=`, which makes cgroups read-only); do the same in the unit of a `marquire agent`. Where the host cannot, the service starts and logs a warning, unless you set a limit yourself, which then makes it an error. `MARQUIRE_CGROUP=off` turns the limits off.
+
 ## Sign in with GitHub or Google
 
 Optional. People can always sign up with an email and a password; this adds buttons to the sign-in page. Register the service with each provider you want, using this **callback address** (it must match exactly):
@@ -89,6 +95,7 @@ Start the control plane with `--no-agent` or keep its own agent, and run `marqui
 ```ini
 [Service]
 User=marquire
+Delegate=yes
 EnvironmentFile=/etc/marquire/agent.env   # MARQUIRE_AGENT_TOKEN=..., MARQUIRE_BACKUP_URL=...
 ExecStart=/usr/local/bin/marquire agent -cp https://marquire.example.com -id db-host-1 -dir /var/lib/marquire-agent -tls-ca /etc/marquire/ca.crt -client-cert /etc/marquire/db-host-1.crt -client-key /etc/marquire/db-host-1.key
 Restart=always
@@ -106,3 +113,4 @@ A new database goes to the agent with the most free disk for each database it ho
 - [ ] Six wrong logins from one address return 429, and a second client's logins are not blocked.
 - [ ] A backup is taken and restored into a new database, and `/var/backups/marquire` is copied off the server.
 - [ ] The service comes back after `reboot`.
+- [ ] `systemd-cgls` shows each database in its own `mq-db-serve-…` cgroup, and `memory.max` in it is the limit.

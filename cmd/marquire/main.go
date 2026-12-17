@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -167,6 +168,8 @@ func serve(args []string) error {
 	fs.StringVar(&s.BackupURL, "backup-url", s.BackupURL, "also copy backups here: file:<dir>, s3://bucket/prefix or rclone:remote:path")
 	fs.StringVar(&s.StatusURL, "status-url", s.StatusURL, "a status page hosted elsewhere, which the console links to")
 	fs.BoolVar(&s.WebhookAllowPrivate, "webhook-allow-private", s.WebhookAllowPrivate, "development only: let webhooks use http and local or private addresses")
+	fs.StringVar(&s.DBMemory, "db-memory", s.DBMemory, "most memory one database may use, such as 512MiB (default 1GiB); above it the process is killed and restarted. Linux with cgroup v2")
+	fs.Float64Var(&s.DBCPUs, "db-cpus", s.DBCPUs, "most CPU cores one database may use (default 1)")
 	fs.IntVar(&s.Workers, "workers", s.Workers, "operations that run at once (default 2); negative disables the job executor")
 	_ = fs.Parse(args)
 
@@ -294,6 +297,9 @@ func agentCmd(args []string) error {
 	fs.StringVar(&data.CertFile, "data-cert", "", "serve databases over TLS with this certificate (PEM); required off the loopback address")
 	fs.StringVar(&data.KeyFile, "data-key", "", "private key for -data-cert")
 	dataCA := fs.String("data-ca", "", "CA that issued -data-cert (default -tls-ca)")
+	dbCPUs, _ := strconv.ParseFloat(os.Getenv("MARQUIRE_DB_CPUS"), 64)
+	dbMemory := fs.String("db-memory", os.Getenv("MARQUIRE_DB_MEMORY"), "most memory one database may use, such as 512MiB (default 1GiB)")
+	fs.Float64Var(&dbCPUs, "db-cpus", dbCPUs, "most CPU cores one database may use (default 1)")
 	_ = fs.Parse(args)
 
 	if *cp == "" {
@@ -379,7 +385,12 @@ func agentCmd(args []string) error {
 		return err
 	}
 
-	return agent.New(agent.Config{Sandbox: sandboxed, Data: data, Remote: remote, ID: *id, Dir: *dir, Log: log, Binaries: bins, Control: client, ArchiveEvery: *archiveEvery, MaxDatabases: *maxDBs}).Run(ctx)
+	limits, err := app.OpenCgroup(*dbMemory, dbCPUs, log)
+	if err != nil {
+		return err
+	}
+
+	return agent.New(agent.Config{Sandbox: sandboxed, Cgroup: limits, Data: data, Remote: remote, ID: *id, Dir: *dir, Log: log, Binaries: bins, Control: client, ArchiveEvery: *archiveEvery, MaxDatabases: *maxDBs}).Run(ctx)
 }
 
 // pkiCmd manages the small CA behind mutual TLS.
