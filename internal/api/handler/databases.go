@@ -112,10 +112,24 @@ func (s *Server) ListDatabases(ctx context.Context, req gen.ListDatabasesRequest
 		return nil, err
 	}
 
+	insts, err := s.cfg.Store.ListOrgInstances(ctx, p.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[ids.DatabaseID]store.Instance, len(insts))
+
+	for _, in := range insts {
+		byID[in.DatabaseID] = in
+	}
 	out := gen.DatabaseList{Items: make([]gen.Database, 0, len(items)), NextPageToken: nextToken(next)}
+
 	for _, d := range items {
 		if p.mayUse(d.ID) {
-			out.Items = append(out.Items, toDatabase(d))
+			g := toDatabase(d)
+			if in, ok := byID[d.ID]; ok && d.State == store.DatabaseActive {
+				setServing(&g, in)
+			}
+			out.Items = append(out.Items, g)
 		}
 	}
 
@@ -138,6 +152,10 @@ func (s *Server) GetDatabase(ctx context.Context, req gen.GetDatabaseRequestObje
 	}
 	tag := etag(d.Version)
 	out := toDatabase(d)
+	if in, err := s.cfg.Store.GetInstance(ctx, d.ID); err == nil && d.State == store.DatabaseActive {
+		setServing(&out, in)
+	}
+
 	if d.Config.Replicated != nil && *d.Config.Replicated {
 		in, err := s.cfg.Store.GetInstance(ctx, d.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -342,4 +360,25 @@ func (s *Server) saveAndRecord(ctx context.Context, tx store.Store, d store.Data
 	}
 
 	return op, tx.CreateOperation(ctx, op)
+}
+
+// setServing says whether the instance serves queries, and what a compaction would reclaim.
+func setServing(g *gen.Database, in store.Instance) {
+	state := gen.DatabaseServingStateStopped
+
+	switch {
+	case in.Hold != "":
+		state = gen.DatabaseServingStateCompacting
+	case in.Run == store.RunRunning && in.Phase == store.PhaseRunning:
+		state = gen.DatabaseServingStateRunning
+	case in.Run == store.RunRunning:
+		state = gen.DatabaseServingStateStarting
+	case in.Run != store.RunStopped:
+		return // being removed
+	}
+	g.Serving = &struct {
+		ReclaimableBytes        *int64                   `json:"reclaimable_bytes,omitempty"`
+		ReclaimableMeasuredTime *time.Time               `json:"reclaimable_measured_time,omitempty"`
+		State                   gen.DatabaseServingState `json:"state"`
+	}{State: state, ReclaimableBytes: in.DeadBytes, ReclaimableMeasuredTime: in.DeadMeasuredAt}
 }

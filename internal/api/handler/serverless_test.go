@@ -113,3 +113,50 @@ func TestWakeADatabase(t *testing.T) {
 	other := e.verifiedUser("b@example.com")
 	problem(t, e.do("POST", "/databases/"+string(d.ID)+"/wake", other.Token, nil), 404, "not-found")
 }
+
+// The list says which databases are scaled to zero, running or being compacted, and what a
+// compaction would reclaim.
+func TestTheListSaysHowEachDatabaseIsServing(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	u := e.verifiedUser("a@example.com")
+	now := e.now()
+
+	make := func(name string, run store.RunState) store.Database {
+		d := store.Database{ID: ids.NewDatabaseID(), OrgID: u.OrgID, Name: name, MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+		if err := e.store.CreateDatabase(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := e.store.PutInstance(ctx, store.Instance{DatabaseID: d.ID, OrgID: u.OrgID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: run, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+
+		return d
+	}
+	asleep, held := make("asleep", store.RunStopped), make("held", store.RunStopped)
+
+	if err := e.store.SetInstanceDead(ctx, asleep.ID, 12345, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.store.HoldInstance(ctx, held.ID, "compact", now); err != nil {
+		t.Fatal(err)
+	}
+
+	var l gen.DatabaseList
+	e.do("GET", "/databases", u.Token, nil).decode(t, &l)
+
+	got := map[string]gen.Database{}
+	for _, d := range l.Items {
+		got[d.Name] = d
+	}
+
+	if s := got["asleep"].Serving; s == nil || s.State != gen.DatabaseServingStateStopped || s.ReclaimableBytes == nil || *s.ReclaimableBytes != 12345 {
+		t.Fatalf("asleep: %+v", s)
+	}
+
+	if s := got["held"].Serving; s == nil || s.State != gen.DatabaseServingStateCompacting {
+		t.Fatalf("held: %+v", s)
+	}
+}

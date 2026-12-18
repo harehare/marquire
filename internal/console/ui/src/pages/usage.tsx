@@ -25,9 +25,11 @@ export function UsagePage() {
       <LimitNotices org={me.org} />
       <div>
         <h2>{u.month}</h2>
+        {u.forecast?.reaches_limit_on && <div className="notice" role="status">At the pace so far, this month's {u.queries_limit.toLocaleString()} queries run out on <strong>{u.forecast.reaches_limit_on}</strong> (UTC). A quiet stretch moves that later; a burst, earlier.</div>}
         <div className="card"><DayChart usage={u} /><p className="muted gap-top">Queries per day (UTC). Red is the share that failed.</p></div>
         <div className="card grid">
           <Stat label="Queries" value={t.queries} of={u.queries_limit} />
+          {u.forecast && <Stat label="Projected this month" value={u.forecast.projected_queries} />}
           <Stat label="Errors" value={t.errors} />
           <Stat label="Data returned" value={human(t.bytes_out)} />
           <Stat label="Running time" value={hours(t.running_seconds)} />

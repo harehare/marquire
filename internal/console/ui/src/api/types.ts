@@ -32,6 +32,7 @@ export interface Database {
   branch?: { database_id: string; expire_time: string };
   config?: { replicated?: boolean; idle_after_s?: number };
   replicated_time?: string;
+  serving?: { state: "running" | "starting" | "stopped" | "compacting"; reclaimable_bytes?: number; reclaimable_measured_time?: string };
 }
 
 export interface DayUsage { day: string; queries: number; errors: number }
@@ -50,6 +51,7 @@ export interface Usage {
   month: string;
   queries_limit: number;
   queries_refused_above?: number;
+  forecast?: { projected_queries: number; reaches_limit_on?: string };
   days: DayUsage[];
   totals: { queries: number; errors: number; bytes_out: number; running_seconds: number; cold_starts?: number };
   databases: DatabaseUsage[];

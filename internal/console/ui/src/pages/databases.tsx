@@ -12,6 +12,13 @@ import { fmt, human, DB_NAME_PATTERN } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { databasePath, orgPath } from "../routes";
 
+const SERVING_LABEL = { running: "Running", starting: "Starting", stopped: "Scaled to zero", compacting: "Compacting" } as const;
+const SERVING_HINT = {
+  running: "Serving queries now.",
+  starting: "Starting; queries wait a moment.",
+  stopped: "Stopped while idle; the next query starts it.",
+  compacting: "Stopped while its store is compacted; queries get 503 until it is done.",
+} as const;
 const SPARK_CARDS = 12; // cards that get a chart: each one is a request of its own
 
 function CreateForm() {
@@ -103,6 +110,7 @@ export function DatabasesPage() {
       <article className="tile" key={d.id}>
         <div className="tile-head"><Link className="tile-name" to={databasePath(me.org.id, d.id)}>{d.name}</Link><Badge state={d.state} /></div>
         <div className="muted">{m?.document_count === 0 ? "No documents yet" : facts}</div>
+        {d.serving && <div className="muted" title={SERVING_HINT[d.serving.state]}>{SERVING_LABEL[d.serving.state]}{d.serving.reclaimable_bytes ? ` · ${human(d.serving.reclaimable_bytes)} to reclaim` : ""}</div>}
         {days ? <Sparkline usage={days} /> : null}
         <div className="tile-foot">
           <span className="muted">{m?.queries || 0} queries this month</span>

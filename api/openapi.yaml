@@ -1029,9 +1029,17 @@ components:
         to: {type: string, description: 'YYYY-MM-DD'}
         queries_limit: {type: integer, format: int64, description: 'The plan''s monthly query limit'}
         queries_refused_above: {type: integer, format: int64, description: 'Where queries are refused: the limit plus the overage the plan lets pass it. Equal to the limit if the plan has none'}
+        forecast: {$ref: '#/components/schemas/QueryForecast'}
         totals: {$ref: '#/components/schemas/UsageAmounts'}
         databases: {type: array, items: {$ref: '#/components/schemas/UsageByDatabase'}}
         days: {type: array, items: {$ref: '#/components/schemas/UsageByDay'}}
+    QueryForecast:
+      type: object
+      description: 'Where the month is heading at the pace so far (a straight line). Only for the current month of the whole organization, and after the first day'
+      required: [projected_queries]
+      properties:
+        projected_queries: {type: integer, format: int64, description: 'Queries by the end of the month at this pace'}
+        reaches_limit_on: {type: string, description: 'YYYY-MM-DD (UTC) the monthly limit is passed at this pace. Absent if the month ends under it or it is already passed'}
     UsageByDatabase:
       type: object
       required: [database_id, queries, errors, bytes_out, running_seconds, cold_starts]
@@ -1545,6 +1553,14 @@ components:
           properties:
             database_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The database it was copied from'}
             expire_time: {type: string, format: date-time, description: 'When the branch is deleted'}
+        serving:
+          type: object
+          description: 'Whether queries are served now. Absent while the database is being created or deleted'
+          required: [state]
+          properties:
+            state: {type: string, enum: [running, starting, stopped, compacting], description: '`stopped` is scaled to zero: the next query starts it. `compacting` is stopped for a compaction, and refuses queries until it is done'}
+            reclaimable_bytes: {type: integer, format: int64, description: 'What a compaction would reclaim, by a trial vacuum of a copy of the store. Absent if never measured, and after a compaction'}
+            reclaimable_measured_time: {type: string, format: date-time}
         create_time: {type: string, format: date-time}
         replicated_time: {type: string, format: date-time, description: 'Up to when a replicated database is copied off its host. Given by GET of one database; absent if never'}
     WakeStatus:

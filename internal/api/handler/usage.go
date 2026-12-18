@@ -76,6 +76,9 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 		total.ColdStarts += r.ColdStarts
 	}
 	out.Totals = amounts(total)
+	if req.Params.DatabaseId == nil {
+		out.Forecast = forecastQueries(total.Queries, limits.MaxQueriesPerMonth, s.cfg.Now(), at)
+	}
 	// Sizes are as of now, whatever the month; a database that took no queries still has one.
 	insts, err := s.cfg.Store.ListOrgInstances(ctx, p.OrgID)
 	if err != nil {
@@ -122,4 +125,33 @@ func sortedKeys(m map[string]*store.UsageRow) []string {
 	sort.Strings(ks)
 
 	return ks
+}
+
+// forecastQueries says where the month is heading if queries keep coming at the pace so far. It is
+// only for the month that is running, and only once a day has passed, as the first hours say
+// little. It is a straight line: a quiet weekend or a burst will move it.
+func forecastQueries(so, limit int64, now, month time.Time) *gen.QueryForecast {
+	from, to := monthBounds(month)
+	start, _ := time.Parse("2006-01-02", from)
+	end, _ := time.Parse("2006-01-02", to)
+	now = now.UTC()
+
+	if now.Before(start) || !now.Before(end.AddDate(0, 0, 1)) {
+		return nil // not this month
+	}
+	days := now.Sub(start).Hours() / 24
+	if days < 1 || so <= 0 {
+		return nil
+	}
+	total := end.AddDate(0, 0, 1).Sub(start).Hours() / 24
+	perDay := float64(so) / days
+	out := &gen.QueryForecast{ProjectedQueries: int64(perDay * total)}
+
+	if limit > 0 && so < limit && out.ProjectedQueries > limit {
+		at := start.Add(time.Duration(float64(limit) / perDay * 24 * float64(time.Hour)))
+		d := at.Format("2006-01-02")
+		out.ReachesLimitOn = &d
+	}
+
+	return out
 }
