@@ -665,6 +665,47 @@ func (c *Client) SQL(ctx context.Context, dbID, query string) (json.RawMessage, 
 	return c.data(ctx, dbID, "sql", map[string]string{"query": query})
 }
 
+// BatchResult is the answer to one statement of SQLBatch.
+type BatchResult struct {
+	// Status is what the database answered (200 for a statement that worked).
+	Status int `json:"status"`
+	// Body is its answer: JSON as it came, or a JSON string for text.
+	Body json.RawMessage `json:"body"`
+}
+
+// BatchAnswer is what SQLBatch returns.
+type BatchAnswer struct {
+	// Results has an entry for each statement that was run, in order.
+	Results []BatchResult `json:"results"`
+	// Completed is how many succeeded.
+	Completed int `json:"completed"`
+	// Stopped says why fewer ran than were sent: "error" (a statement failed), "quota" (the monthly
+	// allowance ran out). Empty if every statement ran.
+	Stopped string `json:"stopped,omitempty"`
+}
+
+// SQLBatch runs up to 50 statements in one request, in order. It is not a transaction: the
+// statements that worked before a failure stay done. A failed statement ends the batch unless
+// continueOnError is set. Each statement counts as a query for the monthly allowance.
+func (c *Client) SQLBatch(ctx context.Context, dbID string, queries []string, continueOnError bool) (BatchAnswer, error) {
+	body := map[string]any{"queries": queries}
+	if continueOnError {
+		body["continue_on_error"] = true
+	}
+
+	raw, err := c.data(ctx, dbID, "sql/batch", body)
+	if err != nil {
+		return BatchAnswer{}, err
+	}
+
+	var out BatchAnswer
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return BatchAnswer{}, err
+	}
+
+	return out, nil
+}
+
 func (c *Client) data(ctx context.Context, dbID, kind string, body any) (json.RawMessage, error) {
 	var out json.RawMessage
 

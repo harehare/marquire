@@ -1,0 +1,210 @@
+"""Python client for the Marquire API.
+
+It has no dependencies (only the standard library) and covers what a script or a notebook does with
+a database: create and branch it, put documents in, query it.
+
+    from marquire import Marquire
+
+    c = Marquire("https://marquire.example.com", token)
+    db = c.create_database("notes")           # waits until it is ready
+    c.put_document(db["id"], "a.md", "# Hello")
+    rows = c.sql(db["id"], "SELECT path FROM documents")
+
+    preview = c.branch(db["id"], "pr-142", ttl_seconds=3 * 86400)   # a copy that deletes itself
+    c.wake(db["id"])                                                 # start it before a burst of queries
+    answers = c.sql_batch(db["id"], ["SELECT 1", "SELECT 2"])         # one request, several statements
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Iterable, Optional
+
+__all__ = ["Marquire", "MarquireError"]
+
+
+class MarquireError(Exception):
+    """An RFC 9457 problem returned by the service."""
+
+    def __init__(self, status: int, title: str, detail: str = "", retry_after: Optional[float] = None, code: str = ""):
+        super().__init__(f"{title} (HTTP {status}): {detail}" if detail else f"{title} (HTTP {status})")
+        self.status = status
+        self.title = title
+        self.detail = detail
+        self.retry_after = retry_after
+        # code is the problem type's last part, such as "quota-exceeded".
+        self.code = code
+
+
+class Marquire:
+    def __init__(self, base_url: str, token: str = "", *, poll_interval: float = 0.5, timeout: float = 300.0, request_timeout: float = 60.0):
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.poll_interval = poll_interval
+        self.timeout = timeout
+        self.request_timeout = request_timeout
+
+    # ---- plumbing
+
+    def _request(self, method: str, path: str, body: Any = None, headers: Optional[dict] = None) -> tuple[Any, dict]:
+        h = {"Accept": "application/json"}
+        if self.token:
+            h["Authorization"] = "Bearer " + self.token
+        data = None
+
+        if body is not None:
+            data = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        h.update(headers or {})
+        req = urllib.request.Request(self.base_url + path, data=data, method=method, headers=h)
+
+        try:
+            with urllib.request.urlopen(req, timeout=self.request_timeout) as resp:
+                raw = resp.read()
+                out_headers = dict(resp.headers.items())
+        except urllib.error.HTTPError as e:
+            raise _problem(e) from None
+
+        return (json.loads(raw) if raw else None), out_headers
+
+    def _data(self, method: str, path: str, body: Any = None) -> Any:
+        """A request on the data path. A database that is starting answers 503 with a hint: wait and ask again."""
+        for attempt in range(6):
+            try:
+                return self._request(method, path, body)[0]
+            except MarquireError as e:
+                if e.status != 503 or attempt == 5:
+                    raise
+                time.sleep(max(e.retry_after or 1, 1))
+
+    # ---- databases
+
+    def list_databases(self) -> list[dict]:
+        out, token = [], ""
+        while True:
+            q = "?page_size=100" + (("&page_token=" + urllib.parse.quote(token)) if token else "")
+            page = self._request("GET", "/v1/databases" + q)[0]
+            out += page["items"]
+            token = page.get("next_page_token") or ""
+            if not token:
+                return out
+
+    def get_database(self, db_id: str) -> dict:
+        return self._request("GET", f"/v1/databases/{db_id}")[0]
+
+    def find_database(self, id_or_name: str) -> dict:
+        """Accepts an ID or a name."""
+        try:
+            return self.get_database(id_or_name)
+        except MarquireError as e:
+            if e.status not in (400, 404):
+                raise
+        for d in self.list_databases():
+            if d["name"] == id_or_name:
+                return d
+        raise MarquireError(404, "Not Found", f"no database {id_or_name}")
+
+    def create_database(self, name: str, *, idle_after_s: Optional[int] = None, config: Optional[dict] = None) -> dict:
+        """Creates a database and waits until it is active.
+
+        idle_after_s is how many seconds without a query scale it to zero (30 and up); 0 keeps it
+        running, which the plan limits.
+        """
+        cfg = dict(config or {})
+        if idle_after_s is not None:
+            cfg["idle_after_s"] = idle_after_s
+        body: dict[str, Any] = {"name": name}
+        if cfg:
+            body["config"] = cfg
+        return self._finish(self._request("POST", "/v1/databases", body, {"Idempotency-Key": _key()})[0])
+
+    def delete_database(self, db_id: str) -> None:
+        _, headers = self._request("GET", f"/v1/databases/{db_id}")
+        etag = next((v for k, v in headers.items() if k.lower() == "etag"), "")
+        op = self._request("DELETE", f"/v1/databases/{db_id}", None, {"If-Match": etag, "Idempotency-Key": _key()})[0]
+        self.wait(op["id"])
+
+    def branch(self, db_id: str, name: str, *, ttl_seconds: Optional[int] = None) -> dict:
+        """Copies a database into a new one that is deleted after ttl_seconds (default 7 days, at most
+        30), and waits for it. The source is not changed."""
+        body: dict[str, Any] = {"name": name}
+        if ttl_seconds:
+            body["ttl_seconds"] = ttl_seconds
+        return self._finish(self._request("POST", f"/v1/databases/{db_id}/branches", body, {"Idempotency-Key": _key()})[0])
+
+    def restore(self, db_id: str, backup_id: str, new_name: str) -> dict:
+        """Creates a new database from a backup and waits for it. The source is not changed."""
+        body = {"backup_id": backup_id, "name": new_name}
+        return self._finish(self._request("POST", f"/v1/databases/{db_id}/restore", body, {"Idempotency-Key": _key()})[0])
+
+    def wake(self, db_id: str) -> str:
+        """Starts a database that is scaled to zero, so the next query does not wait. Returns "running" or "starting"."""
+        return self._request("POST", f"/v1/databases/{db_id}/wake")[0]["state"]
+
+    def wait(self, operation_id: str) -> dict:
+        """Polls an operation until it succeeds. Raises if it fails, is cancelled or takes too long."""
+        deadline = time.monotonic() + self.timeout
+        while True:
+            op = self._request("GET", f"/v1/operations/{operation_id}")[0]
+            if op["state"] == "succeeded":
+                return op
+            if op["state"] in ("failed", "cancelled"):
+                raise MarquireError(409, f"operation {op['state']}", json.dumps(op.get("error") or {}))
+            if time.monotonic() > deadline:
+                raise MarquireError(504, "timed out waiting for the operation", operation_id)
+            time.sleep(self.poll_interval)
+
+    def _finish(self, op: dict) -> dict:
+        self.wait(op["id"])
+        return self.get_database((op.get("resource") or "").removeprefix("databases/"))
+
+    # ---- data
+
+    def sql(self, db_id: str, query: str) -> Any:
+        return self._data("POST", f"/v1/databases/{db_id}/sql", {"query": query})
+
+    def sql_batch(self, db_id: str, queries: Iterable[str], *, continue_on_error: bool = False) -> dict:
+        """Runs up to 50 statements in one request, in order. It is not a transaction: statements
+        that worked before a failure stay done. A failed one ends the batch unless continue_on_error.
+        Each statement counts as a query for the monthly allowance.
+
+        Returns {"results": [{"status", "body"}], "completed": n, "stopped": "error"|"quota"|absent}.
+        """
+        body: dict[str, Any] = {"queries": list(queries)}
+        if continue_on_error:
+            body["continue_on_error"] = True
+        return self._data("POST", f"/v1/databases/{db_id}/sql/batch", body)
+
+    def put_document(self, db_id: str, path: str, content: str) -> None:
+        self._data("PUT", f"/v1/databases/{db_id}/documents", {"path": path, "content": content})
+
+    def delete_document(self, db_id: str, path: str) -> None:
+        self._data("DELETE", f"/v1/databases/{db_id}/documents?path={urllib.parse.quote(path)}")
+
+    def usage(self, month: str = "") -> dict:
+        """Monthly usage: queries, data, running seconds and cold starts. month is "YYYY-MM"."""
+        return self._request("GET", "/v1/usage" + (f"?month={urllib.parse.quote(month)}" if month else ""))[0]
+
+
+def _key() -> str:
+    return secrets.token_hex(12)
+
+
+def _problem(e: urllib.error.HTTPError) -> MarquireError:
+    try:
+        p = json.loads(e.read() or b"{}")
+    except ValueError:
+        p = {}
+    retry = e.headers.get("Retry-After") if e.headers else None
+    return MarquireError(
+        e.code,
+        p.get("title") or e.reason or "error",
+        p.get("detail") or "",
+        float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
+        (p.get("type") or "").rsplit(":", 1)[-1],
+    )

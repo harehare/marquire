@@ -75,6 +75,16 @@ export interface ImportOptions {
 /** A document to import. */
 export interface DocumentFile { path: string; content: string | Uint8Array }
 
+/** The answer to one statement of `sqlBatch`: what the database answered, and its body (JSON, or a string for text). */
+export interface BatchResult { status: number; body: unknown }
+export interface BatchAnswer {
+  results: BatchResult[];
+  /** How many statements succeeded. */
+  completed: number;
+  /** Why fewer ran than were sent: a statement failed ("error"), or the monthly allowance ran out ("quota"). */
+  stopped?: "error" | "quota";
+}
+
 export interface DocumentInfo { path: string; title: string | null; tags: string | null }
 /** A block that matched a full-text search. */
 export interface SearchHit { path: string; block_type: string; content: string }
@@ -458,6 +468,16 @@ export class Marquire {
     const n = Math.min(Math.max(Math.trunc(limit), 1), 1000);
     return this.sql<SearchHit[]>(dbId,
       `SELECT d.path AS path, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${sqlString(query)}) ORDER BY d.path, b.pre LIMIT ${n}`);
+  }
+
+  /**
+   * Runs up to 50 statements in one request, in order. It is not a transaction: statements that worked
+   * before a failure stay done. A failed one ends the batch unless `continueOnError` is set. Each
+   * statement counts as a query for the monthly allowance.
+   */
+  sqlBatch(dbId: string, queries: string[], opts: { continueOnError?: boolean } = {}): Promise<BatchAnswer> {
+    return this.data<BatchAnswer>("POST", `/v1/databases/${dbId}/sql/batch`,
+      { queries, ...(opts.continueOnError ? { continue_on_error: true } : {}) });
   }
 
   async deleteDocument(dbId: string, path: string): Promise<void> {

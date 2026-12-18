@@ -693,6 +693,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("GET /api", docs)
 	root.Handle("GET /api/style.css", docs)
 	root.Handle("/v1/databases/{id}/sql", gw.Handler())
+	root.Handle("/v1/databases/{id}/sql/batch", gw.Handler())
 	root.Handle("/v1/databases/{id}/documents", gw.Handler())
 	root.Handle("/v1/databases/{id}/import", gw.Handler())
 	root.Handle("/agent/v1/", api.Handler())

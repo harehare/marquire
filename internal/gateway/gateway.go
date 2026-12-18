@@ -198,7 +198,9 @@ const (
 )
 
 var (
-	routeSQL       = route{path: "/sql", scope: gen.DbRead, full: fullReadOnly}
+	routeSQL = route{path: "/sql", scope: gen.DbRead, full: fullReadOnly}
+	// routeSQLBatch runs several statements in a request (see sqlBatch).
+	routeSQLBatch  = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).sqlBatch, full: fullReadOnly}
 	routePutDoc    = route{path: "/documents", scope: gen.DbWrite, full: fullRefuses}
 	routeDeleteDoc = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
 	// routeImport unpacks an archive of Markdown files into documents (see importArchive).
@@ -210,6 +212,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.init()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/databases/{id}/sql", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQL) })
+	mux.HandleFunc("POST /v1/databases/{id}/sql/batch", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLBatch) })
 	mux.HandleFunc("PUT /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routePutDoc) })
 	mux.HandleFunc("POST /v1/databases/{id}/import", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeImport) })
 	mux.HandleFunc("DELETE /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeDeleteDoc) })
@@ -218,6 +221,8 @@ func (g *Gateway) Handler() http.Handler {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/documents"):
 			return "/databases/{id}/documents"
+		case strings.HasSuffix(r.URL.Path, "/sql/batch"):
+			return "/databases/{id}/sql/batch"
 		case strings.HasSuffix(r.URL.Path, "/import"):
 			return "/databases/{id}/import"
 		}

@@ -339,8 +339,8 @@ type Database struct {
 	BranchedFrom ids.DatabaseID
 	ExpiresAt    *time.Time
 	CreatedAt    time.Time
-	UpdatedAt      time.Time
-	DeletedAt      *time.Time
+	UpdatedAt    time.Time
+	DeletedAt    *time.Time
 }
 
 type Operation struct {

@@ -46,6 +46,9 @@ jobs:
       - name: Console tests
         run: npm test
         working-directory: internal/console/ui
+      - name: Python client tests
+        run: python3 -m unittest discover -s tests -t .
+        working-directory: sdk/python
       - name: Generated code is up to date
         run: |
           go generate ./...

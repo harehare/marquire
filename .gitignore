@@ -14,3 +14,7 @@ node_modules/
 
 # The Terraform provider build.
 /terraform/bin/
+
+# The Python client.
+__pycache__/
+*.egg-info/

@@ -13,6 +13,7 @@ curl -s -X POST $URL/v1/databases/$DB_ID/sql -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' -d '{"query":"SELECT path FROM documents"}'
 ```
 
+- `POST /v1/databases/{id}/sql/batch` runs up to 50 statements in one request (see below).
 - Long-running work returns `202` with an operation to poll at `GET /v1/operations/{id}`.
 - Creating requests need an `Idempotency-Key`.
 - Errors are `application/problem+json` with a `trace_id`.
@@ -41,3 +42,36 @@ db, err := c.CreateDatabase(ctx, "notes")
 err = c.PutDocument(ctx, db.ID, "hello.md", "# Hello")
 rows, err := c.SQL(ctx, db.ID, "SELECT path FROM documents")
 ```
+
+## Python
+
+`sdk/python` is a client with no dependencies (the standard library only), for scripts and notebooks.
+
+```python
+from marquire import Marquire
+
+c = Marquire("https://marquire.example.com", token)
+db = c.create_database("notes")                       # waits until it is ready
+c.put_document(db["id"], "hello.md", "# Hello")
+print(c.sql(db["id"], "SELECT path FROM documents"))
+
+pr = c.branch(db["id"], "pr-142", ttl_seconds=3 * 86400)   # a copy that deletes itself
+c.wake(db["id"])                                            # start it before a burst of queries
+```
+
+## Several statements in one request
+
+Each request to the data path goes through the gateway, so a run of small statements spends its time on round trips. `POST /v1/databases/{id}/sql/batch` runs up to 50 in order:
+
+```sh
+curl -s -X POST $URL/v1/databases/$DB_ID/sql/batch -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"queries": ["SELECT count(*) FROM documents", "SELECT path FROM documents LIMIT 5"]}'
+# {"results":[{"status":200,"body":{...}},{"status":200,"body":{...}}],"completed":2}
+```
+
+- It is **not a transaction**: mq-db has none, so statements that worked before a failure stay done.
+- A statement that fails (the database answered 4xx) ends the batch (`"stopped": "error"`) unless the request has `"continue_on_error": true`. Its answer is the last in `results`.
+- Every statement is a query for the monthly allowance and the usage report. If the allowance runs out partway, the batch ends with `"stopped": "quota"`.
+- Statements run with the key the token's scopes allow: a `db:read` token cannot write, in a batch or out of it. All answers together may be 8 MiB; a larger one is refused with `413`.
+- A database that is starting answers `503` with `Retry-After`, as for `/sql`.

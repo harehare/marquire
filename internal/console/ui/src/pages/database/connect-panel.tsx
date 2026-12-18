@@ -11,9 +11,13 @@ function snippets(d: Database): Record<string, [string, string][]> {
   const q = "SELECT path FROM documents LIMIT 10";
   return {
     curl: [["Run a query", `curl -s ${base}/sql \\\n  -H "Authorization: Bearer $MARQUIRE_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"query": "${q}"}'`],
-      ["Add a document (needs a read and write token)", `curl -s -X PUT ${base}/documents \\\n  -H "Authorization: Bearer $MARQUIRE_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"path": "notes/hello.md", "content": "# Hello\\n"}'`]],
+      ["Add a document (needs a read and write token)", `curl -s -X PUT ${base}/documents \\\n  -H "Authorization: Bearer $MARQUIRE_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"path": "notes/hello.md", "content": "# Hello\\n"}'`],
+      ["Run several queries in one request", `curl -s ${base}/sql/batch \\\n  -H "Authorization: Bearer $MARQUIRE_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"queries": ["${q}", "SELECT count(*) AS documents FROM documents"]}'`]],
     JavaScript: [["Run a query", `const res = await fetch("${base}/sql", {\n  method: "POST",\n  headers: { Authorization: \`Bearer \${process.env.MARQUIRE_TOKEN}\`, "Content-Type": "application/json" },\n  body: JSON.stringify({ query: "${q}" }),\n});\nconsole.log(await res.json());`],
       ["Add a document (needs a read and write token)", `await fetch("${base}/documents", {\n  method: "PUT",\n  headers: { Authorization: \`Bearer \${process.env.MARQUIRE_TOKEN}\`, "Content-Type": "application/json" },\n  body: JSON.stringify({ path: "notes/hello.md", content: "# Hello\\n" }),\n});`]],
+    "Python client": [["Install and connect (the client has no dependencies)", `# pip install ./sdk/python   (from the Marquire repository)\nimport os\nfrom marquire import Marquire\n\nc = Marquire("${location.origin}", os.environ["MARQUIRE_TOKEN"])\nc.wake("${d.id}")   # start it now if it is asleep, so the first query does not wait`],
+      ["Run queries", `print(c.sql("${d.id}", "${q}"))\n\n# several statements, one request (not a transaction)\nout = c.sql_batch("${d.id}", ["${q}", "SELECT count(*) AS documents FROM documents"])\nprint(out["completed"], "of", len(out["results"]))`],
+      ["Try a change on a copy", `pr = c.branch("${d.id}", "my-change", ttl_seconds=86400)   # deletes itself after a day\nc.put_document(pr["id"], "notes/hello.md", "# Hello\\n")`]],
     Python: [["Run a query", `import os, requests\n\nres = requests.post(\n    "${base}/sql",\n    headers={"Authorization": f"Bearer {os.environ['MARQUIRE_TOKEN']}"},\n    json={"query": "${q}"},\n)\nprint(res.json())`],
       ["Add a document (needs a read and write token)", `requests.put(\n    "${base}/documents",\n    headers={"Authorization": f"Bearer {os.environ['MARQUIRE_TOKEN']}"},\n    json={"path": "notes/hello.md", "content": "# Hello\\n"},\n)`]],
   };

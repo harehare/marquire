@@ -82,6 +82,8 @@ type rig struct {
 	delay time.Duration
 	// block, when set, holds every upstream request until it is closed.
 	block chan struct{}
+	// reply, when set, answers each upstream request from its body instead of with an empty result.
+	reply func(body string) (status int, answer string)
 }
 
 func newRig(t *testing.T, state, run, phase string) *rig {
@@ -102,7 +104,7 @@ func newRig(t *testing.T, state, run, phase string) *rig {
 			r.peers = map[string]bool{}
 		}
 		r.peers[q.RemoteAddr] = true
-		hold, delay := r.block, r.delay
+		hold, delay, reply := r.block, r.delay, r.reply
 		r.mu.Unlock()
 		time.Sleep(delay)
 
@@ -110,6 +112,14 @@ func newRig(t *testing.T, state, run, phase string) *rig {
 			<-hold
 		}
 		w.Header().Set("X-Upstream-Path", q.URL.Path+"?"+q.URL.RawQuery)
+
+		if reply != nil {
+			status, answer := reply(string(b))
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, answer)
+
+			return
+		}
 		_, _ = io.WriteString(w, `{"rows":[]}`)
 	}))
 	t.Cleanup(r.up.Close)
