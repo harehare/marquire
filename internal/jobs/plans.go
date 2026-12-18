@@ -258,6 +258,31 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 			{Name: "forget", Do: forget},
 		},
 	},
+	// A compaction stops the database, vacuums it and takes a base backup on the new log (see
+	// agent.compact), then lets it be woken again. The hold must never outlive the operation:
+	// both the undo and OnFail lift it.
+	store.OpCompactDatabase: {
+		Steps: []opStep{
+			{Name: "compact",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					n, _, err := e.Prov.Compact(ctx, dbID(e.Op), backupID(e.Op))
+					if err != nil {
+						return err
+					}
+
+					return e.Store.SetBackupStatus(ctx, e.Op.OrgID, backupID(e.Op), store.BackupAvailable, n)
+				},
+				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Release(ctx, dbID(e.Op)) }},
+			{Name: "release", Do: func(ctx context.Context, e *stepEnv) error { return e.Prov.Release(ctx, dbID(e.Op)) }},
+		},
+		OnFail: func(ctx context.Context, e *stepEnv) error {
+			if err := e.Prov.Release(ctx, dbID(e.Op)); err != nil {
+				return err
+			}
+
+			return e.Store.SetBackupStatus(ctx, e.Op.OrgID, backupID(e.Op), store.BackupFailed, 0)
+		},
+	},
 	store.OpCreateBackup: {
 		Steps: []opStep{
 			{Name: "snapshot",

@@ -1718,3 +1718,114 @@ func eventually(t *testing.T, what string, ok func() bool) {
 		}
 	}
 }
+
+// Compacting with the real mq-db: the store gets smaller, the data stays, the database starts
+// again on the next query, and what is written after the compaction can be restored from the
+// backup the compaction took (the old log timeline cannot be rolled forward past the vacuum).
+func TestRealMqdbCompact(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	id := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	sql := func(stmt string) string {
+		t.Helper()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+id+"/sql", fmt.Sprintf(`{"query":%q}`, stmt))
+		if code != 200 {
+			t.Fatalf("%s: %d %s", stmt, code, body)
+		}
+
+		return body
+	}
+
+	sql("CREATE TABLE notes (n INTEGER)")
+	sql("INSERT INTO notes VALUES (1)")
+	sql("CREATE TABLE junk (s TEXT)")
+
+	for i := 0; i < 40; i++ {
+		sql(fmt.Sprintf("INSERT INTO junk VALUES ('%s')", strings.Repeat("x", 4000)))
+	}
+	sql("DROP TABLE junk") // the dead space
+
+	storePath := filepath.Join(dir, "agent", id, "store.mq-db")
+	before, err := os.Stat(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, op = callKey(t, a, "POST", "/databases/"+id+"/compact", tok, "k-compact-0001", nil)
+	if code != 202 {
+		t.Fatalf("compact: %d %v", code, op)
+	}
+
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("compact operation: %v", got)
+	}
+
+	after, err := os.Stat(storePath)
+	if err != nil || after.Size() >= before.Size() {
+		t.Fatalf("the store did not get smaller: %d -> %v (%v)", before.Size(), after, err)
+	}
+
+	// It is stopped until the next query, which starts it and finds the data.
+	if got := sql("SELECT count(*) AS n FROM notes"); !strings.Contains(got, `"n":1`) {
+		t.Fatalf("after the compaction: %s", got)
+	}
+
+	_, list := callKey(t, a, "GET", "/databases/"+id+"/backups", tok, "", nil)
+	items, _ := list["items"].([]any)
+
+	if len(items) != 1 || items[0].(map[string]any)["kind"] != "compact" || items[0].(map[string]any)["state"] != "available" {
+		t.Fatalf("backups: %v", list)
+	}
+	bid := fmt.Sprint(items[0].(map[string]any)["id"])
+
+	// Written after the compaction, it has to reach the backup's log and be restorable.
+	sql("INSERT INTO notes VALUES (2)")
+
+	archive := filepath.Join(dir, "agent", "backups", id, bid)
+	deadline := time.Now().Add(15 * time.Second)
+
+	for {
+		out, _ := exec.Command(bin, "backups", "--from", archive).Output()
+		if strings.Contains(string(out), `"commits":1`) || strings.Contains(string(out), `"commits": 1`) {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("the log was never archived: %s", out)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	code, op = callKey(t, a, "POST", "/databases/"+id+"/restore", tok, "k-restore-0001", map[string]any{"backup_id": bid, "name": "copy"})
+	if got := waitOp(t, a, tok, op); code != 202 || got["state"] != "succeeded" {
+		t.Fatalf("restore: %d %v", code, got)
+	}
+	copyID := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+
+	code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+copyID+"/sql", `{"query":"SELECT count(*) AS n FROM notes"}`)
+	if code != 200 || !strings.Contains(body, `"n":2`) {
+		t.Fatalf("the copy: %d %s, want both rows", code, body)
+	}
+}

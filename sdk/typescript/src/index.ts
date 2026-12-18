@@ -363,6 +363,16 @@ export class Marquire {
     return this.getDatabase((op.resource ?? "").replace(/^databases\//, ""));
   }
 
+  /**
+   * Reclaims the dead space in a database's store and waits. The database is stopped meanwhile
+   * (queries get 503 with Retry-After) and starts again with the next query. It takes a new
+   * backup, which counts against the database's backups. Needs db:admin.
+   */
+  async compact(dbId: string): Promise<void> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/compact`, undefined, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
   /** Starts a database that is scaled to zero, so the next query does not wait for it. It is not a query. */
   async wake(dbId: string): Promise<"running" | "starting"> {
     return (await this.request<{ state: "running" | "starting" }>("POST", `/v1/databases/${dbId}/wake`)).data.state;

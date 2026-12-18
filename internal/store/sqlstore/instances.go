@@ -10,7 +10,7 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch, move_to`
+const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch, move_to, hold`
 
 func scanInstance(r scanner) (store.Instance, error) {
 	var in store.Instance
@@ -21,7 +21,7 @@ func scanInstance(r scanner) (store.Instance, error) {
 	var revoke int
 	if err := r.Scan(&in.DatabaseID, &in.OrgID, &in.MqdbVersion, &cfg, &in.Generation, &in.DataKey, &in.Run, &in.AgentID,
 		&in.ObservedGeneration, &in.Phase, &in.Addr, &in.Message, &reported, &last, &in.Traceparent, &created, &updated,
-		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch, &in.MoveTo); err != nil {
+		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch, &in.MoveTo, &in.Hold); err != nil {
 		return in, notFound(err)
 	}
 
@@ -61,7 +61,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 		return err
 	}
 
-	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, '')`,
+	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, '', '')`,
 		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
@@ -203,7 +203,7 @@ func ptrInt(n sql.NullInt64) *int64 {
 }
 
 func (s *Store) SetInstanceRun(ctx context.Context, id ids.DatabaseID, run store.RunState, at time.Time) error {
-	res, err := s.execChange(ctx, `UPDATE instances SET run = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent'`, run, micros(at), id)
+	res, err := s.execChange(ctx, `UPDATE instances SET run = ?, updated_at = ? WHERE database_id = ? AND run <> 'absent' AND (? <> 'running' OR hold = '')`, run, micros(at), id, string(run))
 	if err != nil {
 		return err
 	}
@@ -217,11 +217,46 @@ func (s *Store) SetInstanceRun(ctx context.Context, id ids.DatabaseID, run store
 		return err
 	}
 
+	if in.Hold != "" && in.Run != store.RunAbsent && run == store.RunRunning {
+		return store.ErrHeld
+	}
+
 	if in.Run == store.RunAbsent && run == store.RunAbsent {
 		return nil
 	}
 
 	return store.ErrConflict
+}
+
+// HoldInstance stops an instance and keeps it stopped (see Instance.Hold). Holding a held
+// instance for the same reason succeeds; for another reason, ErrHeld.
+func (s *Store) HoldInstance(ctx context.Context, id ids.DatabaseID, why string, at time.Time) error {
+	res, err := s.execChange(ctx, `UPDATE instances SET hold = ?, run = 'stopped', updated_at = ? WHERE database_id = ? AND run <> 'absent' AND (hold = '' OR hold = ?)`, why, micros(at), id, why)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+
+	in, err := s.GetInstance(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if in.Run == store.RunAbsent {
+		return store.ErrConflict
+	}
+
+	return store.ErrHeld
+}
+
+// ReleaseInstance lifts a hold. The instance stays stopped: the next query wakes it. Releasing
+// an instance that is not held, or that is gone, succeeds.
+func (s *Store) ReleaseInstance(ctx context.Context, id ids.DatabaseID, at time.Time) error {
+	_, err := s.execChange(ctx, `UPDATE instances SET hold = '', updated_at = ? WHERE database_id = ? AND hold <> ''`, micros(at), id)
+	return err
 }
 
 func (s *Store) TouchInstance(ctx context.Context, id ids.DatabaseID, at time.Time) error {
@@ -241,7 +276,7 @@ func (s *Store) ListIdleInstances(ctx context.Context, now time.Time, defaultIdl
 }
 
 func (s *Store) ListAlwaysOnStopped(ctx context.Context, limit int) ([]store.Instance, error) {
-	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE run = 'stopped' AND idle_after_s < 0 ORDER BY database_id LIMIT ?`, limit)
+	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE run = 'stopped' AND hold = '' AND idle_after_s < 0 ORDER BY database_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}

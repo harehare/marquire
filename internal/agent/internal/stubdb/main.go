@@ -67,6 +67,17 @@ func main() {
 			return
 		}
 		_ = os.WriteFile(flags["--db"]+".wal", []byte("wal"), 0o600)
+	case "vacuum":
+		// Compacts: the store is rewritten (and, as in mq-db, a new log timeline starts).
+		if _, err := os.Stat(filepath.Join(filepath.Dir(flags["--db"]), "vacuum-fails")); err == nil {
+			fmt.Fprintln(os.Stderr, "Error: simulated vacuum failure")
+			os.Exit(1)
+		}
+
+		if err := os.WriteFile(flags["--db"], []byte("vacuumed"), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "backup":
 		// Like mq-db: a directory holding a base copy.
 		if _, err := os.Stat(filepath.Join(filepath.Dir(flags["--db"]), "backup-fails")); err == nil {

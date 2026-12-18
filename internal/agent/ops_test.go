@@ -258,3 +258,59 @@ func TestARestoreToATimeIsPassedOnAndATimeBeforeTheBackupIsRejected(t *testing.T
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestACompactionVacuumsOnlyADatabaseThatIsStopped(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("running", 1, store.DatabaseConfig{})
+	id := string(in.DatabaseID)
+	r.until(id, "running", phase("running"))
+
+	// Asked while mq-db still runs: refused, and the store is as it was.
+	r.op("compact", id, "", "new")
+
+	if op := r.untilOp("compact", id, "new", "failed", "succeeded"); op.State != "failed" || !strings.Contains(op.Message, "still running") {
+		t.Fatalf("%+v", op)
+	}
+
+	storePath := filepath.Join(r.dir, id, "store.mq-db")
+	if b, _ := os.ReadFile(storePath); string(b) == "vacuumed" {
+		t.Fatal("compacted a store that was being served")
+	}
+
+	// Held stopped, it is compacted.
+	if err := r.st.HoldInstance(context.Background(), in.DatabaseID, "compact", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r.until(id, "stopped", phase("stopped"))
+	r.op("compact", id, "", "new2")
+
+	op := r.untilOp("compact", id, "new2", "failed", "succeeded")
+	if op.State != "succeeded" || !strings.Contains(op.Message, "before") {
+		t.Fatalf("%+v", op)
+	}
+
+	if b, _ := os.ReadFile(storePath); string(b) != "vacuumed" {
+		t.Fatalf("the store was not compacted: %q", b)
+	}
+}
+
+func TestAFailedVacuumIsRetriedNotRemembered(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("stopped", 1, store.DatabaseConfig{})
+	id := string(in.DatabaseID)
+	r.until(id, "stopped", phase("stopped"))
+
+	if err := os.WriteFile(filepath.Join(r.dir, id, "vacuum-fails"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.op("compact", id, "", "c1")
+
+	op := r.untilOp("compact", id, "c1", "failed", "succeeded")
+	if op.State != "failed" || !strings.Contains(op.Message, "simulated vacuum failure") {
+		t.Fatalf("%+v", op)
+	}
+
+	if exists(filepath.Join(r.dir, id, "compacted-c1")) {
+		t.Fatal("a failed compaction left the marker of a finished one")
+	}
+}

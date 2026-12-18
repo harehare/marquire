@@ -108,7 +108,9 @@ func (s *Server) WakeDatabase(ctx context.Context, req gen.WakeDatabaseRequestOb
 	}
 
 	if in.Run != store.RunRunning {
-		if err := s.cfg.Store.SetInstanceRun(ctx, id, store.RunRunning, s.cfg.Now()); err != nil {
+		if err := s.cfg.Store.SetInstanceRun(ctx, id, store.RunRunning, s.cfg.Now()); errors.Is(err, store.ErrHeld) {
+			return nil, errConflict("the database is being compacted; try again when that is done")
+		} else if err != nil {
 			return nil, err
 		}
 	}

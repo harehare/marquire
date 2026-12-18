@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | wake <db> | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -254,7 +254,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | wake <db> | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> | rm <db>")
 	}
 
 	c, err := api()
@@ -323,6 +323,19 @@ func dbCmd(args []string) error {
 		fmt.Println(nd.ID)
 
 		return nil
+	case "compact":
+		if len(args) != 2 {
+			return errors.New("usage: marquire db compact <db>")
+		}
+
+		d, err := c.FindDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		fmt.Fprintln(os.Stderr, "compacting; the database is stopped until it is done")
+
+		return c.Compact(ctx, d.ID)
 	case "wake":
 		if len(args) != 2 {
 			return errors.New("usage: marquire db wake <db>")

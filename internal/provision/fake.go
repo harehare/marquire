@@ -142,6 +142,27 @@ func (f *Fake) Backup(ctx context.Context, dbID ids.DatabaseID, backupID string)
 	return int64(len(spec)), writeAtomic(filepath.Join(dir, backupID+".json"), spec)
 }
 
+// Compact stands for a compaction: it takes a backup, as the real one ends by doing.
+func (f *Fake) Compact(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, string, error) {
+	if err := f.enter("Compact"); err != nil {
+		return 0, "", err
+	}
+
+	spec, err := os.ReadFile(filepath.Join(f.root, string(dbID), "spec.json"))
+	if err != nil {
+		return 0, "", fmt.Errorf("database %s is not provisioned: %w", dbID, err)
+	}
+
+	dir := filepath.Join(f.root, string(dbID), "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return 0, "", err
+	}
+
+	return int64(len(spec)), "fake compaction", writeAtomic(filepath.Join(dir, backupID+".json"), spec)
+}
+
+func (f *Fake) Release(ctx context.Context, dbID ids.DatabaseID) error { return f.enter("Release") }
+
 // Restore creates database s from a backup of srcDB: the backup file is copied into the new
 // database, so the source is untouched.
 func (f *Fake) Restore(ctx context.Context, s Spec, srcDB ids.DatabaseID, backupID, toTime string) error {

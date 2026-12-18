@@ -188,6 +188,10 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 	a.replicaMu.Lock()
 	defer a.replicaMu.Unlock()
 
+	if !fresh && a.isCompacting(databaseID) {
+		return nil // the compaction makes the copy anew when it is done
+	}
+
 	if a.Remote == nil {
 		return fmt.Errorf("this agent has no backup destination (--backup-url), so nothing is copied")
 	}

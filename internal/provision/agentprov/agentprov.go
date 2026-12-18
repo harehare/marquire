@@ -223,6 +223,53 @@ func (p *Provisioner) Backup(ctx context.Context, dbID ids.DatabaseID, backupID 
 	return op.Bytes, err
 }
 
+// holdCompact is the Instance.Hold of a database being compacted.
+const holdCompact = "compact"
+
+// Compact holds the instance stopped, waits for the agent to say it has stopped, and asks it to
+// compact the store, then takes the new base backup. A failure leaves the hold in place (a retry
+// continues; Release lifts it).
+func (p *Provisioner) Compact(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, string, error) {
+	in, err := p.Store.GetInstance(ctx, dbID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return 0, "", fmt.Errorf("database %s has no instance: %w", dbID, provision.ErrPermanent)
+	case err != nil:
+		return 0, "", err
+	case in.AgentID == "":
+		return 0, "", errors.New("no agent has picked up the instance yet")
+	}
+
+	switch err := p.Store.HoldInstance(ctx, dbID, holdCompact, p.Now()); {
+	case errors.Is(err, store.ErrHeld):
+		return 0, "", fmt.Errorf("database %s is held for another reason: %w", dbID, provision.ErrPermanent)
+	case errors.Is(err, store.ErrConflict):
+		return 0, "", fmt.Errorf("database %s is being removed: %w", dbID, provision.ErrPermanent)
+	case err != nil:
+		return 0, "", err
+	}
+
+	if err := p.wait(ctx, func() (bool, error) {
+		cur, err := p.Store.GetInstance(ctx, dbID)
+		return err == nil && cur.Phase == store.PhaseStopped && cur.Run == store.RunStopped, err
+	}); err != nil {
+		return 0, "", fmt.Errorf("the database has not stopped: %w", err)
+	}
+
+	op, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceCompact, AgentID: in.AgentID, DatabaseID: dbID, BackupID: backupID, MqdbVersion: in.MqdbVersion})
+	if err != nil {
+		return 0, "", err
+	}
+	// The new base is an ordinary backup, so restoring from it works like any other.
+	n, err := p.Backup(ctx, dbID, backupID)
+
+	return n, op.Message, err
+}
+
+func (p *Provisioner) Release(ctx context.Context, dbID ids.DatabaseID) error {
+	return p.Store.ReleaseInstance(ctx, dbID, p.Now())
+}
+
 func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB ids.DatabaseID, backupID, toTime string) error {
 	src, err := p.Store.GetOp(ctx, store.InstanceBackup, srcDB, backupID)
 	switch {

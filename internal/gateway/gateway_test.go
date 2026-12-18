@@ -666,3 +666,25 @@ func TestAnAlwaysOnDatabaseIsNeverReapedAndIsStartedAgain(t *testing.T) {
 		t.Fatalf("run = %s", got.Run)
 	}
 }
+
+func TestAHeldDatabaseIsNotWokenAndTheClientIsToRetryLater(t *testing.T) {
+	r := newRig(t, "active", "stopped", "stopped")
+
+	if err := r.st.HoldInstance(ctx, r.db.ID, "compact", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+
+	code, body, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+	if code != 503 || hdr.Get("Retry-After") == "" || !strings.Contains(body, "compacted") {
+		t.Fatalf("%d %v %s", code, hdr, body)
+	}
+	// It answers at once: it does not wait for a start that will not come.
+	if d := time.Since(start); d > 300*time.Millisecond {
+		t.Fatalf("waited %v", d)
+	}
+
+	if got, _ := r.st.GetInstance(ctx, r.db.ID); got.Run != store.RunStopped {
+		t.Fatalf("the query woke a held database: run = %s", got.Run)
+	}
+}

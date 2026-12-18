@@ -27,7 +27,24 @@ Without the flag nothing moves by itself: change a database's `mqdb_version` wit
 
 ## Dead space
 
-A database file does not shrink when documents are deleted, and the storage limit counts the file. mq-db can compact a file (`mq-db vacuum`, offline), but a database with a write-ahead log, which every Marquire database has so that it can be restored to a point in time, starts a new log timeline when it is compacted, and its earlier backups can then be restored only up to that point. Marquire does not do it for you; a safe compaction would stop the database, vacuum it, and take a new base backup before it serves again.
+A database file does not shrink when documents are deleted, and the storage limit counts the file. `POST /v1/databases/{id}/compact` (`marquire db compact <db>`, needs `db:admin`) reclaims the space.
+
+What it does, in order:
+
+1. Holds the database stopped. Queries get `503` with `Retry-After` until it is done; nothing wakes it. A query that is running when the compaction starts is cut off, as when a database scales to zero.
+2. Brings every backup's log and the replica up to date, so the old log holds everything written so far. If the replica cannot be brought up to date it stops here, so nothing is lost.
+3. Runs `mq-db vacuum` and takes a new base backup (kind `compact`, which counts against the backups of the database) of the result.
+4. If the database is replicated, makes its replica anew.
+5. Lifts the hold. The database stays stopped; the next query starts it.
+
+`mq-db vacuum` starts a new write-ahead log timeline. A backup taken before it still restores, up to the moment the compaction started. A point after it can be restored only from the new `compact` backup or one taken later. That is why the compaction takes one.
+
+Things to know:
+
+- It needs free disk space about the size of the store while it runs.
+- It refuses a database that is not active, that is being moved or compacted, or that already has as many backups as the plan allows (delete one first).
+- If it fails after the vacuum but before the new backup is taken, the hold is lifted anyway and the operation reports the failure. Take a backup (`marquire backup`) at once: until then, writes since the vacuum are not covered by any backup.
+- Nothing starts it for you. There is no measure of dead space to decide by, so run it after deleting a lot.
 
 ## MCP
 

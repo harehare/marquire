@@ -143,6 +143,8 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 		return a.backup(ctx, bin, op)
 	case store.InstanceRestore:
 		return a.restore(ctx, bin, op)
+	case store.InstanceCompact:
+		return a.compact(ctx, bin, op)
 	}
 
 	return rejected("unknown op kind %q", op.Kind)
@@ -341,7 +343,7 @@ func (a *Agent) archiveAll(ctx context.Context) {
 		bin, ok := a.Binaries[version]
 
 		storePath := filepath.Join(a.instDir(id), "store.mq-db")
-		if !ok || !exists(storePath) {
+		if !ok || !exists(storePath) || a.isCompacting(id) {
 			continue
 		}
 

@@ -142,6 +142,12 @@ class Marquire:
         body = {"backup_id": backup_id, "name": new_name}
         return self._finish(self._request("POST", f"/v1/databases/{db_id}/restore", body, {"Idempotency-Key": _key()})[0])
 
+    def compact(self, db_id: str) -> None:
+        """Reclaims the dead space in a database's store and waits. The database is stopped meanwhile
+        (queries get 503 with Retry-After) and starts again with the next query. It takes a new
+        backup, which counts against the database's backups. Needs db:admin."""
+        self.wait(self._request("POST", f"/v1/databases/{db_id}/compact", None, {"Idempotency-Key": _key()})[0]["id"])
+
     def wake(self, db_id: str) -> str:
         """Starts a database that is scaled to zero, so the next query does not wait. Returns "running" or "starting"."""
         return self._request("POST", f"/v1/databases/{db_id}/wake")[0]["state"]

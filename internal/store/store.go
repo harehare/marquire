@@ -17,6 +17,8 @@ var (
 	ErrAlreadyExists = errors.New("already exists")
 	// ErrConflict means an optimistic-lock version did not match.
 	ErrConflict = errors.New("version conflict")
+	// ErrHeld says an instance is held stopped (Instance.Hold) and cannot be set running.
+	ErrHeld = errors.New("instance is held")
 	// ErrLeaseLost means the worker no longer owns the operation: its lease expired and another worker took it.
 	ErrLeaseLost = errors.New("lease lost")
 )
@@ -204,6 +206,7 @@ const (
 	OpDeleteDatabase  OperationType = "delete_database"
 	OpRestoreDatabase OperationType = "restore_database"
 	OpBranchDatabase  OperationType = "branch_database"
+	OpCompactDatabase OperationType = "compact_database"
 	OpCreateBackup    OperationType = "create_backup"
 	OpDeleteBackup    OperationType = "delete_backup"
 )
@@ -224,6 +227,8 @@ const (
 	BackupScheduled BackupKind = "scheduled"
 	// BackupBranch is the copy a branch is made from. It is removed when the branch is ready.
 	BackupBranch BackupKind = "branch"
+	// BackupCompact is the base backup a compaction takes on the store's new log. It is kept like a manual one.
+	BackupCompact BackupKind = "compact"
 )
 
 // BackupState is where a backup is in its life.
@@ -263,6 +268,8 @@ const (
 	InstanceRestore      InstanceOpKind = "restore"
 	InstanceDeleteBackup InstanceOpKind = "delete_backup"
 	InstanceExport       InstanceOpKind = "export"
+	// InstanceCompact runs mq-db vacuum on a stopped instance (BackupID names the compaction, not a backup).
+	InstanceCompact InstanceOpKind = "compact"
 )
 
 // InstanceOpState is where an agent's task stands; rejected means it cannot succeed.
@@ -487,6 +494,8 @@ type Instance struct {
 	Epoch, ReplicaEpoch int64
 	// MoveTo is the agent the database is being moved to; empty when it is not moving.
 	MoveTo string
+	// Hold, when set, is why the instance must stay stopped ("compact"): nothing wakes it.
+	Hold string
 }
 
 // Measure is the size of a database's store.
@@ -753,6 +762,10 @@ type Store interface {
 	ReportInstance(ctx context.Context, databaseID ids.DatabaseID, agentID string, r InstanceReport, at time.Time) error
 	// SetInstanceRun changes the desired run state. Nothing leaves "absent" (ErrConflict).
 	SetInstanceRun(ctx context.Context, databaseID ids.DatabaseID, run RunState, at time.Time) error
+	// HoldInstance stops an instance and keeps it stopped until ReleaseInstance; setting it
+	// running meanwhile returns ErrHeld.
+	HoldInstance(ctx context.Context, databaseID ids.DatabaseID, why string, at time.Time) error
+	ReleaseInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
 	TouchInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
 	// ListIdleInstances returns running instances that have had no request for their idle time:
 	// the one in their config, or defaultIdle where it has none. Always-on instances are never listed.

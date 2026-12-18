@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -618,6 +619,59 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 
 			if got, _ := s.ListAlwaysOnStopped(ctx, 10); len(got) != 0 {
 				t.Fatalf("no longer always on, but listed: %v", got)
+			}
+		},
+		"instance: a held instance is stopped and cannot be woken until it is released": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "hhh")
+			in := mk(t, s, o.ID, 1)
+			in.Config.IdleAfterS = new(int) // always on: the one that would be restarted at once
+			if err := s.PutInstance(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.HoldInstance(ctx, in.DatabaseID, "compact", base); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ := s.GetInstance(ctx, in.DatabaseID)
+			if got.Hold != "compact" || got.Run != store.RunStopped {
+				t.Fatalf("held = %+v", got)
+			}
+			// Holding again for the same reason is a retry; for another reason it is refused.
+			if err := s.HoldInstance(ctx, in.DatabaseID, "compact", base); err != nil {
+				t.Fatalf("same reason again: %v", err)
+			}
+
+			if err := s.HoldInstance(ctx, in.DatabaseID, "other", base); !errors.Is(err, store.ErrHeld) {
+				t.Fatalf("another reason: %v", err)
+			}
+
+			if err := s.SetInstanceRun(ctx, in.DatabaseID, store.RunRunning, base); !errors.Is(err, store.ErrHeld) {
+				t.Fatalf("waking a held instance: %v", err)
+			}
+
+			if got, _ := s.ListAlwaysOnStopped(ctx, 10); len(got) != 0 {
+				t.Fatalf("a held instance is listed to be restarted: %v", got)
+			}
+			// Releasing lifts the hold and leaves it stopped.
+			if err := s.ReleaseInstance(ctx, in.DatabaseID, base); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetInstance(ctx, in.DatabaseID); got.Hold != "" || got.Run != store.RunStopped {
+				t.Fatalf("released = %+v", got)
+			}
+
+			if err := s.SetInstanceRun(ctx, in.DatabaseID, store.RunRunning, base); err != nil {
+				t.Fatalf("waking after the release: %v", err)
+			}
+
+			if err := s.ReleaseInstance(ctx, in.DatabaseID, base); err != nil {
+				t.Fatalf("releasing what is not held: %v", err)
+			}
+
+			if err := s.HoldInstance(ctx, ids.NewDatabaseID(), "compact", base); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("holding nothing: %v", err)
 			}
 		},
 	}

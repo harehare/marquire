@@ -83,6 +83,14 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(out["completed"], 1)
         self.assertEqual(Fake.calls[1][2], {"queries": ["SELECT 1"], "continue_on_error": True})
 
+    def test_compact_waits_for_the_operation(self):
+        Fake.script = {
+            ("POST", "/v1/databases/d/compact"): [(202, {"id": "op1", "state": "pending"}, {})],
+            ("GET", "/v1/operations/op1"): [(200, {"id": "op1", "state": "succeeded"}, {})],
+        }
+        self.c.compact("d")
+        self.assertEqual([c[:2] for c in Fake.calls], [("POST", "/v1/databases/d/compact"), ("GET", "/v1/operations/op1")])
+
     def test_a_starting_database_is_waited_for_on_the_data_path(self):
         Fake.script = {
             ("POST", "/v1/databases/d/sql"): [

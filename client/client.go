@@ -1172,6 +1172,18 @@ func (c *Client) Branch(ctx context.Context, dbID, newName string, ttl time.Dura
 	return c.GetDatabase(ctx, strings.TrimPrefix(op.Resource, "databases/"))
 }
 
+// Compact reclaims the dead space in a database's store and waits for it to finish. The database
+// is stopped while it runs (queries get 503 with Retry-After) and starts again with the next
+// query. It takes a new backup, which counts against the backups of the database.
+func (c *Client) Compact(ctx context.Context, dbID string) error {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/compact", nil, idem(), &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
 // Wake starts a database that is scaled to zero, so that the next query does not wait for it. It
 // returns "running" or "starting".
 func (c *Client) Wake(ctx context.Context, dbID string) (string, error) {

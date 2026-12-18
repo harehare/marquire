@@ -146,6 +146,30 @@ function Branch({ d }: { d: Database }) {
   );
 }
 
+// Compacting reclaims the space that deleted and changed documents leave in the store. It stops the
+// database while it runs, so it asks twice.
+function Compact({ d }: { d: Database }) {
+  const run = useAction();
+  const [sure, setSure] = useState(false);
+  return (
+    <div>
+      <h2>Compact</h2>
+      <div className="card">
+        <p className="muted">After deleting a lot, the store stays as big as it was. Compacting rewrites it without the unused space and takes a new backup of the result (it counts against this database's backups).
+          {" "}{d.name} is stopped while this runs and answers queries again shortly after; the next query starts it.</p>
+        {!sure
+          ? <button type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Compact…</button>
+          : <div className="row">
+              <button type="button" className="primary" onClick={async () => {
+                if (await run(() => api("POST", `/databases/${d.id}/compact`, undefined, idempotencyKey()), "Compacting started. The database is stopped until it is done.")) setSure(false);
+              }}>Stop {d.name} and compact it</button>
+              <button type="button" onClick={() => setSure(false)}>Cancel</button>
+            </div>}
+      </div>
+    </div>
+  );
+}
+
 // The page of one database: a summary above five sections, one at a time. The open one is kept in
 // the address (#documents), so a reload and a link stay on it. Hidden sections keep what was typed.
 function DatabaseView({ id }: { id: string }) {
@@ -222,7 +246,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "search" && <SearchPanel d={d} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
-            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
+            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} /><Compact d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
           </div>
         ))}
       </div>

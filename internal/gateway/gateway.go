@@ -449,6 +449,8 @@ func (g *Gateway) route(r *http.Request, caller Caller, id ids.DatabaseID) (targ
 		g.Log.WarnContext(r.Context(), "gateway: wake", "instance_id", id, "error", err)
 
 		return target{}, &refusal{"cold_start_timeout", http.StatusServiceUnavailable, problem.ColdStartTimeout, "Service Unavailable", "the database is starting; retry shortly", 2 * time.Second}
+	case errors.Is(err, store.ErrHeld):
+		return target{}, &refusal{"maintenance", http.StatusServiceUnavailable, problem.ServiceUnavailable, "Service Unavailable", "the database is being compacted and is back in a few minutes; retry later", 30 * time.Second}
 	case err != nil:
 		g.Log.ErrorContext(r.Context(), "gateway: wake", "instance_id", id, "error", err)
 
@@ -681,7 +683,7 @@ func (g *Gateway) wake(ctx context.Context, id ids.DatabaseID) (in store.Instanc
 
 	if in.Run != store.RunRunning {
 		if err := g.Store.SetInstanceRun(ctx, id, store.RunRunning, g.Now()); err != nil {
-			return in, false, err
+			return in, false, err // ErrHeld: stopped on purpose
 		}
 		g.Log.Info("gateway: waking", "database", id)
 	}

@@ -52,6 +52,13 @@ type Provisioner interface {
 	Restore(ctx context.Context, s Spec, srcDB ids.DatabaseID, backupID, toTime string) error
 	// DeleteBackup removes a backup; a missing backup succeeds.
 	DeleteBackup(ctx context.Context, dbID ids.DatabaseID, backupID string) error
+	// Compact stops the database, keeps it stopped, compacts its store and takes a base backup
+	// of the result as backupID (returning its size, and a note on what it did). Queries meanwhile are refused, not
+	// queued. Call Release when done, whatever the outcome.
+	Compact(ctx context.Context, dbID ids.DatabaseID, backupID string) (bytes int64, note string, err error)
+	// Release lets a database stopped by Compact be woken again. It stays stopped until the
+	// next query. Releasing one that is not held succeeds.
+	Release(ctx context.Context, dbID ids.DatabaseID) error
 }
 
 // Deps are what a provisioner may need from the control plane. Local ones ignore them.

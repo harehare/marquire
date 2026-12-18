@@ -97,6 +97,7 @@ type Agent struct {
 	replicaError map[string]string
 	epochs       map[string]int64 // raised by each takeover
 	moving       map[string]bool  // being handed to another agent, which needs the copy
+	compacting   map[string]bool  // being compacted: its log is not archived meanwhile
 	replicaMu    sync.Mutex       // one copy at a time
 	checked      map[string]bool  // unlisted directories already asked about
 	// archiveMu keeps a backup directory from being archived into while it is removed or read.
@@ -177,7 +178,7 @@ func New(c Config) *Agent {
 
 	c.Data = absData(c.Data)
 
-	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, moving: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, epochs: map[string]int64{}, checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, moving: map[string]bool{}, compacting: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, epochs: map[string]int64{}, checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
 	if cp, ok := a.Control.(*agentapi.Client); ok {
 		cp.Capacity = a.capacity
 	}
