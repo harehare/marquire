@@ -86,8 +86,8 @@ func TestWakeADatabase(t *testing.T) {
 	}
 	r.decode(t, &w)
 
-	if w.State != gen.WakeStatusStateStarting {
-		t.Fatalf("state = %q", w.State)
+	if w.State != gen.WakeStatusStateStarting || w.Phase == nil || *w.Phase != gen.WakeStatusPhaseStopped || w.RetryAfterSeconds == nil || *w.RetryAfterSeconds < 1 {
+		t.Fatalf("state = %q, phase %v, retry %v", w.State, w.Phase, w.RetryAfterSeconds)
 	}
 
 	got, _ := e.store.GetInstance(ctx, d.ID)
@@ -105,8 +105,8 @@ func TestWakeADatabase(t *testing.T) {
 	}
 	e.do("POST", "/databases/"+string(d.ID)+"/wake", u.Token, nil).decode(t, &w)
 
-	if w.State != gen.WakeStatusStateRunning {
-		t.Fatalf("state = %q", w.State)
+	if w.State != gen.WakeStatusStateRunning || w.Phase == nil || *w.Phase != gen.WakeStatusPhaseRunning {
+		t.Fatalf("state = %q, phase %v", w.State, w.Phase)
 	}
 
 	problem(t, e.do("POST", "/databases/"+ids.New()+"/wake", u.Token, nil), 404, "not-found")

@@ -83,6 +83,18 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(out["completed"], 1)
         self.assertEqual(Fake.calls[1][2], {"queries": ["SELECT 1"], "continue_on_error": True})
 
+    def test_wake_and_wait_reports_the_phase_until_running(self):
+        Fake.script = {
+            ("POST", "/v1/databases/d/wake"): [
+                (202, {"state": "starting", "phase": "stopped", "retry_after_seconds": 0}, {}),
+                (202, {"state": "starting", "phase": "starting", "retry_after_seconds": 0}, {}),
+                (202, {"state": "running", "phase": "running"}, {}),
+            ],
+        }
+        seen = []
+        self.c.wake_and_wait("d", seen.append)
+        self.assertEqual(seen, ["stopped", "starting", "running"])
+
     def test_compact_waits_for_the_operation(self):
         Fake.script = {
             ("POST", "/v1/databases/d/compact"): [(202, {"id": "op1", "state": "pending"}, {})],

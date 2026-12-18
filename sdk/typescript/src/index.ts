@@ -378,6 +378,16 @@ export class Marquire {
     return (await this.request<{ state: "running" | "starting" }>("POST", `/v1/databases/${dbId}/wake`)).data.state;
   }
 
+  /** Starts a database and resolves when it serves queries; onProgress gets the instance's phase each time it is asked. */
+  async wakeAndWait(dbId: string, onProgress?: (phase: string) => void): Promise<void> {
+    for (;;) {
+      const { data } = await this.request<{ state: string; phase?: string; retry_after_seconds?: number }>("POST", `/v1/databases/${dbId}/wake`);
+      onProgress?.(data.phase ?? "");
+      if (data.state === "running") return;
+      await new Promise((r) => setTimeout(r, Math.max(data.retry_after_seconds ?? 1, 1) * 1000));
+    }
+  }
+
   /** Deletes a database and waits until it is gone. */
   async deleteDatabase(id: string): Promise<void> {
     const { headers } = await this.request("GET", `/v1/databases/${id}`);

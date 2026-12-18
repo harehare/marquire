@@ -1198,6 +1198,37 @@ func (c *Client) Wake(ctx context.Context, dbID string) (string, error) {
 	return out.State, nil
 }
 
+// WakeAndWait starts a database that is scaled to zero and returns when it serves queries. progress,
+// if not nil, is called with the instance's phase each time it is asked.
+func (c *Client) WakeAndWait(ctx context.Context, dbID string, progress func(phase string)) error {
+	for {
+		var out struct {
+			State             string `json:"state"`
+			Phase             string `json:"phase"`
+			RetryAfterSeconds int    `json:"retry_after_seconds"`
+		}
+
+		if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/wake", nil, nil, &out); err != nil {
+			return err
+		}
+
+		if progress != nil {
+			progress(out.Phase)
+		}
+
+		if out.State == "running" {
+			return nil
+		}
+		wait := time.Duration(max(out.RetryAfterSeconds, 1)) * time.Second
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
 // ServiceStatus is the public status of the service: operational, degraded or outage.
 type ServiceStatus struct {
 	Status     string `json:"status"`

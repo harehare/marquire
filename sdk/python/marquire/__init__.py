@@ -152,6 +152,19 @@ class Marquire:
         """Starts a database that is scaled to zero, so the next query does not wait. Returns "running" or "starting"."""
         return self._request("POST", f"/v1/databases/{db_id}/wake")[0]["state"]
 
+    def wake_and_wait(self, db_id: str, on_progress=None) -> None:
+        """Starts a database and returns when it serves queries. on_progress(phase) is called each time it is asked."""
+        deadline = time.monotonic() + self.timeout
+        while True:
+            out = self._request("POST", f"/v1/databases/{db_id}/wake")[0]
+            if on_progress:
+                on_progress(out.get("phase", ""))
+            if out["state"] == "running":
+                return
+            if time.monotonic() > deadline:
+                raise MarquireError(504, "timed out waiting for the database to start", db_id)
+            time.sleep(max(out.get("retry_after_seconds", 1), 1))
+
     def wait(self, operation_id: str) -> dict:
         """Polls an operation until it succeeds. Raises if it fails, is cancelled or takes too long."""
         deadline = time.monotonic() + self.timeout

@@ -120,10 +120,19 @@ func (s *Server) WakeDatabase(ctx context.Context, req gen.WakeDatabaseRequestOb
 		return nil, err
 	}
 
-	state := gen.WakeStatusStateStarting
-	if in.Run == store.RunRunning && in.Phase == store.PhaseRunning {
-		state = gen.WakeStatusStateRunning
+	phase := gen.WakeStatusPhase(in.Phase)
+	if in.Run != store.RunRunning {
+		phase = gen.WakeStatusPhaseStopped // it was stopped when we looked; it is now asked to start
 	}
 
-	return gen.WakeDatabase202JSONResponse{State: state}, nil
+	if phase == "" || phase == "absent" {
+		phase = gen.WakeStatusPhaseStopped
+	}
+
+	if in.Run == store.RunRunning && in.Phase == store.PhaseRunning {
+		return gen.WakeDatabase202JSONResponse{State: gen.WakeStatusStateRunning, Phase: &phase}, nil
+	}
+	wait := 2
+
+	return gen.WakeDatabase202JSONResponse{State: gen.WakeStatusStateStarting, Phase: &phase, RetryAfterSeconds: &wait}, nil
 }

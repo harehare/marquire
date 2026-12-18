@@ -1552,6 +1552,8 @@ components:
       required: [state]
       properties:
         state: {type: string, enum: [running, starting], description: '`running` when queries are served now'}
+        phase: {type: string, enum: [stopped, starting, running, failed], description: 'Where the instance is in starting. `stopped` just after the request, before an agent has taken it up; `failed` if the last start failed (it is tried again)'}
+        retry_after_seconds: {type: integer, description: 'When `starting`: how long to wait before asking again (POST wake again is safe, it is idempotent)'}
     DatabaseList:
       type: object
       required: [items]
