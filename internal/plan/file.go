@@ -43,6 +43,9 @@ type fileLimits struct {
 	MaxStorageBytes       *Size    `json:"max_storage_bytes"`
 	DBMemoryBytes         *Size    `json:"db_memory_bytes"`
 	DBCPUs                *float64 `json:"db_cpus"`
+	MaxAlwaysOnDatabases  *int     `json:"max_always_on_databases"`
+	MaxBranches           *int     `json:"max_branches"`
+	QueryOveragePercent   *int     `json:"query_overage_percent"`
 }
 
 // Load reads a plans file and uses its plans, in addition to the built-in ones. An empty path
@@ -95,6 +98,9 @@ func (f fileLimits) over(l Limits) Limits {
 	set(&l.MaxBackupsPerDatabase, f.MaxBackupsPerDatabase)
 	set(&l.MaxTokens, f.MaxTokens)
 	set(&l.MaxMembers, f.MaxMembers)
+	set(&l.MaxAlwaysOnDatabases, f.MaxAlwaysOnDatabases)
+	set(&l.MaxBranches, f.MaxBranches)
+	set(&l.QueryOveragePercent, f.QueryOveragePercent)
 
 	if f.MaxQueriesPerMonth != nil {
 		l.MaxQueriesPerMonth = *f.MaxQueriesPerMonth

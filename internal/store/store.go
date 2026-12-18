@@ -293,7 +293,26 @@ type DatabaseConfig struct {
 	AccessLog    *bool `json:"access_log,omitempty"`
 	// Replicated keeps a copy off the database's host up to date.
 	Replicated *bool `json:"replicated,omitempty"`
+	// IdleAfterS is how many seconds without a query scale the database to zero. nil is the
+	// service's default; 0 is never (the database stays running, which a plan limits).
+	IdleAfterS *int `json:"idle_after_s,omitempty"`
 }
+
+// IdleAfterColumn is how a config's idle time is kept beside it for queries: 0 for the default,
+// -1 for never, otherwise the seconds.
+func (c DatabaseConfig) IdleAfterColumn() int64 {
+	switch {
+	case c.IdleAfterS == nil:
+		return 0
+	case *c.IdleAfterS == 0:
+		return -1
+	}
+
+	return int64(*c.IdleAfterS)
+}
+
+// AlwaysOn says whether the database is kept running.
+func (c DatabaseConfig) AlwaysOn() bool { return c.IdleAfterS != nil && *c.IdleAfterS == 0 }
 
 type Database struct {
 	ID          ids.DatabaseID
@@ -718,8 +737,11 @@ type Store interface {
 	// SetInstanceRun changes the desired run state. Nothing leaves "absent" (ErrConflict).
 	SetInstanceRun(ctx context.Context, databaseID ids.DatabaseID, run RunState, at time.Time) error
 	TouchInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
-	// ListIdleInstances returns running instances with no request since before.
-	ListIdleInstances(ctx context.Context, before time.Time, limit int) ([]Instance, error)
+	// ListIdleInstances returns running instances that have had no request for their idle time:
+	// the one in their config, or defaultIdle where it has none. Always-on instances are never listed.
+	ListIdleInstances(ctx context.Context, now time.Time, defaultIdle time.Duration, limit int) ([]Instance, error)
+	// ListAlwaysOnStopped returns always-on instances that are stopped and so need starting.
+	ListAlwaysOnStopped(ctx context.Context, limit int) ([]Instance, error)
 	DeleteInstance(ctx context.Context, databaseID ids.DatabaseID) error
 	// BeginKeyRotation stages next as an additional accepted key. ErrConflict if a rotation is
 	// already under way or the instance is gone.

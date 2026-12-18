@@ -38,7 +38,7 @@ func errPrecondition() *Error {
 
 func toDatabase(d store.Database) gen.Database {
 	out := gen.Database{Id: string(d.ID), Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
-		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated},
+		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.RestoredFromBackup != "" {
 		out.RestoredFrom = &struct {
@@ -82,6 +82,10 @@ func fromConfig(c *gen.DatabaseConfig, base store.DatabaseConfig) store.Database
 
 	if c.AccessLog != nil {
 		base.AccessLog = c.AccessLog
+	}
+
+	if c.IdleAfterS != nil {
+		base.IdleAfterS = c.IdleAfterS
 	}
 
 	return base
@@ -169,6 +173,10 @@ func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseReque
 		if limit := plan.For(org.Plan, org.LimitOverrides).MaxDatabases; n >= limit {
 			return operationResult{}, errQuota("databases", limit)
 		}
+
+		if err := s.checkIdle(ctx, tx, org, fromConfig(b.Config, store.DatabaseConfig{}), ""); err != nil {
+			return operationResult{}, err
+		}
 		now := s.cfg.Now()
 
 		ver := s.cfg.DefaultMqdbVersion
@@ -225,6 +233,21 @@ func (s *Server) UpdateDatabase(ctx context.Context, req gen.UpdateDatabaseReque
 		d.Config = fromConfig(b.Config, d.Config)
 		if err := s.canReplicate(b.Config); err != nil {
 			return operationResult{}, err
+		}
+
+		if b.Config != nil && b.Config.IdleAfterS != nil {
+			org, err := tx.GetOrg(ctx, p.OrgID)
+			if err != nil {
+				return operationResult{}, err
+			}
+
+			if err := tx.LockOrg(ctx, org.ID); err != nil {
+				return operationResult{}, err
+			}
+
+			if err := s.checkIdle(ctx, tx, org, d.Config, d.ID); err != nil {
+				return operationResult{}, err
+			}
 		}
 
 		return s.saveAndRecord(ctx, tx, d, store.OpUpdateDatabase, store.AuditDatabaseUpdate)

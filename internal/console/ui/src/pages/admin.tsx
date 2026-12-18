@@ -126,6 +126,9 @@ const LIMIT_FIELDS: { key: keyof Limits; label: string; unit: number; step?: str
   { key: "max_storage_bytes", label: "Storage (MB)", unit: 1e6 },
   { key: "db_memory_bytes", label: "Memory per database (MiB)", unit: MIB },
   { key: "db_cpus", label: "CPU cores per database", unit: 1, step: "0.1" },
+  { key: "max_always_on_databases", label: "Always-on databases", unit: 1 },
+  { key: "max_branches", label: "Branches", unit: 1 },
+  { key: "query_overage_percent", label: "Queries allowed over the limit (%)", unit: 1 },
 ];
 
 const overridden = (o: LimitOverrides) => Object.values(o).some((v) => v !== undefined && v !== null);
@@ -175,12 +178,12 @@ function Plans({ plans }: { plans: AdminPlan[] }) {
     <div>
       <h2>Plans</h2>
       <div className="card">
-        <Table head={["Plan", "Databases", "Backups each", "Tokens", "Members", "Queries a month", "Storage", "Memory each", "CPUs each"]}>
+        <Table head={["Plan", "Databases", "Backups each", "Tokens", "Members", "Queries a month", "Storage", "Memory each", "CPUs each", "Always on", "Branches"]}>
           {plans.map(({ name, limits: l }) => (
             <tr key={name}>
               <td>{name}</td><td>{l.max_databases}</td><td>{l.max_backups_per_database}</td><td>{l.max_tokens}</td><td>{l.max_members}</td>
               <td>{l.max_queries_per_month}</td><td>{human(l.max_storage_bytes)}</td>
-              <td>{cell(l.db_memory_bytes, MIB, " MiB")}</td><td>{cell(l.db_cpus)}</td>
+              <td>{cell(l.db_memory_bytes, MIB, " MiB")}</td><td>{cell(l.db_cpus)}</td><td>{l.max_always_on_databases ?? 0}</td><td>{l.max_branches ?? 0}</td>
             </tr>
           ))}
         </Table>

@@ -12,8 +12,11 @@ Limits apply per organization.
 | Storage (databases and backups) | 100 MB | 10 GB |
 | Memory of each running database | 256 MiB | 2 GiB |
 | CPU of each running database | 0.5 core | 2 cores |
+| Always-on databases | 0 | 5 |
+| Branches at once | 2 | 20 |
+| Queries allowed over the monthly limit | 0% | 10% |
 
-Going over returns `403 quota-exceeded`. Owners and admins get an email at 80% and 100% of the monthly query limit. A platform operator changes an organization's plan, or sets limits for it alone. A service can define other plans.
+Going over returns `403 quota-exceeded`. Where a plan allows an overage, queries are refused only after the monthly limit plus that percent; the emails at 80% and 100% still come. Owners and admins get an email at 80% and 100% of the monthly query limit. A platform operator changes an organization's plan, or sets limits for it alone. A service can define other plans.
 
 A database that uses more memory than its limit is stopped and starts again; queries fail meanwhile.
 
@@ -28,3 +31,16 @@ database stops, so usage can pass the limit by a little.
 A platform operator can suspend an organization, for abuse or a breach of the terms. A suspended organization cannot add or change anything: its API tokens and the gateway answer `403 org-suspended`, and so does everything that writes. People signed in to the console can still look around, see why in the banner, and delete databases, backups and tokens. The contents of backups (export and download) are closed. Suspending and lifting it are recorded in the organization's activity log (`org.suspend`, `org.resume`).
 
 A platform operator can also suspend a user. Every token of theirs then answers `403 user-suspended`, in every organization, and so does signing in. Their organizations and the other members are untouched; suspend the organization as well to close its data. The change is recorded in the audit log of the operator's organization (`user.suspend`, `user.resume`).
+
+## Scaling to zero
+
+A database that gets no query for `idle_after_s` seconds (5 minutes unless you say otherwise) is stopped and costs nothing; the next query starts it, and the answer carries `X-Marquire-Cold-Start: true`.
+
+```sh
+# wait an hour before stopping
+curl -X PATCH $ADDR/v1/databases/$DB_ID -H "authorization: Bearer $TOKEN" -H "If-Match: \"1\"" \
+  -H 'content-type: application/json' -d '{"config":{"idle_after_s":3600}}'
+```
+
+- At least 30 seconds, at most a day. `0` keeps the database running and never stops it: the plan limits how many (`max_always_on_databases`, none on `free`).
+- `POST /v1/databases/{id}/wake` starts a stopped database at once and returns `202` with `{"state": "starting"}` (or `running`). It is not a query and does not count against the monthly allowance. The console calls it when the query or search tab opens; call it yourself just before a job that will query.

@@ -508,16 +508,83 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 			}
 			_ = starting // never reported running
 
-			got, err := s.ListIdleInstances(ctx, base.Add(5*time.Minute), 10)
+			got, err := s.ListIdleInstances(ctx, base.Add(10*time.Minute), 5*time.Minute, 10)
 			if err != nil || len(got) != 1 || got[0].DatabaseID != quiet.DatabaseID {
 				t.Fatalf("idle = %v %v", got, err)
 			}
 
 			_ = s.SetInstanceRun(ctx, quiet.DatabaseID, "stopped", base)
-			if got, _ = s.ListIdleInstances(ctx, base.Add(time.Hour), 10); len(got) != 1 || got[0].DatabaseID != busy.DatabaseID {
+			if got, _ = s.ListIdleInstances(ctx, base.Add(time.Hour), 5*time.Minute, 10); len(got) != 1 || got[0].DatabaseID != busy.DatabaseID {
 				t.Fatalf("a stopped instance is not idle: %v", got)
 			}
 			is(t, s.TouchInstance(ctx, ids.NewDatabaseID(), base), store.ErrNotFound)
+		},
+		"instance: each one has its own idle time, and always-on is never idle": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "bbb")
+			serve := func(in store.Instance) {
+				t.Helper()
+				must := func(err error) {
+					t.Helper()
+
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				must(s.ClaimInstance(ctx, in.DatabaseID, "a"))
+				must(s.ReportInstance(ctx, in.DatabaseID, "a", store.InstanceReport{Phase: "running", Addr: "x:1"}, base))
+			}
+			mkIdle := func(idle *int) store.Instance {
+				in := mk(t, s, o.ID, 1)
+				in.Config.IdleAfterS = idle
+				if err := s.PutInstance(ctx, in); err != nil {
+					t.Fatal(err)
+				}
+				serve(in)
+
+				return in
+			}
+			sec := func(n int) *int { return &n }
+			dflt, quick, slow, always := mkIdle(nil), mkIdle(sec(60)), mkIdle(sec(3600)), mkIdle(sec(0))
+			set := func(in []store.Instance) map[ids.DatabaseID]bool {
+				m := map[ids.DatabaseID]bool{}
+				for _, i := range in {
+					m[i.DatabaseID] = true
+				}
+
+				return m
+			}
+
+			// Two minutes in: only the one that scales to zero after a minute is idle.
+			got, err := s.ListIdleInstances(ctx, base.Add(2*time.Minute), 5*time.Minute, 10)
+			if m := set(got); err != nil || len(m) != 1 || !m[quick.DatabaseID] {
+				t.Fatalf("after 2m: %v %v", got, err)
+			}
+			// Ten minutes in: the default one too, not the slow one, never the always-on one.
+			got, _ = s.ListIdleInstances(ctx, base.Add(10*time.Minute), 5*time.Minute, 10)
+			if m := set(got); len(m) != 2 || !m[quick.DatabaseID] || !m[dflt.DatabaseID] {
+				t.Fatalf("after 10m: %v", got)
+			}
+
+			got, _ = s.ListIdleInstances(ctx, base.Add(48*time.Hour), 5*time.Minute, 10)
+			if m := set(got); len(m) != 3 || m[always.DatabaseID] || !m[slow.DatabaseID] {
+				t.Fatalf("after 2 days: %v", got)
+			}
+			// An always-on instance that is stopped needs starting.
+			_ = s.SetInstanceRun(ctx, always.DatabaseID, "stopped", base)
+			if got, err := s.ListAlwaysOnStopped(ctx, 10); err != nil || len(got) != 1 || got[0].DatabaseID != always.DatabaseID {
+				t.Fatalf("always-on stopped = %v %v", got, err)
+			}
+			// A change of config reaches the column.
+			always.Config.IdleAfterS = nil
+			always.Generation++
+			always.UpdatedAt = base
+			if err := s.PutInstance(ctx, always); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.ListAlwaysOnStopped(ctx, 10); len(got) != 0 {
+				t.Fatalf("no longer always on, but listed: %v", got)
+			}
 		},
 	}
 }

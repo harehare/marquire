@@ -50,6 +50,10 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 	}
 
 	if n, _ := res.RowsAffected(); n > 0 {
+		if _, err := s.exec(ctx, `UPDATE instances SET idle_after_s = ? WHERE database_id = ?`, in.Config.IdleAfterColumn(), in.DatabaseID); err != nil {
+			return err
+		}
+
 		if in.Config.Replicated == nil || !*in.Config.Replicated { // no copy to speak of
 			_, err = s.exec(ctx, `UPDATE instances SET replicated_at = NULL WHERE database_id = ?`, in.DatabaseID)
 		}
@@ -62,6 +66,12 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
 	}
+
+	if err != nil {
+		return err
+	}
+
+	_, err = s.exec(ctx, `UPDATE instances SET idle_after_s = ? WHERE database_id = ?`, in.Config.IdleAfterColumn(), in.DatabaseID)
 
 	return err
 }
@@ -218,10 +228,20 @@ func (s *Store) TouchInstance(ctx context.Context, id ids.DatabaseID, at time.Ti
 	return s.one(ctx, `UPDATE instances SET last_request_at = ? WHERE database_id = ?`, micros(at), id)
 }
 
-func (s *Store) ListIdleInstances(ctx context.Context, before time.Time, limit int) ([]store.Instance, error) {
+func (s *Store) ListIdleInstances(ctx context.Context, now time.Time, defaultIdle time.Duration, limit int) ([]store.Instance, error) {
 	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances
-		WHERE run = 'running' AND phase = 'running' AND COALESCE(last_request_at, reported_at, created_at) < ?
-		ORDER BY database_id LIMIT ?`, micros(before), limit)
+		WHERE run = 'running' AND phase = 'running' AND idle_after_s >= 0
+		AND COALESCE(last_request_at, reported_at, created_at) < CAST(? AS BIGINT) - (CASE WHEN idle_after_s = 0 THEN CAST(? AS BIGINT) ELSE idle_after_s * 1000000 END)
+		ORDER BY COALESCE(last_request_at, reported_at, created_at), database_id LIMIT ?`, micros(now), defaultIdle.Microseconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanInstance)
+}
+
+func (s *Store) ListAlwaysOnStopped(ctx context.Context, limit int) ([]store.Instance, error) {
+	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE run = 'stopped' AND idle_after_s < 0 ORDER BY database_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -596,3 +596,63 @@ func TestInstancesServingTLSAreVerified(t *testing.T) {
 		t.Fatalf("a certificate from an unknown authority: %d", code)
 	}
 }
+
+func TestADatabaseIsReapedByItsOwnIdleTime(t *testing.T) {
+	r := newRig(t, "active", "running", "running") // the gateway's idle time is one minute
+	clock := time.Now()
+	r.gw.Now = func() time.Time { return clock }
+
+	in, err := r.st.GetInstance(ctx, r.db.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := 3600
+	in.Config.IdleAfterS = &slow
+	in.Generation++
+	in.UpdatedAt = clock
+
+	if err := r.st.PutInstance(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(30 * time.Minute) // well past the gateway's minute
+
+	if n := r.gw.ReapOnce(ctx); n != 0 {
+		t.Fatalf("a database that waits an hour was stopped after half of it: %d", n)
+	}
+	clock = clock.Add(31 * time.Minute)
+
+	if n := r.gw.ReapOnce(ctx); n != 1 {
+		t.Fatalf("reaped %d after an hour", n)
+	}
+}
+
+func TestAnAlwaysOnDatabaseIsNeverReapedAndIsStartedAgain(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	clock := time.Now()
+	r.gw.Now = func() time.Time { return clock }
+
+	in, _ := r.st.GetInstance(ctx, r.db.ID)
+	never := 0
+	in.Config.IdleAfterS = &never
+	in.Generation++
+	in.UpdatedAt = clock
+
+	if err := r.st.PutInstance(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(30 * 24 * time.Hour)
+
+	if n := r.gw.ReapOnce(ctx); n != 0 {
+		t.Fatalf("an always-on database was reaped after a month: %d", n)
+	}
+
+	// Something stopped it (it was made always-on while it was stopped, say): the next pass starts it.
+	if err := r.st.SetInstanceRun(ctx, r.db.ID, store.RunStopped, clock); err != nil {
+		t.Fatal(err)
+	}
+	r.gw.ReapOnce(ctx)
+
+	if got, _ := r.st.GetInstance(ctx, r.db.ID); got.Run != store.RunRunning {
+		t.Fatalf("run = %s", got.Run)
+	}
+}

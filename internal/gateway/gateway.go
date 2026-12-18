@@ -751,12 +751,25 @@ func (g *Gateway) SweepKeys(ctx context.Context) {
 func (g *Gateway) ReapOnce(ctx context.Context) int {
 	g.init()
 
-	idle, err := g.Store.ListIdleInstances(ctx, g.Now().Add(-g.IdleAfter), 100)
+	// A database may carry its own idle time; IdleAfter is for those that do not.
+	idle, err := g.Store.ListIdleInstances(ctx, g.Now(), g.IdleAfter, 100)
 	if err != nil {
 		g.Log.Error("gateway: list idle", "error", err)
 		return 0
 	}
 	n := 0
+
+	// Databases that are kept running are started again if something stopped them (a plan that
+	// changed, a database that was stopped before it was made always-on).
+	if stopped, err := g.Store.ListAlwaysOnStopped(ctx, 100); err != nil {
+		g.Log.Error("gateway: list always-on", "error", err)
+	} else {
+		for _, in := range stopped {
+			if err := g.Store.SetInstanceRun(ctx, in.DatabaseID, store.RunRunning, g.Now()); err == nil {
+				g.Log.InfoContext(ctx, "gateway: starting always-on database", "instance_id", in.DatabaseID)
+			}
+		}
+	}
 
 	for _, in := range idle {
 		g.mu.Lock()

@@ -2,7 +2,7 @@
 
 export interface List<T> { items: T[] }
 
-export interface Limits { max_databases: number; max_backups_per_database?: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number; db_memory_bytes?: number; db_cpus?: number }
+export interface Limits { max_databases: number; max_backups_per_database?: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number; db_memory_bytes?: number; db_cpus?: number; max_always_on_databases?: number; max_branches?: number; query_overage_percent?: number }
 // What an operator set for one organization over its plan's. A key that is missing keeps the plan's.
 export type LimitOverrides = Partial<Limits>;
 export interface AdminPlan { name: string; limits: Limits }
@@ -29,7 +29,7 @@ export interface Database {
   mqdb_version: string;
   create_time: string;
   restored_from?: { backup_id: string; database_id: string };
-  config?: { replicated?: boolean };
+  config?: { replicated?: boolean; idle_after_s?: number };
   replicated_time?: string;
 }
 

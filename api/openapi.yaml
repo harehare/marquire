@@ -647,6 +647,19 @@ paths:
       responses:
         '202': {$ref: '#/components/responses/OperationAccepted'}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/wake:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: wakeDatabase
+      tags: [databases]
+      summary: Start a database that is scaled to zero, so the next query does not wait for it
+      description: |
+        Asks for the database to run and returns at once. It does not count as a query and does not
+        need a body. Call it when a person is about to query (the console does so when its SQL editor opens)
+        or just before a job that will. A database that is already running answers `running`.
+      responses:
+        '202': {description: The database is running or starting, content: {application/json: {schema: {$ref: '#/components/schemas/WakeStatus'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/backups:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -935,6 +948,9 @@ components:
         max_storage_bytes: {type: integer, format: int64, description: 'Databases and backups together'}
         db_memory_bytes: {type: integer, format: int64, description: 'Memory each database may use while it runs; 0 leaves it to the host'}
         db_cpus: {type: number, format: double, description: 'CPU cores each database may use; 0 leaves it to the host'}
+        max_always_on_databases: {type: integer, description: 'Databases that may stay running without scaling to zero (config idle_after_s of 0)'}
+        max_branches: {type: integer, description: 'Branches that may exist at once; they do not count as databases'}
+        query_overage_percent: {type: integer, description: 'Queries may pass max_queries_per_month by this percent before they are refused; 0 refuses at the limit'}
     LimitOverrides:
       type: object
       description: 'Limits set for one organization, over its plan''s. A field that is left out keeps the plan''s'
@@ -947,6 +963,9 @@ components:
         max_storage_bytes: {type: integer, format: int64, minimum: 0}
         db_memory_bytes: {type: integer, format: int64, minimum: 0, description: 'At least 64 MiB; 0 leaves it to the host'}
         db_cpus: {type: number, format: double, minimum: 0, maximum: 256, description: 'At least 0.1; 0 leaves it to the host'}
+        max_always_on_databases: {type: integer, minimum: 0}
+        max_branches: {type: integer, minimum: 0}
+        query_overage_percent: {type: integer, minimum: 0, maximum: 1000}
     UsageAmounts:
       type: object
       required: [queries, errors, bytes_out, running_seconds]
@@ -1431,6 +1450,13 @@ components:
         rate_limit_rps: {type: integer, minimum: 1, maximum: 10000}
         access_log: {type: boolean}
         replicated: {type: boolean, description: 'Keep a copy off the database''s host up to date, to rebuild it from if the host is lost'}
+        idle_after_s:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          description: |
+            Seconds without a query before the database is scaled to zero. Left out, the service's default (5 minutes) applies.
+            From 30 up. 0 keeps the database running and never scales it to zero; the plan limits how many databases may do that (`max_always_on_databases`).
     DatabaseCreate:
       type: object
       required: [name]
@@ -1465,6 +1491,11 @@ components:
             to_time: {type: string, format: date-time, description: 'The time, when restored to a point in time'}
         create_time: {type: string, format: date-time}
         replicated_time: {type: string, format: date-time, description: 'Up to when a replicated database is copied off its host. Given by GET of one database; absent if never'}
+    WakeStatus:
+      type: object
+      required: [state]
+      properties:
+        state: {type: string, enum: [running, starting], description: '`running` when queries are served now'}
     DatabaseList:
       type: object
       required: [items]

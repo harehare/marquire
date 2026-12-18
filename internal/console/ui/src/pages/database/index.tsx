@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api } from "../../api/client";
 import type { Database, Usage } from "../../api/types";
@@ -88,6 +88,30 @@ function Replication({ d }: { d: Database }) {
   );
 }
 
+// How long the database waits without a query before it scales to zero. 0 keeps it running,
+// which the plan limits; the service says no if the plan has none.
+const IDLE_CHOICES: [string, string][] = [["", "Default (5 minutes)"], ["60", "1 minute"], ["900", "15 minutes"], ["3600", "1 hour"], ["0", "Always on"]];
+
+function Scaling({ d }: { d: Database }) {
+  const run = useAction();
+  const now = d.config?.idle_after_s;
+  const value = now === undefined || now === 300 ? "" : String(now);
+  const choices = IDLE_CHOICES.some(([v]) => v === value) ? IDLE_CHOICES : [...IDLE_CHOICES, [value, `${value} seconds`] as [string, string]];
+  return (
+    <div className="card">
+      <p>{now === 0
+        ? "Always on: the database never scales to zero, so queries never wait for it to start."
+        : "A database that gets no queries for a while is stopped and costs nothing; the next query starts it, which takes a moment."}</p>
+      <label className="toolbar">Scale to zero after{" "}
+        <select value={value} disabled={d.state !== "active"}
+          onChange={(e) => void run(() => api("PATCH", "/databases/" + d.id, { config: { idle_after_s: Number(e.target.value === "" ? 300 : e.target.value) } }), "Scaling is being changed.")}>
+          {choices.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 // The page of one database: a summary above five sections, one at a time. The open one is kept in
 // the address (#documents), so a reload and a link stay on it. Hidden sections keep what was typed.
 function DatabaseView({ id }: { id: string }) {
@@ -104,6 +128,11 @@ function DatabaseView({ id }: { id: string }) {
   const [restoring, setRestoring] = useState<string | null>(null);
   const [sampled, setSampled] = useState(false);
   useTitle(db.data?.name ?? "Database");
+  // Opening the editor is a sign a query is coming: start the database now, so it is up by the time it is typed.
+  const active = db.data?.state === "active";
+  useEffect(() => {
+    if (active && (tab === "query" || tab === "search")) void api("POST", "/databases/" + id + "/wake").catch(() => undefined);
+  }, [active, tab, id]);
 
   const setTab = (t: Tab) => {
     setTabState(t);
@@ -156,7 +185,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "search" && <SearchPanel d={d} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
-            {k === "backups" && <><Replication d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
+            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
           </div>
         ))}
       </div>

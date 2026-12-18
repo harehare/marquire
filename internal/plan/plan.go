@@ -21,6 +21,15 @@ type Limits struct {
 	// Zero leaves it to the agent's own default.
 	DBMemoryBytes int64
 	DBCPUs        float64
+	// MaxAlwaysOnDatabases is how many databases of the organization may stay running without
+	// ever being scaled to zero (config idle_after_s of 0). Each holds memory all month.
+	MaxAlwaysOnDatabases int
+	// MaxBranches is how many branches (short-lived copies of a database) the organization may
+	// hold at once. They are not counted in MaxDatabases, but their storage is counted.
+	MaxBranches int
+	// QueryOveragePercent lets queries pass MaxQueriesPerMonth by this many percent of it before
+	// they are refused. 0 refuses at the limit. The usage warnings still come at 80% and 100%.
+	QueryOveragePercent int
 }
 
 // Override replaces some limits of one organization. A nil field keeps the plan's.
@@ -33,6 +42,9 @@ type Override struct {
 	MaxStorageBytes       *int64   `json:"max_storage_bytes,omitempty"`
 	DBMemoryBytes         *int64   `json:"db_memory_bytes,omitempty"`
 	DBCPUs                *float64 `json:"db_cpus,omitempty"`
+	MaxAlwaysOnDatabases  *int     `json:"max_always_on_databases,omitempty"`
+	MaxBranches           *int     `json:"max_branches,omitempty"`
+	QueryOveragePercent   *int     `json:"query_overage_percent,omitempty"`
 }
 
 // IsZero says whether nothing is overridden.
@@ -44,12 +56,17 @@ func (o Override) Validate() error {
 		MaxDatabases: deref(o.MaxDatabases), MaxBackupsPerDatabase: deref(o.MaxBackupsPerDatabase), MaxTokens: deref(o.MaxTokens),
 		MaxMembers: deref(o.MaxMembers), MaxQueriesPerMonth: deref(o.MaxQueriesPerMonth), MaxStorageBytes: deref(o.MaxStorageBytes),
 		DBMemoryBytes: deref(o.DBMemoryBytes), DBCPUs: deref(o.DBCPUs),
+		MaxAlwaysOnDatabases: deref(o.MaxAlwaysOnDatabases), MaxBranches: deref(o.MaxBranches), QueryOveragePercent: deref(o.QueryOveragePercent),
 	}.Validate()
 }
 
 // Validate refuses negative numbers, and a database too small or too slow to start.
 func (l Limits) Validate() error {
 	switch {
+	case l.MaxAlwaysOnDatabases < 0 || l.MaxBranches < 0:
+		return fmt.Errorf("a limit cannot be negative")
+	case l.QueryOveragePercent < 0 || l.QueryOveragePercent > 1000:
+		return fmt.Errorf("query_overage_percent must be from 0 to 1000")
 	case l.MaxDatabases < 0 || l.MaxBackupsPerDatabase < 0 || l.MaxTokens < 0 || l.MaxMembers < 0 || l.MaxQueriesPerMonth < 0 || l.MaxStorageBytes < 0:
 		return fmt.Errorf("a limit cannot be negative")
 	case l.DBMemoryBytes != 0 && l.DBMemoryBytes < MinDBMemory:
@@ -74,6 +91,9 @@ func (l Limits) With(o Override) Limits {
 	l.MaxStorageBytes = pick(l.MaxStorageBytes, o.MaxStorageBytes)
 	l.DBMemoryBytes = pick(l.DBMemoryBytes, o.DBMemoryBytes)
 	l.DBCPUs = pick(l.DBCPUs, o.DBCPUs)
+	l.MaxAlwaysOnDatabases = pick(l.MaxAlwaysOnDatabases, o.MaxAlwaysOnDatabases)
+	l.MaxBranches = pick(l.MaxBranches, o.MaxBranches)
+	l.QueryOveragePercent = pick(l.QueryOveragePercent, o.QueryOveragePercent)
 
 	return l
 }
@@ -97,8 +117,8 @@ func deref[T any](p *T) (v T) {
 // Defaults are the plans of a service that has no plans file.
 func Defaults() map[string]Limits {
 	return map[string]Limits{
-		"free": {MaxDatabases: 3, MaxBackupsPerDatabase: 5, MaxTokens: 20, MaxMembers: 3, MaxQueriesPerMonth: 10_000, MaxStorageBytes: 100_000_000, DBMemoryBytes: 256 << 20, DBCPUs: 0.5},
-		"pro":  {MaxDatabases: 50, MaxBackupsPerDatabase: 100, MaxTokens: 200, MaxMembers: 50, MaxQueriesPerMonth: 1_000_000, MaxStorageBytes: 10_000_000_000, DBMemoryBytes: 2 << 30, DBCPUs: 2},
+		"free": {MaxDatabases: 3, MaxBackupsPerDatabase: 5, MaxTokens: 20, MaxMembers: 3, MaxQueriesPerMonth: 10_000, MaxStorageBytes: 100_000_000, DBMemoryBytes: 256 << 20, DBCPUs: 0.5, MaxBranches: 2},
+		"pro":  {MaxDatabases: 50, MaxBackupsPerDatabase: 100, MaxTokens: 200, MaxMembers: 50, MaxQueriesPerMonth: 1_000_000, MaxStorageBytes: 10_000_000_000, DBMemoryBytes: 2 << 30, DBCPUs: 2, MaxAlwaysOnDatabases: 5, MaxBranches: 20, QueryOveragePercent: 10},
 	}
 }
 

@@ -10,17 +10,20 @@ import (
 
 func toLimits(l plan.Limits) gen.Limits {
 	return gen.Limits{MaxDatabases: l.MaxDatabases, MaxBackupsPerDatabase: l.MaxBackupsPerDatabase, MaxTokens: l.MaxTokens, MaxMembers: l.MaxMembers,
-		MaxQueriesPerMonth: l.MaxQueriesPerMonth, MaxStorageBytes: l.MaxStorageBytes, DbMemoryBytes: &l.DBMemoryBytes, DbCpus: &l.DBCPUs}
+		MaxQueriesPerMonth: l.MaxQueriesPerMonth, MaxStorageBytes: l.MaxStorageBytes, DbMemoryBytes: &l.DBMemoryBytes, DbCpus: &l.DBCPUs,
+		MaxAlwaysOnDatabases: &l.MaxAlwaysOnDatabases, MaxBranches: &l.MaxBranches, QueryOveragePercent: &l.QueryOveragePercent}
 }
 
 func toOverrides(o plan.Override) gen.LimitOverrides {
 	return gen.LimitOverrides{MaxDatabases: o.MaxDatabases, MaxBackupsPerDatabase: o.MaxBackupsPerDatabase, MaxTokens: o.MaxTokens, MaxMembers: o.MaxMembers,
-		MaxQueriesPerMonth: o.MaxQueriesPerMonth, MaxStorageBytes: o.MaxStorageBytes, DbMemoryBytes: o.DBMemoryBytes, DbCpus: o.DBCPUs}
+		MaxQueriesPerMonth: o.MaxQueriesPerMonth, MaxStorageBytes: o.MaxStorageBytes, DbMemoryBytes: o.DBMemoryBytes, DbCpus: o.DBCPUs,
+		MaxAlwaysOnDatabases: o.MaxAlwaysOnDatabases, MaxBranches: o.MaxBranches, QueryOveragePercent: o.QueryOveragePercent}
 }
 
 func fromOverrides(o gen.LimitOverrides) plan.Override {
 	return plan.Override{MaxDatabases: o.MaxDatabases, MaxBackupsPerDatabase: o.MaxBackupsPerDatabase, MaxTokens: o.MaxTokens, MaxMembers: o.MaxMembers,
-		MaxQueriesPerMonth: o.MaxQueriesPerMonth, MaxStorageBytes: o.MaxStorageBytes, DBMemoryBytes: o.DbMemoryBytes, DBCPUs: o.DbCpus}
+		MaxQueriesPerMonth: o.MaxQueriesPerMonth, MaxStorageBytes: o.MaxStorageBytes, DBMemoryBytes: o.DbMemoryBytes, DBCPUs: o.DbCpus,
+		MaxAlwaysOnDatabases: o.MaxAlwaysOnDatabases, MaxBranches: o.MaxBranches, QueryOveragePercent: o.QueryOveragePercent}
 }
 
 // describeOverrides is what the audit log says about a change of an organization's own limits.
