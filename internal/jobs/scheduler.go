@@ -26,6 +26,8 @@ type Scheduler struct {
 	Log   *slog.Logger
 	Now   func() time.Time
 	Tel   *telemetry.Telemetry
+	// UpgradeTo, if set, is the mq-db version databases are moved to (see Upgrade).
+	UpgradeTo string
 }
 
 func NewScheduler(st store.Store, log *slog.Logger) *Scheduler {
@@ -54,6 +56,10 @@ func (s *Scheduler) Run(ctx context.Context, every time.Duration) {
 func (s *Scheduler) RunOnce(ctx context.Context) error {
 	var first error
 	if _, err := s.ExpireBranches(ctx); err != nil {
+		first = err
+	}
+
+	if _, err := s.Upgrade(ctx); err != nil && first == nil {
 		first = err
 	}
 

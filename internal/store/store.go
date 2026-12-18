@@ -694,6 +694,9 @@ type Store interface {
 	CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error)
 	// CountBranches counts the organization's branches.
 	CountBranches(ctx context.Context, orgID ids.OrgID) (int, error)
+	// ListDatabasesNotAtVersion returns active databases, other than branches, that run an mq-db
+	// version other than the one given, those changed longest ago first.
+	ListDatabasesNotAtVersion(ctx context.Context, version string, limit int) ([]Database, error)
 	// ListExpiredBranches returns branches whose time is up and that are not yet being deleted.
 	ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]Database, error)
 

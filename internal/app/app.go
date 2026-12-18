@@ -89,6 +89,10 @@ type Settings struct {
 	// ArchiveEvery is how often the in-process agent copies each database's write-ahead log into
 	// its backups (MARQUIRE_ARCHIVE_EVERY, default 1m).
 	ArchiveEvery time.Duration
+	// AutoUpgrade moves databases to DefaultMqdbVersion when it is newer than theirs
+	// (MARQUIRE_AUTO_UPGRADE=1): at once for those scaled to zero, in the organization's
+	// maintenance window for those running. See jobs.Scheduler.Upgrade.
+	AutoUpgrade bool
 	// BackupURL is where backups are also copied (MARQUIRE_BACKUP_URL): file:, s3: or rclone:.
 	BackupURL string
 	// NoAgent runs no agent in this process: agents connect from elsewhere (`marquire agent`).
@@ -187,6 +191,7 @@ func FromEnv() Settings {
 		s.IdleAfter = d
 	}
 
+	s.AutoUpgrade = os.Getenv("MARQUIRE_AUTO_UPGRADE") == "1"
 	s.BackupURL = os.Getenv("MARQUIRE_BACKUP_URL")
 	if d, err := time.ParseDuration(os.Getenv("MARQUIRE_ARCHIVE_EVERY")); err == nil {
 		s.ArchiveEvery = d
@@ -648,6 +653,11 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		st.Close()
 		return nil, err
 	}
+	// A service people rely on (it has a public address) that keeps its backups only on the disk
+	// the databases are on loses both with that disk. Say so at every start, so it is not forgotten.
+	if s.PublicURL != "" && s.BackupURL == "" && !s.NoAgent && strings.HasPrefix(s.ProvisionerURL, "agent:") {
+		log.Warn("no backup destination: backups and replicas live on this host's disk only, so a lost disk loses the databases and their backups; set --backup-url (s3://, rclone: or file:) to copy them elsewhere")
+	}
 
 	h, auth_, err := handler.NewWithAuth(handler.Config{
 		TrustedProxies: proxies,
@@ -745,6 +755,10 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		a.reconciler.Tel = tel
 		a.scheduler = jobs.NewScheduler(st, log.With("component", "scheduler"))
 		a.scheduler.Tel = tel
+
+		if s.AutoUpgrade {
+			a.scheduler.UpgradeTo = s.DefaultMqdbVersion
+		}
 		a.alerter = &jobs.UsageAlerter{Store: st, Mailer: mailer, Log: log.With("component", "usage-alerts"), Now: time.Now}
 	}
 

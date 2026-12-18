@@ -11,6 +11,7 @@ Every setting is a flag or an environment variable.
 | `--provisioner` / `MARQUIRE_PROVISIONER_URL` | `agent:` if mq-db is found, else `fake:<data>/plane` | The layer that actually creates databases |
 | `--mqdb-bin` / `MARQUIRE_MQDB_BIN` | `mq-db` on `PATH` | The mq-db the agent runs. Its version is the default for new databases |
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |
+| `--auto-upgrade` / `MARQUIRE_AUTO_UPGRADE=1` | off | Move databases to the mq-db version new ones get (`MARQUIRE_MQDB_VERSION`, or the agent's), without anyone having to change them. See [upgrading mq-db](operating.md#upgrading-mq-db) |
 | `--no-agent` / `MARQUIRE_NO_AGENT=1` | agent runs in-process | Leave the work to a `marquire agent` on another host |
 | `--agent-cert-any-name` / `MARQUIRE_AGENT_CERT_ANY_NAME=1` | off | With mutual TLS, accept an agent certificate whose name is not the agent's `-id`. Any agent can then speak for another |
 | `--data-ca` / `MARQUIRE_DATA_CA` | system CAs | CA that issued the certificates of databases on other hosts |
@@ -24,7 +25,7 @@ Every setting is a flag or an environment variable.
 | `--public-url` / `MARQUIRE_PUBLIC_URL` | none | The address browsers use, such as `https://marquire.example.com`. Needed to sign in with GitHub or Google, and for MCP clients to sign in with OAuth |
 | `--status-url` / `MARQUIRE_STATUS_URL` | none | A status page hosted elsewhere. The console links to it instead of its own `/status`, which is down when the service is |
 | `--tls-domain` / `MARQUIRE_TLS_DOMAIN` | none | Also serve this name on 443 and 80, with a certificate from Let's Encrypt. For one server without a proxy (`deploy/vps`) |
-| `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent |
+| `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent. A service with a public address that has none logs a warning at every start: backups on the same disk as the databases are lost with it |
 | `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#sign-in-with-github-or-google) |
 | `MARQUIRE_OAUTH_GOOGLE_CLIENT_ID`, `MARQUIRE_OAUTH_GOOGLE_CLIENT_SECRET` | off | Enable "Continue with Google" |
 | `MARQUIRE_TOKEN_PEPPER` | generated in `<data>/pepper` | Key for token hashes and the seal around stored secrets |

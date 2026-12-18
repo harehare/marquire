@@ -307,15 +307,15 @@ func specKey(in agentapi.Instance) string {
 	b, _ := json.Marshal(struct {
 		V string
 		C any
-	}{in.MqdbVersion, unreplicated(in.Config)})
+	}{in.MqdbVersion, processConfig(in.Config)})
 
 	return string(b)
 }
 
-// unreplicated is c without the setting that is none of the process's business, so changing it
-// does not restart mq-db.
-func unreplicated(c store.DatabaseConfig) store.DatabaseConfig {
-	c.Replicated = nil
+// processConfig is c without the settings that are none of the process's business (a copy kept
+// elsewhere, when the control plane stops it), so changing them does not restart mq-db.
+func processConfig(c store.DatabaseConfig) store.DatabaseConfig {
+	c.Replicated, c.IdleAfterS = nil, nil
 	return c
 }
 

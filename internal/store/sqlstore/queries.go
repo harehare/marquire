@@ -624,6 +624,16 @@ func (s *Store) CountBranches(ctx context.Context, orgID ids.OrgID) (int, error)
 	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL AND branched_from <> ''`, orgID)
 }
 
+func (s *Store) ListDatabasesNotAtVersion(ctx context.Context, version string, limit int) ([]store.Database, error) {
+	rows, err := s.query(ctx, `SELECT `+dbCols+` FROM databases WHERE deleted_at IS NULL AND state = 'active' AND branched_from = '' AND mqdb_version <> ?
+		ORDER BY updated_at, id LIMIT ?`, version, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanDatabase)
+}
+
 func (s *Store) ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]store.Database, error) {
 	rows, err := s.query(ctx, `SELECT `+dbCols+` FROM databases WHERE deleted_at IS NULL AND state <> 'deleting' AND expires_at IS NOT NULL AND expires_at <= ?
 		ORDER BY expires_at, id LIMIT ?`, micros(now), limit)
