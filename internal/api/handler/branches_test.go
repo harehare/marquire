@@ -1,0 +1,101 @@
+package handler_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/store"
+)
+
+func activeDB(t *testing.T, e *env, org ids.OrgID, name string) store.Database {
+	t.Helper()
+	now := e.now()
+	d := store.Database{ID: ids.NewDatabaseID(), OrgID: org, Name: name, MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, CreatedAt: now, UpdatedAt: now}
+
+	if err := e.store.CreateDatabase(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+
+	return d
+}
+
+func TestBranchADatabase(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	u := e.verifiedUser("a@example.com")
+	src := activeDB(t, e, u.OrgID, "docs")
+	hdr := func() []string { return []string{"Idempotency-Key", key()} }
+
+	r := e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": "preview"}, hdr()...)
+	if r.Status != 202 {
+		t.Fatalf("branch: %d %s", r.Status, r.Body)
+	}
+	var op gen.Operation
+	r.decode(t, &op)
+
+	if op.Type != gen.BranchDatabase {
+		t.Fatalf("operation = %+v", op)
+	}
+	id := (*op.Resource)[len("databases/"):]
+
+	d, _ := e.getDB(u.Token, id)
+	if d.Branch == nil || d.Branch.DatabaseId != string(src.ID) || d.State != "creating" || d.RestoredFrom != nil {
+		t.Fatalf("branch = %+v", d)
+	}
+
+	if want := e.now().Add(7 * 24 * time.Hour); d.Branch.ExpireTime.Sub(want).Abs() > time.Minute {
+		t.Fatalf("expires %v, want about %v", d.Branch.ExpireTime, want)
+	}
+
+	// The snapshot it is made from is not listed as a backup of the source.
+	var backups gen.BackupList
+	e.do("GET", "/databases/"+string(src.ID)+"/backups", u.Token, nil).decode(t, &backups)
+
+	if len(backups.Items) != 0 {
+		t.Fatalf("backups = %+v", backups.Items)
+	}
+
+	got, _ := e.store.GetDatabase(ctx, u.OrgID, ids.DatabaseID(id))
+	if bk, err := e.store.GetBackup(ctx, u.OrgID, got.RestoredFromBackup); err != nil || bk.Kind != store.BackupBranch {
+		t.Fatalf("snapshot = %+v %v", bk, err)
+	}
+
+	// A name that is taken, a time that is too short, and a database that is not there.
+	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": "preview"}, hdr()...), 409, "conflict")
+	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": "short", "ttl_seconds": 10}, hdr()...), 400, "bad-request")
+	problem(t, e.do("POST", "/databases/"+ids.New()+"/branches", u.Token, map[string]any{"name": "x"}, hdr()...), 404, "not-found")
+
+	// A branch does not count as a database: the source and these two are the free plan's three.
+	for _, n := range []string{"b", "c"} {
+		if r := e.do("POST", "/databases", u.Token, map[string]any{"name": n}, hdr()...); r.Status != 202 {
+			t.Fatalf("database %s: %d %s", n, r.Status, r.Body)
+		}
+	}
+}
+
+func TestBranchesAreLimitedByThePlan(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	src := activeDB(t, e, u.OrgID, "docs")
+	hdr := func() []string { return []string{"Idempotency-Key", key()} }
+
+	for _, n := range []string{"one", "two"} { // free allows two
+		if r := e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": n}, hdr()...); r.Status != 202 {
+			t.Fatalf("%s: %d %s", n, r.Status, r.Body)
+		}
+	}
+	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": "three"}, hdr()...), 403, "quota-exceeded")
+}
+
+func TestATokenLimitedToADatabaseCannotBranchOutOfIt(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	src := activeDB(t, e, u.OrgID, "docs")
+
+	var lim gen.TokenCreated
+	e.do("POST", "/tokens", u.Token, map[string]any{"name": "lim", "scopes": []string{"db:read", "db:write"}, "database_ids": []string{string(src.ID)}}).decode(t, &lim)
+	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", lim.Secret, map[string]any{"name": "x"}, "Idempotency-Key", key()), 403, "forbidden")
+}

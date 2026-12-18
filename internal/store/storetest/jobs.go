@@ -225,6 +225,40 @@ func jobCases() map[string]func(*testing.T, store.Store) {
 				}
 			}
 		},
+		"branches: do not count as databases, and are listed once their time is up": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "aaa")
+			mk := func(name string, from ids.DatabaseID, expires *time.Time, state store.DatabaseState) store.Database {
+				d := store.Database{ID: ids.NewDatabaseID(), OrgID: o.ID, Name: name, MqdbVersion: "0.4.2", State: state, Version: 1, Generation: 1,
+					BranchedFrom: from, ExpiresAt: expires, CreatedAt: base, UpdatedAt: base}
+				if err := s.CreateDatabase(ctx, d); err != nil {
+					t.Fatal(err)
+				}
+
+				return d
+			}
+			soon, later := base.Add(time.Hour), base.Add(48*time.Hour)
+			src := mk("src", "", nil, "active")
+			due := mk("due", src.ID, &soon, "active")
+			mk("later", src.ID, &later, "active")
+			mk("gone", src.ID, &soon, "deleting") // already being deleted
+
+			if n, err := s.CountDatabases(ctx, o.ID); err != nil || n != 1 {
+				t.Fatalf("databases = %d %v", n, err)
+			}
+
+			if n, err := s.CountBranches(ctx, o.ID); err != nil || n != 3 {
+				t.Fatalf("branches = %d %v", n, err)
+			}
+
+			got, err := s.ListExpiredBranches(ctx, base.Add(2*time.Hour), 10)
+			if err != nil || len(got) != 1 || got[0].ID != due.ID || got[0].BranchedFrom != src.ID || got[0].ExpiresAt == nil || !got[0].ExpiresAt.Equal(soon) {
+				t.Fatalf("expired = %+v %v", got, err)
+			}
+
+			if got, _ := s.ListExpiredBranches(ctx, base, 10); len(got) != 0 {
+				t.Fatalf("nothing is due yet: %+v", got)
+			}
+		},
 		"drift: only databases with nothing running and no recent failure": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "aaa")
 			mk := func(name string, state store.DatabaseState, gen, obs int64) store.Database {

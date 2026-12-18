@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -105,7 +106,7 @@ func forget(ctx context.Context, e *stepEnv) error {
 			}
 
 			for _, b := range backups {
-				if err := dropBackup(ctx, tx, b, at); err != nil {
+				if err := dropBackup(ctx, tx, b, at, "database "+string(b.DatabaseID)+" was deleted"); err != nil {
 					return err
 				}
 			}
@@ -116,7 +117,7 @@ func forget(ctx context.Context, e *stepEnv) error {
 }
 
 // dropBackup forgets a backup and queues the removal of what it stored.
-func dropBackup(ctx context.Context, tx store.Store, b store.Backup, at time.Time) error {
+func dropBackup(ctx context.Context, tx store.Store, b store.Backup, at time.Time, why string) error {
 	if err := tx.DeleteBackup(ctx, b.OrgID, b.ID); err != nil {
 		return err
 	}
@@ -128,9 +129,31 @@ func dropBackup(ctx context.Context, tx store.Store, b store.Backup, at time.Tim
 	}
 
 	_, err := tx.AppendAudit(ctx, store.AuditEvent{At: at, OrgID: b.OrgID, Actor: "system",
-		Action: store.AuditBackupDelete, Target: "backups/" + b.ID, Detail: "database " + string(b.DatabaseID) + " was deleted"})
+		Action: store.AuditBackupDelete, Target: "backups/" + b.ID, Detail: why})
 
 	return err
+}
+
+// dropSnapshot forgets the backup a branch was copied from, and queues the removal of what it
+// stored. A snapshot that is already gone is not an error: the step may run twice.
+func dropSnapshot(ctx context.Context, e *stepEnv) error {
+	d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
+	if err != nil {
+		return err
+	}
+
+	return e.Store.Tx(ctx, func(tx store.Store) error {
+		b, err := tx.GetBackup(ctx, e.Op.OrgID, d.RestoredFromBackup)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		return dropBackup(ctx, tx, b, e.Now(), "the copy of database "+string(b.DatabaseID)+" for a branch is no longer needed")
+	})
 }
 
 // workerOperationPlans holds the steps for each type of operation. Worker.run looks one up by op.Type;
@@ -170,6 +193,53 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 			activate,
 		},
 		OnFail: func(ctx context.Context, e *stepEnv) error {
+			return e.Store.SetDatabaseStatus(ctx, dbID(e.Op), store.DatabaseFailed, nil, nil, e.Now())
+		},
+	},
+	// A branch is a restore of a backup made just now: snapshot the source, build the copy from
+	// the snapshot, then drop the snapshot. The source keeps serving throughout.
+	store.OpBranchDatabase: {
+		Steps: []opStep{
+			{Name: "snapshot",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
+					if err != nil {
+						return err
+					}
+
+					n, err := e.Prov.Backup(ctx, d.RestoredFromDatabase, d.RestoredFromBackup)
+					if err != nil {
+						return err
+					}
+
+					return e.Store.SetBackupStatus(ctx, e.Op.OrgID, d.RestoredFromBackup, store.BackupAvailable, n)
+				},
+				Undo: func(ctx context.Context, e *stepEnv) error {
+					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
+					if err != nil {
+						return err
+					}
+
+					return e.Prov.DeleteBackup(ctx, d.RestoredFromDatabase, d.RestoredFromBackup)
+				}},
+			{Name: "copy",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
+					if err != nil {
+						return err
+					}
+
+					return e.Prov.Restore(ctx, spec(d), d.RestoredFromDatabase, d.RestoredFromBackup, "")
+				},
+				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
+			activate,
+			{Name: "cleanup", Do: dropSnapshot},
+		},
+		OnFail: func(ctx context.Context, e *stepEnv) error {
+			if err := dropSnapshot(ctx, e); err != nil {
+				return err
+			}
+
 			return e.Store.SetDatabaseStatus(ctx, dbID(e.Op), store.DatabaseFailed, nil, nil, e.Now())
 		},
 	},

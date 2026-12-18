@@ -52,11 +52,15 @@ func (s *Scheduler) Run(ctx context.Context, every time.Duration) {
 
 // RunOnce looks at every enabled policy once. One database's failure does not stop the others.
 func (s *Scheduler) RunOnce(ctx context.Context) error {
+	var first error
+	if _, err := s.ExpireBranches(ctx); err != nil {
+		first = err
+	}
+
 	policies, err := s.Store.ListBackupPolicies(ctx)
 	if err != nil {
 		return err
 	}
-	var first error
 
 	for _, p := range policies {
 		if err := s.apply(ctx, p); err != nil {

@@ -96,6 +96,11 @@ type Database struct {
 	MqdbVersion string         `json:"mqdb_version"`
 	Config      DatabaseConfig `json:"config"`
 	CreateTime  string         `json:"create_time"`
+	// Branch is set on a branch: the database it was copied from and when it is deleted.
+	Branch *struct {
+		DatabaseID string `json:"database_id"`
+		ExpireTime string `json:"expire_time"`
+	} `json:"branch,omitempty"`
 }
 
 // DatabaseConfig holds a database's settings. A nil field is not set: in a request, the service
@@ -105,6 +110,9 @@ type DatabaseConfig struct {
 	RateLimitRPS *int  `json:"rate_limit_rps,omitempty"`
 	AccessLog    *bool `json:"access_log,omitempty"`
 	Replicated   *bool `json:"replicated,omitempty"`
+	// IdleAfterS is the seconds without a query before the database scales to zero; 0 keeps it
+	// running (a plan limits how many may). Nil leaves the service's default.
+	IdleAfterS *int `json:"idle_after_s,omitempty"`
 }
 
 // DatabaseSpec describes a database to create. Only Name is required.
@@ -1100,6 +1108,41 @@ func (c *Client) Restore(ctx context.Context, dbID, backupID, newName string) (D
 	}
 
 	return c.GetDatabase(ctx, strings.TrimPrefix(op.Resource, "databases/"))
+}
+
+// Branch copies a database into a new one that is deleted after ttl (zero: the service's default,
+// 7 days) and waits for it. The source is not changed.
+func (c *Client) Branch(ctx context.Context, dbID, newName string, ttl time.Duration) (Database, error) {
+	var op Operation
+
+	body := map[string]any{"name": newName}
+	if ttl > 0 {
+		body["ttl_seconds"] = int(ttl / time.Second)
+	}
+
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/branches", body, idem(), &op); err != nil {
+		return Database{}, err
+	}
+
+	if err := c.Wait(ctx, op.ID); err != nil {
+		return Database{}, err
+	}
+
+	return c.GetDatabase(ctx, strings.TrimPrefix(op.Resource, "databases/"))
+}
+
+// Wake starts a database that is scaled to zero, so that the next query does not wait for it. It
+// returns "running" or "starting".
+func (c *Client) Wake(ctx context.Context, dbID string) (string, error) {
+	var out struct {
+		State string `json:"state"`
+	}
+
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/wake", nil, nil, &out); err != nil {
+		return "", err
+	}
+
+	return out.State, nil
 }
 
 // ServiceStatus is the public status of the service: operational, degraded or outage.

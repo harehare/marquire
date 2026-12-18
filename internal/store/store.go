@@ -203,6 +203,7 @@ const (
 	OpUpdateDatabase  OperationType = "update_database"
 	OpDeleteDatabase  OperationType = "delete_database"
 	OpRestoreDatabase OperationType = "restore_database"
+	OpBranchDatabase  OperationType = "branch_database"
 	OpCreateBackup    OperationType = "create_backup"
 	OpDeleteBackup    OperationType = "delete_backup"
 )
@@ -221,6 +222,8 @@ type BackupKind string
 const (
 	BackupManual    BackupKind = "manual"
 	BackupScheduled BackupKind = "scheduled"
+	// BackupBranch is the copy a branch is made from. It is removed when the branch is ready.
+	BackupBranch BackupKind = "branch"
 )
 
 // BackupState is where a backup is in its life.
@@ -331,7 +334,11 @@ type Database struct {
 	RestoredFromBackup   string
 	// RestoredToTime is the point in time asked for (RFC 3339, UTC); empty means the latest.
 	RestoredToTime string
-	CreatedAt      time.Time
+	// BranchedFrom is the database this one is a branch of; empty if it is not a branch. A branch
+	// is deleted at ExpiresAt, and does not count against the plan's number of databases.
+	BranchedFrom ids.DatabaseID
+	ExpiresAt    *time.Time
+	CreatedAt    time.Time
 	UpdatedAt      time.Time
 	DeletedAt      *time.Time
 }
@@ -681,7 +688,12 @@ type Store interface {
 	// UpdateDatabase writes d only if the stored version equals d.Version-1; otherwise ErrConflict.
 	// A name that is taken yields ErrAlreadyExists.
 	UpdateDatabase(ctx context.Context, d Database) error
+	// CountDatabases counts databases other than branches.
 	CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error)
+	// CountBranches counts the organization's branches.
+	CountBranches(ctx context.Context, orgID ids.OrgID) (int, error)
+	// ListExpiredBranches returns branches whose time is up and that are not yet being deleted.
+	ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]Database, error)
 
 	CreateOperation(ctx context.Context, o Operation) error
 	GetOperation(ctx context.Context, orgID ids.OrgID, id string) (Operation, error)

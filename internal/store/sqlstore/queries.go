@@ -553,22 +553,22 @@ func (s *Store) CountTokens(ctx context.Context, orgID ids.OrgID) (int, error) {
 
 // Databases
 
-const dbCols = `id, org_id, name, mqdb_version, state, config, version, generation, observed_generation, restored_from_database, restored_from_backup, restored_to_time, created_at, updated_at, deleted_at`
+const dbCols = `id, org_id, name, mqdb_version, state, config, version, generation, observed_generation, restored_from_database, restored_from_backup, restored_to_time, created_at, updated_at, deleted_at, branched_from, expires_at`
 
 func scanDatabase(r scanner) (store.Database, error) {
 	var d store.Database
 	var cfg string
 	var created, updated int64
 
-	var deleted sql.NullInt64
-	if err := r.Scan(&d.ID, &d.OrgID, &d.Name, &d.MqdbVersion, &d.State, &cfg, &d.Version, &d.Generation, &d.ObservedGeneration, &d.RestoredFromDatabase, &d.RestoredFromBackup, &d.RestoredToTime, &created, &updated, &deleted); err != nil {
+	var deleted, expires sql.NullInt64
+	if err := r.Scan(&d.ID, &d.OrgID, &d.Name, &d.MqdbVersion, &d.State, &cfg, &d.Version, &d.Generation, &d.ObservedGeneration, &d.RestoredFromDatabase, &d.RestoredFromBackup, &d.RestoredToTime, &created, &updated, &deleted, &d.BranchedFrom, &expires); err != nil {
 		return d, notFound(err)
 	}
 
 	if err := json.Unmarshal([]byte(cfg), &d.Config); err != nil {
 		return d, err
 	}
-	d.CreatedAt, d.UpdatedAt, d.DeletedAt = fromMicros(created), fromMicros(updated), ptrTime(deleted)
+	d.CreatedAt, d.UpdatedAt, d.DeletedAt, d.ExpiresAt = fromMicros(created), fromMicros(updated), ptrTime(deleted), ptrTime(expires)
 
 	return d, nil
 }
@@ -578,9 +578,9 @@ func (s *Store) CreateDatabase(ctx context.Context, d store.Database) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.exec(ctx, `INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = s.exec(ctx, `INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.OrgID, d.Name, d.MqdbVersion, d.State, string(cfg), d.Version, d.Generation, d.ObservedGeneration, d.RestoredFromDatabase, d.RestoredFromBackup, d.RestoredToTime,
-		micros(d.CreatedAt), micros(d.UpdatedAt), nullMicros(d.DeletedAt))
+		micros(d.CreatedAt), micros(d.UpdatedAt), nullMicros(d.DeletedAt), d.BranchedFrom, nullMicros(d.ExpiresAt))
 
 	return err
 }
@@ -615,8 +615,23 @@ func (s *Store) UpdateDatabase(ctx context.Context, d store.Database) error {
 	return nil
 }
 
+// CountDatabases counts the databases that count against a plan: branches do not.
 func (s *Store) CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error) {
-	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL`, orgID)
+	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL AND branched_from = ''`, orgID)
+}
+
+func (s *Store) CountBranches(ctx context.Context, orgID ids.OrgID) (int, error) {
+	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL AND branched_from <> ''`, orgID)
+}
+
+func (s *Store) ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]store.Database, error) {
+	rows, err := s.query(ctx, `SELECT `+dbCols+` FROM databases WHERE deleted_at IS NULL AND state <> 'deleting' AND expires_at IS NOT NULL AND expires_at <= ?
+		ORDER BY expires_at, id LIMIT ?`, micros(now), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanDatabase)
 }
 
 // Operations

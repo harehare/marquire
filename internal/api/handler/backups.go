@@ -52,6 +52,9 @@ func (s *Server) ListBackups(ctx context.Context, req gen.ListBackupsRequestObje
 
 	out := gen.BackupList{Items: make([]gen.Backup, 0, len(items)), NextPageToken: nextToken(next)}
 	for _, b := range items {
+		if b.Kind == store.BackupBranch {
+			continue // the copy a branch is made from is not the person's to restore from
+		}
 		out.Items = append(out.Items, toBackup(b))
 	}
 

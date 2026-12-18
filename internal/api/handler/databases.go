@@ -40,7 +40,12 @@ func toDatabase(d store.Database) gen.Database {
 	out := gen.Database{Id: string(d.ID), Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
 		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
-	if d.RestoredFromBackup != "" {
+	if d.BranchedFrom != "" && d.ExpiresAt != nil {
+		out.Branch = &struct {
+			DatabaseId gen.Uuid  `json:"database_id"`
+			ExpireTime time.Time `json:"expire_time"`
+		}{DatabaseId: string(d.BranchedFrom), ExpireTime: *d.ExpiresAt}
+	} else if d.RestoredFromBackup != "" {
 		out.RestoredFrom = &struct {
 			BackupId   gen.Uuid   `json:"backup_id"`
 			DatabaseId gen.Uuid   `json:"database_id"`

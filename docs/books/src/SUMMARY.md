@@ -8,6 +8,7 @@
 - [Guides](guides/index.md)
   - [A Project Knowledge Base](guides/knowledge-base.md)
   - [Tokens and Scopes](guides/tokens.md)
+  - [Branches](guides/branches.md)
   - [Web console](guides/console.md)
   - [HTTP API and Clients](guides/api.md)
   - [MCP Server](guides/mcp.md)

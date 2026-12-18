@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | wake <db> | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -254,7 +254,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | wake <db> | rm <db>")
 	}
 
 	c, err := api()
@@ -272,23 +272,72 @@ func dbCmd(args []string) error {
 			return err
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "NAME\tID\tSTATE\tCREATED")
+		fmt.Fprintln(w, "NAME\tID\tSTATE\tCREATED\tBRANCH OF")
 
 		for _, d := range dbs {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Name, d.ID, d.State, d.CreateTime)
+			of := ""
+			if d.Branch != nil {
+				of = d.Branch.DatabaseID + " until " + d.Branch.ExpireTime
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.ID, d.State, d.CreateTime, of)
 		}
 
 		return w.Flush()
 	case "create":
-		if len(args) != 2 {
-			return errors.New("usage: marquire db create <name>")
+		fs := newFlags("db create")
+
+		idle := fs.Int("idle-after", -1, "seconds without a query before it scales to zero (30 and up; 0 keeps it running; default: the service's)")
+		if err := fs.Parse(reorder(args[1:], "idle-after")); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: marquire db create <name> [-idle-after s]")
 		}
 
-		d, err := c.CreateDatabase(ctx, args[1])
+		spec := client.DatabaseSpec{Name: fs.Arg(0)}
+		if *idle >= 0 {
+			spec.Config = &client.DatabaseConfig{IdleAfterS: idle}
+		}
+
+		d, err := c.CreateDatabaseWith(ctx, spec)
 		if err != nil {
 			return err
 		}
 		fmt.Println(d.ID)
+
+		return nil
+	case "branch":
+		fs := newFlags("db branch")
+
+		ttl := fs.Duration("ttl", 0, "how long the branch lives (5m to 720h; default 168h)")
+		if err := fs.Parse(reorder(args[1:], "ttl")); err != nil || fs.NArg() != 2 {
+			return errors.New("usage: marquire db branch <db> <name> [-ttl 168h]")
+		}
+
+		src, err := c.FindDatabase(ctx, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+
+		nd, err := c.Branch(ctx, src.ID, fs.Arg(1), *ttl)
+		if err != nil {
+			return err
+		}
+		fmt.Println(nd.ID)
+
+		return nil
+	case "wake":
+		if len(args) != 2 {
+			return errors.New("usage: marquire db wake <db>")
+		}
+
+		d, err := c.FindDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		state, err := c.Wake(ctx, d.ID)
+		if err != nil {
+			return err
+		}
+		fmt.Println(state)
 
 		return nil
 	case "rm":

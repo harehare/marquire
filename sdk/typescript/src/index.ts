@@ -37,9 +37,16 @@ export interface Identity { provider: OAuthProviderId; email: string; create_tim
 export interface TokenCreated { token: Token; secret: string }
 export interface AuthResult { user: User; org: Org; token: TokenCreated }
 export type Scope = "db:read" | "db:write" | "db:admin" | "org:admin";
+export interface DatabaseConfig {
+  timeout_s?: number; rate_limit_rps?: number; access_log?: boolean; replicated?: boolean;
+  /** Seconds without a query before the database scales to zero (30 and up). 0 keeps it running; a plan limits how many may. */
+  idle_after_s?: number;
+}
 export interface Database {
   id: string; name: string; state: "creating" | "active" | "deleting" | "failed";
-  mqdb_version: string; create_time: string;
+  mqdb_version: string; create_time: string; config?: DatabaseConfig;
+  /** Set on a branch: the database it was copied from, and when it is deleted. */
+  branch?: { database_id: string; expire_time: string };
 }
 export interface Member { user_id: string; email: string; role: string; create_time: string }
 export type Role = "owner" | "admin" | "member";
@@ -333,6 +340,22 @@ export class Marquire {
     const { data: op } = await this.request<Operation>("POST", "/v1/databases", { name }, { "Idempotency-Key": newKey() });
     await this.wait(op.id);
     return this.getDatabase((op.resource ?? "").replace(/^databases\//, ""));
+  }
+
+  /**
+   * Copies a database into a new one that is deleted after `ttlSeconds` (default 7 days, at most
+   * 30) and waits for it. The source is not changed and keeps serving.
+   */
+  async branch(dbId: string, name: string, ttlSeconds?: number): Promise<Database> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/branches`,
+      { name, ...(ttlSeconds ? { ttl_seconds: ttlSeconds } : {}) }, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+    return this.getDatabase((op.resource ?? "").replace(/^databases\//, ""));
+  }
+
+  /** Starts a database that is scaled to zero, so the next query does not wait for it. It is not a query. */
+  async wake(dbId: string): Promise<"running" | "starting"> {
+    return (await this.request<{ state: "running" | "starting" }>("POST", `/v1/databases/${dbId}/wake`)).data.state;
   }
 
   /** Deletes a database and waits until it is gone. */

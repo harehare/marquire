@@ -79,7 +79,7 @@ func limitedTokenRoute(p *principal, method, path, id string) *Error {
 	switch {
 	case method == http.MethodGet && (path == "/me" || path == "/databases"):
 		return nil
-	case strings.HasPrefix(path, "/databases/{id}") && path != "/databases/{id}/restore":
+	case strings.HasPrefix(path, "/databases/{id}") && path != "/databases/{id}/restore" && path != "/databases/{id}/branches":
 		if p.mayUse(ids.DatabaseID(id)) {
 			return nil
 		}

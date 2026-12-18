@@ -408,3 +408,45 @@ func TestDatabaseSettings(t *testing.T) {
 		t.Fatalf("updated config = %+v", got.Config)
 	}
 }
+
+func TestBranchAndAnIdleTime(t *testing.T) {
+	c := start(t)
+	ctx := context.Background()
+
+	idle := 600
+	src, err := c.CreateDatabaseWith(ctx, client.DatabaseSpec{Name: "docs", Config: &client.DatabaseConfig{IdleAfterS: &idle}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if src.Config.IdleAfterS == nil || *src.Config.IdleAfterS != 600 {
+		t.Fatalf("config = %+v", src.Config)
+	}
+
+	br, err := c.Branch(ctx, src.ID, "preview", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if br.State != "active" || br.Branch == nil || br.Branch.DatabaseID != src.ID || br.Config.IdleAfterS != nil {
+		t.Fatalf("branch = %+v", br)
+	}
+
+	if exp, err := time.Parse(time.RFC3339, br.Branch.ExpireTime); err != nil || time.Until(exp) > time.Hour || time.Until(exp) < 55*time.Minute {
+		t.Fatalf("expires %q: %v", br.Branch.ExpireTime, err)
+	}
+
+	// The source is where it was, and the branch is a database of its own that can go early.
+	if got, _ := c.GetDatabase(ctx, src.ID); got.State != "active" || got.Branch != nil {
+		t.Fatalf("source = %+v", got)
+	}
+
+	// The fake provisioner has no instance to start: the answer says so, as the data path would.
+	if _, err := c.Wake(ctx, src.ID); err == nil {
+		t.Fatal("waking a database that has no instance succeeded")
+	}
+
+	if err := c.DeleteDatabase(ctx, br.ID); err != nil {
+		t.Fatal(err)
+	}
+}

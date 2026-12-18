@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
-import { api } from "../../api/client";
+import { Link, useNavigate, useParams } from "react-router";
+import { api, idempotencyKey } from "../../api/client";
 import type { Database, Usage } from "../../api/types";
 import { useMe } from "../../auth/session";
 import { Badge, CopyButton, LoadError, Loading, PageHead, useTitle } from "../../components/ui";
-import { fmt, human } from "../../lib/format";
-import { databasePath } from "../../routes";
+import { DB_NAME_PATTERN, fmt, human } from "../../lib/format";
+import { databasePath, orgPath } from "../../routes";
 import { putDocument } from "../../api/docs";
 import { useQueryClient } from "@tanstack/react-query";
 import { BackupsPanel } from "./backups-panel";
@@ -112,6 +112,40 @@ function Scaling({ d }: { d: Database }) {
   );
 }
 
+const TTL_CHOICES: [number, string][] = [[3600, "1 hour"], [86400, "1 day"], [7 * 86400, "7 days"], [30 * 86400, "30 days"]];
+
+// A branch is a copy to try things on: it takes the database as it is now and is deleted by itself.
+function Branch({ d }: { d: Database }) {
+  const run = useAction();
+  const navigate = useNavigate();
+  const me = useMe();
+  const [name, setName] = useState("");
+  const [ttl, setTtl] = useState(7 * 86400);
+  return (
+    <div>
+      <h2>Branch</h2>
+      <div className="card">
+        <p className="muted">Copy {d.name} as it is now into a new database to try changes on. {d.name} is not touched, and the branch deletes itself when its time is up.</p>
+        <form className="row" onSubmit={async (ev) => {
+          ev.preventDefault();
+
+          if (await run(() => api("POST", `/databases/${d.id}/branches`, { name, ttl_seconds: ttl }, idempotencyKey()), "Branching started. The new database appears in the list while it is copied.")) navigate(orgPath(me.org.id, "/databases"));
+        }}>
+          <label>Name of the branch
+            <input placeholder={d.name + "-preview"} required pattern={DB_NAME_PATTERN} aria-label="branch name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label>Keep it for
+            <select aria-label="branch time to live" value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
+              {TTL_CHOICES.map(([s, t]) => <option key={s} value={s}>{t}</option>)}
+            </select>
+          </label>
+          <button className="primary" type="submit" disabled={d.state !== "active" || !me.user.email_verified}>Branch</button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // The page of one database: a summary above five sections, one at a time. The open one is kept in
 // the address (#documents), so a reload and a link stay on it. Hidden sections keep what was typed.
 function DatabaseView({ id }: { id: string }) {
@@ -167,6 +201,9 @@ function DatabaseView({ id }: { id: string }) {
         <div><div className="muted">Documents</div>{String(mine?.document_count ?? "—")}</div>
         <div><div className="muted">mq-db version</div><code>{d.mqdb_version}</code></div>
         <div><div className="muted">Created</div>{fmt(d.create_time)}</div>
+        {d.branch && (
+          <div><div className="muted">Branch of</div><Link to={databasePath(me.org.id, d.branch.database_id)}>{d.branch.database_id.slice(0, 8)}…</Link>, deleted {fmt(d.branch.expire_time)}</div>
+        )}
         {d.restored_from && (
           <div><div className="muted">Restored from</div><code>{d.restored_from.backup_id.slice(0, 8)}…</code> of <Link to={databasePath(me.org.id, d.restored_from.database_id)}>{d.restored_from.database_id.slice(0, 8)}…</Link></div>
         )}
@@ -185,7 +222,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "search" && <SearchPanel d={d} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
-            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
+            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
           </div>
         ))}
       </div>
