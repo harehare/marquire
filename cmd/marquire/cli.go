@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | diff <before> <after> | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -254,7 +254,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | diff <before> <after> | rm <db>")
 	}
 
 	c, err := api()
@@ -370,6 +370,40 @@ func dbCmd(args []string) error {
 			return err
 		}
 		fmt.Println("running")
+
+		return nil
+	case "diff":
+		if len(args) != 3 {
+			return errors.New("usage: marquire db diff <before> <after>  (for a branch: the database it was made from, then the branch)")
+		}
+
+		a, err := c.FindDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		b, err := c.FindDatabase(ctx, args[2])
+		if err != nil {
+			return err
+		}
+
+		d, err := c.DiffDatabases(ctx, a.ID, b.ID)
+		if err != nil {
+			return err
+		}
+
+		for _, x := range d.Added {
+			fmt.Printf("+ %s (%d blocks)\n", x.Path, x.BlocksAfter)
+		}
+
+		for _, x := range d.Removed {
+			fmt.Printf("- %s (%d blocks)\n", x.Path, x.BlocksBefore)
+		}
+
+		for _, x := range d.Changed {
+			fmt.Printf("~ %s (%d of %d blocks differ)\n", x.Path, x.BlocksChanged, max(x.BlocksBefore, x.BlocksAfter))
+		}
+		fmt.Printf("%d added, %d removed, %d changed, %d unchanged (documents only)\n", len(d.Added), len(d.Removed), len(d.Changed), d.Unchanged)
 
 		return nil
 	case "rm":
