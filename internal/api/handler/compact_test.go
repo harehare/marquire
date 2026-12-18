@@ -93,3 +93,27 @@ func TestWakingAHeldDatabaseIsRefused(t *testing.T) {
 	}
 	problem(t, e.do("POST", "/databases/"+string(d.ID)+"/wake", u.Token, nil), 409, "conflict")
 }
+
+func TestTheMaintenanceWindowSaysWhetherDatabasesMayBeCompacted(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	path := "/orgs/" + string(u.OrgID) + "/maintenance-window"
+
+	var w gen.MaintenanceWindow
+	if r := e.do("PUT", path, u.Token, map[string]any{"days": []string{"sun"}, "start": "03:00", "duration_minutes": 60}); r.Status != 200 {
+		t.Fatalf("put: %d %s", r.Status, r.Body)
+	} else {
+		r.decode(t, &w)
+	}
+
+	if w.AutoCompact == nil || *w.AutoCompact {
+		t.Fatalf("on by default: %+v", w)
+	}
+
+	e.do("PUT", path, u.Token, map[string]any{"days": []string{"sun"}, "start": "03:00", "duration_minutes": 60, "auto_compact": true}).decode(t, &w)
+	got, _ := e.store.GetMaintenanceWindow(context.Background(), u.OrgID)
+
+	if w.AutoCompact == nil || !*w.AutoCompact || !got.AutoCompact {
+		t.Fatalf("not turned on: %+v, stored %+v", w, got)
+	}
+}

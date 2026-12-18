@@ -39,6 +39,7 @@ function WindowForm({ o, w, canAdmin, run }: { o: Org; w: MaintenanceWindow | nu
   const days = useChecked(w ? w.days : ["sun"]);
   const [start, setStart] = useState(w ? w.start : "03:00");
   const [dur, setDur] = useState(String(w ? w.duration_minutes : 120));
+  const [compact, setCompact] = useState(w?.auto_compact === true);
   return (
     <div>
       <h2>Maintenance window</h2>
@@ -46,9 +47,11 @@ function WindowForm({ o, w, canAdmin, run }: { o: Org; w: MaintenanceWindow | nu
         <p className="muted">{w ? "Scheduled work (backups and clean-up) runs only inside this weekly window, in UTC. Anything you start yourself is never held back." : "No window: scheduled work runs at any time."}</p>
         <form onSubmit={(ev) => {
           ev.preventDefault();
-          void run(() => api("PUT", `/orgs/${o.id}/maintenance-window`, { days: DAYS.filter((x) => days.has(x)), start, duration_minutes: Number(dur) }), "Maintenance window saved.");
+          void run(() => api("PUT", `/orgs/${o.id}/maintenance-window`, { days: DAYS.filter((x) => days.has(x)), start, duration_minutes: Number(dur), auto_compact: compact }), "Maintenance window saved.");
         }}>
           <div className="checks">{DAYS.map((x) => <label key={x}><input type="checkbox" value={x} checked={days.has(x)} onChange={() => days.toggle(x)} />{x}</label>)}</div>
+          <label className="check"><input type="checkbox" aria-label="compact databases automatically" checked={compact} onChange={(e) => setCompact(e.target.checked)} />
+            Compact databases automatically. Each week, a database that is scaled to zero and whose store would shrink by at least 30% (and 50 MB) is compacted inside this window. It is stopped while that runs and a backup is taken.</label>
           <div className="row">
             <label>Start (UTC)<input type="time" required aria-label="start (UTC)" value={start} onChange={(e) => setStart(e.target.value)} /></label>
             <label>Length (minutes)<input type="number" min="15" max="1440" required aria-label="duration in minutes" value={dur} onChange={(e) => setDur(e.target.value)} /></label>

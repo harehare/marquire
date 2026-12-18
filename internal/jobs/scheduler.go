@@ -63,6 +63,10 @@ func (s *Scheduler) RunOnce(ctx context.Context) error {
 		first = err
 	}
 
+	if _, err := s.AutoCompact(ctx); err != nil && first == nil {
+		first = err
+	}
+
 	policies, err := s.Store.ListBackupPolicies(ctx)
 	if err != nil {
 		return err

@@ -145,6 +145,8 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 		return a.restore(ctx, bin, op)
 	case store.InstanceCompact:
 		return a.compact(ctx, bin, op)
+	case store.InstanceMeasure:
+		return a.measure(ctx, bin, op)
 	}
 
 	return rejected("unknown op kind %q", op.Kind)

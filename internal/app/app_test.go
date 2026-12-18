@@ -1773,6 +1773,44 @@ func TestRealMqdbCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Scaled to zero, a trial vacuum of a copy says what a compaction would reclaim, and leaves
+	// the store alone.
+	sctx := context.Background()
+	if err := a.Store.SetInstanceRun(sctx, ids.DatabaseID(id), store.RunStopped, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if in, _ := a.Store.GetInstance(sctx, ids.DatabaseID(id)); in.Phase == store.PhaseStopped {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("it did not stop")
+		}
+	}
+
+	in, _ := a.Store.GetInstance(sctx, ids.DatabaseID(id))
+	if _, err := a.Store.PutOp(sctx, store.InstanceOp{ID: ids.New(), Kind: store.InstanceMeasure, AgentID: in.AgentID, DatabaseID: in.DatabaseID, BackupID: "m1", MqdbVersion: in.MqdbVersion, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	var measure store.InstanceOp
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		measure, _ = a.Store.GetOp(sctx, store.InstanceMeasure, in.DatabaseID, "m1")
+		if measure.State != store.InstanceOpPending {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("the measurement was never made")
+		}
+	}
+
+	if now, _ := os.Stat(storePath); measure.State != store.InstanceOpSucceeded || measure.Bytes <= 0 || now.Size() != before.Size() {
+		t.Fatalf("measurement %+v; store %d -> %d", measure, before.Size(), now.Size())
+	}
+
 	code, op = callKey(t, a, "POST", "/databases/"+id+"/compact", tok, "k-compact-0001", nil)
 	if code != 202 {
 		t.Fatalf("compact: %d %v", code, op)

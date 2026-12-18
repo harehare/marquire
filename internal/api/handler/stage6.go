@@ -99,7 +99,7 @@ func (s *Server) PutBackupPolicy(ctx context.Context, req gen.PutBackupPolicyReq
 var dayNames = [7]gen.MaintenanceWindowDays{gen.Sun, gen.Mon, gen.Tue, gen.Wed, gen.Thu, gen.Fri, gen.Sat}
 
 func toWindow(w store.MaintenanceWindow) gen.MaintenanceWindow {
-	out := gen.MaintenanceWindow{Days: []gen.MaintenanceWindowDays{}, Start: fmt.Sprintf("%02d:%02d", w.StartMinute/60, w.StartMinute%60), DurationMinutes: w.DurationMinutes}
+	out := gen.MaintenanceWindow{Days: []gen.MaintenanceWindowDays{}, Start: fmt.Sprintf("%02d:%02d", w.StartMinute/60, w.StartMinute%60), DurationMinutes: w.DurationMinutes, AutoCompact: &w.AutoCompact}
 	for i, n := range dayNames {
 		if w.Days&(1<<uint(i)) != 0 {
 			out.Days = append(out.Days, n)
@@ -142,7 +142,7 @@ func (s *Server) PutMaintenanceWindow(ctx context.Context, req gen.PutMaintenanc
 	}
 	b := req.Body
 
-	w := store.MaintenanceWindow{OrgID: p.OrgID, DurationMinutes: b.DurationMinutes, UpdatedAt: s.cfg.Now()}
+	w := store.MaintenanceWindow{OrgID: p.OrgID, DurationMinutes: b.DurationMinutes, AutoCompact: b.AutoCompact != nil && *b.AutoCompact, UpdatedAt: s.cfg.Now()}
 	for _, d := range b.Days {
 		for i, n := range dayNames {
 			if d == n {
@@ -166,7 +166,7 @@ func (s *Server) PutMaintenanceWindow(ctx context.Context, req gen.PutMaintenanc
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMaintenanceWindowSet, p.OrgID.Resource(), fmt.Sprintf("%s for %d min", b.Start, w.DurationMinutes))
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMaintenanceWindowSet, p.OrgID.Resource(), fmt.Sprintf("%s for %d min, auto compact %t", b.Start, w.DurationMinutes, w.AutoCompact))
 	}); err != nil {
 		return nil, err
 	}

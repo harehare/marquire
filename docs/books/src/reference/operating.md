@@ -44,7 +44,16 @@ Things to know:
 - It needs free disk space about the size of the store while it runs.
 - It refuses a database that is not active, that is being moved or compacted, or that already has as many backups as the plan allows (delete one first).
 - If it fails after the vacuum but before the new backup is taken, the hold is lifted anyway and the operation reports the failure. Take a backup (`marquire backup`) at once: until then, writes since the vacuum are not covered by any backup.
-- Nothing starts it for you. There is no measure of dead space to decide by, so run it after deleting a lot.
+
+### Automatic compaction
+
+Off by default. Turn on `auto_compact` in the organization's [maintenance window](../guides/api.md) (console: Settings, Organization) and the service compacts databases for you, only:
+
+- inside the window;
+- when the database is scaled to zero (it is never stopped for this while it is in use);
+- when its store is at most 256 MiB, because it is measured first.
+
+mq-db has no figure for dead space, so the measurement is the real thing: the agent copies the store, runs `mq-db vacuum` on the copy and reports how much it reclaimed. That needs free disk the size of the store, and is done at most once a week for a database. A database is compacted when that is at least 30% of the store and at least 50 MiB; at most two compactions start per pass, and one that would not fit in the plan's backups or storage is left alone. Each automatic compaction is in the audit log (`database.compact`, actor `system`).
 
 ## MCP
 

@@ -314,3 +314,41 @@ func TestAFailedVacuumIsRetriedNotRemembered(t *testing.T) {
 		t.Fatal("a failed compaction left the marker of a finished one")
 	}
 }
+
+func TestAMeasurementVacuumsACopyAndLeavesTheStoreAlone(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("stopped", 1, store.DatabaseConfig{})
+	id := string(in.DatabaseID)
+	r.until(id, "stopped", phase("stopped"))
+
+	storePath := filepath.Join(r.dir, id, "store.mq-db")
+	if err := os.WriteFile(storePath, []byte("a store with a lot of dead space in it"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.op("measure", id, "", "m1")
+
+	op := r.untilOp("measure", id, "m1", "failed", "succeeded", "rejected")
+	// The stub's vacuum leaves 8 bytes ("vacuumed") of the 38.
+	if op.State != "succeeded" || op.Bytes != 30 {
+		t.Fatalf("%+v", op)
+	}
+
+	if b, _ := os.ReadFile(storePath); string(b) != "a store with a lot of dead space in it" {
+		t.Fatalf("the store itself was changed: %q", b)
+	}
+
+	if exists(filepath.Join(r.dir, id, "measure.mq-db")) {
+		t.Fatal("the copy was left behind")
+	}
+}
+
+func TestAMeasurementOfARunningDatabaseIsRefused(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("running", 1, store.DatabaseConfig{})
+	r.until(string(in.DatabaseID), "running", phase("running"))
+	r.op("measure", string(in.DatabaseID), "", "m1")
+
+	if op := r.untilOp("measure", string(in.DatabaseID), "m1", "failed", "succeeded"); op.State != "failed" || !strings.Contains(op.Message, "running") {
+		t.Fatalf("%+v", op)
+	}
+}

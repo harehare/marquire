@@ -49,8 +49,8 @@ func (s *Store) GetMaintenanceWindow(ctx context.Context, orgID ids.OrgID) (stor
 	var w store.MaintenanceWindow
 	var at int64
 
-	err := s.queryRow(ctx, `SELECT org_id, days, start_minute, duration_minutes, updated_at FROM maintenance_windows WHERE org_id = ?`, orgID).
-		Scan(&w.OrgID, &w.Days, &w.StartMinute, &w.DurationMinutes, &at)
+	err := s.queryRow(ctx, `SELECT org_id, days, start_minute, duration_minutes, auto_compact, updated_at FROM maintenance_windows WHERE org_id = ?`, orgID).
+		Scan(&w.OrgID, &w.Days, &w.StartMinute, &w.DurationMinutes, &w.AutoCompact, &at)
 	if err != nil {
 		return w, notFound(err)
 	}
@@ -60,10 +60,10 @@ func (s *Store) GetMaintenanceWindow(ctx context.Context, orgID ids.OrgID) (stor
 }
 
 func (s *Store) SetMaintenanceWindow(ctx context.Context, w store.MaintenanceWindow) error {
-	_, err := s.exec(ctx, `INSERT INTO maintenance_windows (org_id, days, start_minute, duration_minutes, updated_at) VALUES (?, ?, ?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO maintenance_windows (org_id, days, start_minute, duration_minutes, auto_compact, updated_at) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (org_id) DO UPDATE SET days = excluded.days, start_minute = excluded.start_minute,
-		duration_minutes = excluded.duration_minutes, updated_at = excluded.updated_at`,
-		w.OrgID, w.Days, w.StartMinute, w.DurationMinutes, micros(w.UpdatedAt))
+		duration_minutes = excluded.duration_minutes, auto_compact = excluded.auto_compact, updated_at = excluded.updated_at`,
+		w.OrgID, w.Days, w.StartMinute, w.DurationMinutes, w.AutoCompact, micros(w.UpdatedAt))
 
 	return err
 }

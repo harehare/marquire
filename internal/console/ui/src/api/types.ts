@@ -59,7 +59,7 @@ export interface AuditEvent { time: string; action: string; actor: string; targe
 
 export interface Backup { id: string; state: string; create_time: string; bytes?: number | null }
 export interface BackupPolicy { enabled: boolean; interval_seconds: number; retain: number; update_time?: string }
-export interface MaintenanceWindow { days: string[]; start: string; duration_minutes: number }
+export interface MaintenanceWindow { days: string[]; start: string; duration_minutes: number; auto_compact?: boolean }
 export interface BackupExport { state: string; message?: string }
 
 /** What a token may do; the values the API's Scope schema allows. */

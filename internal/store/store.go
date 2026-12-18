@@ -270,6 +270,8 @@ const (
 	InstanceExport       InstanceOpKind = "export"
 	// InstanceCompact runs mq-db vacuum on a stopped instance (BackupID names the compaction, not a backup).
 	InstanceCompact InstanceOpKind = "compact"
+	// InstanceMeasure vacuums a copy of a stopped instance's store and reports (Bytes) what that reclaimed.
+	InstanceMeasure InstanceOpKind = "measure"
 )
 
 // InstanceOpState is where an agent's task stands; rejected means it cannot succeed.
@@ -406,7 +408,9 @@ type MaintenanceWindow struct {
 	Days            int
 	StartMinute     int
 	DurationMinutes int
-	UpdatedAt       time.Time
+	// AutoCompact lets scheduled maintenance compact the organization's databases in the window.
+	AutoCompact bool
+	UpdatedAt   time.Time
 }
 
 // UsageRow is one day of one database's metered use. Day is "YYYY-MM-DD" in UTC.
@@ -496,6 +500,10 @@ type Instance struct {
 	MoveTo string
 	// Hold, when set, is why the instance must stay stopped ("compact"): nothing wakes it.
 	Hold string
+	// DeadBytes is what a trial vacuum of a copy of the store reclaimed, measured at DeadMeasuredAt;
+	// nil when it has not been measured (or since a compaction).
+	DeadBytes      *int64
+	DeadMeasuredAt *time.Time
 }
 
 // Measure is the size of a database's store.
@@ -766,6 +774,11 @@ type Store interface {
 	// running meanwhile returns ErrHeld.
 	HoldInstance(ctx context.Context, databaseID ids.DatabaseID, why string, at time.Time) error
 	ReleaseInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
+	// SetInstanceDead records what a trial vacuum would reclaim.
+	SetInstanceDead(ctx context.Context, databaseID ids.DatabaseID, bytes int64, at time.Time) error
+	// ListMeasurable lists stopped, unheld instances held by an agent whose store is at most maxBytes
+	// and has not been measured since before, the least recently measured first.
+	ListMeasurable(ctx context.Context, before time.Time, maxBytes int64, limit int) ([]Instance, error)
 	TouchInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
 	// ListIdleInstances returns running instances that have had no request for their idle time:
 	// the one in their config, or defaultIdle where it has none. Always-on instances are never listed.

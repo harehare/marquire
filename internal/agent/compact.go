@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -148,4 +149,63 @@ func (a *Agent) holdsProcess(id string) bool {
 	pid, err := strconv.Atoi(fields[0])
 
 	return err == nil && pid > 1 && syscall.Kill(pid, 0) == nil && sameProgram(pid, fields[1])
+}
+
+// measure says how much compacting the store would reclaim, by compacting a copy of it: the
+// reclaimed bytes are the report's Bytes. mq-db has no figure for dead space, and this is the
+// figure that matters, since it is what the compaction itself would do. The database itself is
+// not touched. A database that is running is refused (a copy of a file being written may not
+// open), as is one without room for the copy, so a measurement never fills the disk.
+func (a *Agent) measure(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
+	id := op.DatabaseID
+	storePath := filepath.Join(a.instDir(id), "store.mq-db")
+
+	if !exists(storePath) {
+		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database"}
+	}
+
+	if a.holdsProcess(id) {
+		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "the database is running"}
+	}
+	size := fileSize(storePath)
+
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(a.instDir(id), &fs); err == nil && uint64(fs.Bavail)*uint64(fs.Bsize) < 2*uint64(size) {
+		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "not enough free disk to measure a copy"}
+	}
+
+	tmp := filepath.Join(a.instDir(id), "measure.mq-db")
+	defer os.Remove(tmp)
+
+	if err := copyFile(storePath, tmp); err != nil {
+		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "copy: " + err.Error()}
+	}
+
+	if out, err := a.mqdb(ctx, sandbox.Paths{}, bin, a.instDir(id), "vacuum", "--db", tmp); err != nil {
+		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "mq-db vacuum of the copy: " + out}
+	}
+
+	reclaimed := max(size-fileSize(tmp), 0)
+
+	return agentapi.OpReport{State: store.InstanceOpSucceeded, Bytes: reclaimed, Message: fmt.Sprintf("a compaction would reclaim %d of %d bytes", reclaimed, size)}
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+
+	return out.Close()
 }

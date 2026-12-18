@@ -10,18 +10,18 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch, move_to, hold`
+const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch, move_to, hold, dead_bytes, dead_measured_at`
 
 func scanInstance(r scanner) (store.Instance, error) {
 	var in store.Instance
 	var cfg string
-	var reported, last, rotated, bytes, docs, measured, replicated sql.NullInt64
+	var reported, last, rotated, bytes, docs, measured, replicated, dead, deadAt sql.NullInt64
 	var created, updated int64
 
 	var revoke int
 	if err := r.Scan(&in.DatabaseID, &in.OrgID, &in.MqdbVersion, &cfg, &in.Generation, &in.DataKey, &in.Run, &in.AgentID,
 		&in.ObservedGeneration, &in.Phase, &in.Addr, &in.Message, &reported, &last, &in.Traceparent, &created, &updated,
-		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch, &in.MoveTo, &in.Hold); err != nil {
+		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch, &in.MoveTo, &in.Hold, &dead, &deadAt); err != nil {
 		return in, notFound(err)
 	}
 
@@ -32,6 +32,7 @@ func scanInstance(r scanner) (store.Instance, error) {
 	in.RevokeOld = revoke != 0
 	in.StoreBytes, in.Documents, in.MeasuredAt = ptrInt(bytes), ptrInt(docs), ptrTime(measured)
 	in.ReplicatedAt = ptrTime(replicated)
+	in.DeadBytes, in.DeadMeasuredAt = ptrInt(dead), ptrTime(deadAt)
 	in.CreatedAt, in.UpdatedAt = fromMicros(created), fromMicros(updated)
 
 	return in, nil
@@ -61,7 +62,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 		return err
 	}
 
-	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, '', '')`,
+	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, '', '', NULL, NULL)`,
 		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
@@ -255,8 +256,25 @@ func (s *Store) HoldInstance(ctx context.Context, id ids.DatabaseID, why string,
 // ReleaseInstance lifts a hold. The instance stays stopped: the next query wakes it. Releasing
 // an instance that is not held, or that is gone, succeeds.
 func (s *Store) ReleaseInstance(ctx context.Context, id ids.DatabaseID, at time.Time) error {
-	_, err := s.execChange(ctx, `UPDATE instances SET hold = '', updated_at = ? WHERE database_id = ? AND hold <> ''`, micros(at), id)
+	// What was measured before no longer holds, whatever the hold was for.
+	_, err := s.execChange(ctx, `UPDATE instances SET hold = '', dead_bytes = NULL, dead_measured_at = NULL, updated_at = ? WHERE database_id = ? AND hold <> ''`, micros(at), id)
 	return err
+}
+
+func (s *Store) SetInstanceDead(ctx context.Context, id ids.DatabaseID, bytes int64, at time.Time) error {
+	return s.one(ctx, `UPDATE instances SET dead_bytes = ?, dead_measured_at = ? WHERE database_id = ?`, bytes, micros(at), id)
+}
+
+func (s *Store) ListMeasurable(ctx context.Context, before time.Time, maxBytes int64, limit int) ([]store.Instance, error) {
+	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances
+		WHERE run = 'stopped' AND phase = 'stopped' AND hold = '' AND agent_id <> '' AND store_bytes IS NOT NULL AND store_bytes <= ?
+		AND (dead_measured_at IS NULL OR dead_measured_at < ?)
+		ORDER BY COALESCE(dead_measured_at, 0), database_id LIMIT ?`, maxBytes, micros(before), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanInstance)
 }
 
 func (s *Store) TouchInstance(ctx context.Context, id ids.DatabaseID, at time.Time) error {

@@ -621,6 +621,74 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("no longer always on, but listed: %v", got)
 			}
 		},
+		"instance: what a trial vacuum reclaimed is kept, listed by age and size, and forgotten when a hold ends": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "mmm")
+			stopped := func(size int64) store.Instance {
+				in := mk(t, s, o.ID, 1)
+				if err := s.PutInstance(ctx, in); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ClaimInstance(ctx, in.DatabaseID, "a"); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ReportInstance(ctx, in.DatabaseID, "a", store.InstanceReport{Phase: "stopped", Measure: &store.Measure{StoreBytes: size}}, base); err != nil {
+					t.Fatal(err)
+				}
+				_ = s.SetInstanceRun(ctx, in.DatabaseID, "stopped", base)
+
+				return in
+			}
+			small, large := stopped(10), stopped(1000)
+			ids := func(in []store.Instance) map[string]bool {
+				m := map[string]bool{}
+				for _, i := range in {
+					m[string(i.DatabaseID)] = true
+				}
+
+				return m
+			}
+
+			got, err := s.ListMeasurable(ctx, base, 100, 10)
+			if m := ids(got); err != nil || len(m) != 1 || !m[string(small.DatabaseID)] {
+				t.Fatalf("under 100 bytes: %v %v", got, err)
+			}
+
+			if got, _ := s.ListMeasurable(ctx, base, 10000, 10); len(got) != 2 {
+				t.Fatalf("both: %v", got)
+			}
+
+			if err := s.SetInstanceDead(ctx, small.DatabaseID, 7, base.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+
+			if in, _ := s.GetInstance(ctx, small.DatabaseID); in.DeadBytes == nil || *in.DeadBytes != 7 || in.DeadMeasuredAt == nil {
+				t.Fatalf("not kept: %+v", in)
+			}
+			// Measured after the cutoff: not due again. The one never measured still is.
+			if got, _ := s.ListMeasurable(ctx, base, 10000, 10); len(got) != 1 || got[0].DatabaseID != large.DatabaseID {
+				t.Fatalf("due: %v", got)
+			}
+			// A running one is not measured: the copy of a file being written may not open.
+			_ = s.SetInstanceRun(ctx, large.DatabaseID, "running", base)
+
+			if got, _ := s.ListMeasurable(ctx, base, 10000, 10); len(got) != 0 {
+				t.Fatalf("a running instance is listed: %v", got)
+			}
+			// A compaction makes the figure stale.
+			if err := s.HoldInstance(ctx, small.DatabaseID, "compact", base); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.ReleaseInstance(ctx, small.DatabaseID, base); err != nil {
+				t.Fatal(err)
+			}
+
+			if in, _ := s.GetInstance(ctx, small.DatabaseID); in.DeadBytes != nil || in.DeadMeasuredAt != nil {
+				t.Fatalf("still there: %+v", in)
+			}
+		},
 		"instance: a held instance is stopped and cannot be woken until it is released": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "hhh")
 			in := mk(t, s, o.ID, 1)
