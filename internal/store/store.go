@@ -410,6 +410,8 @@ type UsageRow struct {
 	Queries, Errors int64
 	BytesOut        int64
 	RunningSeconds  int64
+	// ColdStarts counts the queries that waited for a stopped database to start.
+	ColdStarts int64
 }
 
 // OrgQueries is an organization's plan and its query count over a range of days.

@@ -14,11 +14,12 @@ func (s *Store) AddUsage(ctx context.Context, rows []store.UsageRow) error {
 	return s.Tx(ctx, func(tx store.Store) error {
 		t := tx.(*Store)
 		for _, r := range rows {
-			if _, err := t.exec(ctx, `INSERT INTO usage_daily (org_id, database_id, day, queries, errors, bytes_out, running_seconds) VALUES (?, ?, ?, ?, ?, ?, ?)
+			if _, err := t.exec(ctx, `INSERT INTO usage_daily (org_id, database_id, day, queries, errors, bytes_out, running_seconds, cold_starts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (org_id, database_id, day) DO UPDATE SET queries = usage_daily.queries + excluded.queries,
 				errors = usage_daily.errors + excluded.errors, bytes_out = usage_daily.bytes_out + excluded.bytes_out,
-				running_seconds = usage_daily.running_seconds + excluded.running_seconds`,
-				r.OrgID, r.DatabaseID, r.Day, r.Queries, r.Errors, r.BytesOut, r.RunningSeconds); err != nil {
+				running_seconds = usage_daily.running_seconds + excluded.running_seconds,
+				cold_starts = usage_daily.cold_starts + excluded.cold_starts`,
+				r.OrgID, r.DatabaseID, r.Day, r.Queries, r.Errors, r.BytesOut, r.RunningSeconds, r.ColdStarts); err != nil {
 				return err
 			}
 		}
@@ -28,7 +29,7 @@ func (s *Store) AddUsage(ctx context.Context, rows []store.UsageRow) error {
 }
 
 func (s *Store) ListUsage(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) ([]store.UsageRow, error) {
-	rows, err := s.query(ctx, `SELECT org_id, database_id, day, queries, errors, bytes_out, running_seconds FROM usage_daily
+	rows, err := s.query(ctx, `SELECT org_id, database_id, day, queries, errors, bytes_out, running_seconds, cold_starts FROM usage_daily
 		WHERE org_id = ? AND day >= ? AND day <= ? ORDER BY day, database_id`, orgID, fromDay, toDay)
 	if err != nil {
 		return nil, err
@@ -36,7 +37,7 @@ func (s *Store) ListUsage(ctx context.Context, orgID ids.OrgID, fromDay, toDay s
 
 	return collect(rows, func(r scanner) (store.UsageRow, error) {
 		var u store.UsageRow
-		err := r.Scan(&u.OrgID, &u.DatabaseID, &u.Day, &u.Queries, &u.Errors, &u.BytesOut, &u.RunningSeconds)
+		err := r.Scan(&u.OrgID, &u.DatabaseID, &u.Day, &u.Queries, &u.Errors, &u.BytesOut, &u.RunningSeconds, &u.ColdStarts)
 
 		return u, err
 	})

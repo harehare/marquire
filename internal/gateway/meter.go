@@ -26,7 +26,8 @@ type usageKey struct {
 type monthState struct {
 	month    string // "2026-01"
 	count    int64  // queries so far this month, committed and pending
-	limit    int64
+	limit    int64  // the plan's allowance
+	hard     int64  // where queries are refused: the allowance plus what the plan lets pass it
 	loadedAt time.Time
 }
 
@@ -58,8 +59,9 @@ const reloadEvery = 5 * time.Minute
 const FlushEvery = 30 * time.Second
 
 // admit reports whether one more query fits in the organization's monthly allowance, and counts
-// it if so. If the store cannot be asked it admits: a metering failure must not become an outage.
-func (g *Gateway) admit(ctx context.Context, orgID ids.OrgID) (ok bool, limit int64) {
+// it if so. over says it is past the allowance but within what the plan lets pass it. If the
+// store cannot be asked it admits: a metering failure must not become an outage.
+func (g *Gateway) admit(ctx context.Context, orgID ids.OrgID) (ok bool, limit int64, over bool) {
 	now := g.Now()
 	g.meter.mu.Lock()
 	st := g.meter.months[orgID]
@@ -69,18 +71,18 @@ func (g *Gateway) admit(ctx context.Context, orgID ids.OrgID) (ok bool, limit in
 	if !fresh {
 		st = g.loadMonth(ctx, orgID, now)
 		if st == nil {
-			return true, 0
+			return true, 0, false
 		}
 	}
 	g.meter.mu.Lock()
 	defer g.meter.mu.Unlock()
 
-	if st.count >= st.limit {
-		return false, st.limit
+	if st.count >= st.hard {
+		return false, st.limit, false
 	}
 	st.count++
 
-	return true, st.limit
+	return true, st.limit, st.count > st.limit
 }
 
 func (g *Gateway) loadMonth(ctx context.Context, orgID ids.OrgID, now time.Time) *monthState {
@@ -105,10 +107,26 @@ func (g *Gateway) loadMonth(ctx context.Context, orgID ids.OrgID, now time.Time)
 			pending += r.Queries
 		}
 	}
-	st := &monthState{month: monthOf(now), count: committed + pending, limit: plan.For(org.Plan, org.LimitOverrides).MaxQueriesPerMonth, loadedAt: now}
+	limits := plan.For(org.Plan, org.LimitOverrides)
+	st := &monthState{month: monthOf(now), count: committed + pending, limit: limits.MaxQueriesPerMonth, loadedAt: now,
+		hard: limits.MaxQueriesPerMonth + limits.MaxQueriesPerMonth*int64(limits.QueryOveragePercent)/100}
 	g.meter.months[orgID] = st
 
 	return st
+}
+
+// recordColdStart notes that a query waited for its database to start.
+func (g *Gateway) recordColdStart(orgID ids.OrgID, dbID ids.DatabaseID) {
+	k := usageKey{orgID, dbID, dayOf(g.Now())}
+	g.meter.mu.Lock()
+	defer g.meter.mu.Unlock()
+
+	r := g.meter.pending[k]
+	if r == nil {
+		r = &store.UsageRow{OrgID: orgID, DatabaseID: dbID, Day: k.day}
+		g.meter.pending[k] = r
+	}
+	r.ColdStarts++
 }
 
 // record adds one finished query to today's row.
@@ -201,6 +219,7 @@ func (g *Gateway) Flush(ctx context.Context) error {
 				cur.Errors += r.Errors
 				cur.BytesOut += r.BytesOut
 				cur.RunningSeconds += r.RunningSeconds
+				cur.ColdStarts += r.ColdStarts
 			} else {
 				c := r
 				g.meter.pending[k] = &c

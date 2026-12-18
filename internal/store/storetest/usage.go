@@ -75,8 +75,14 @@ func usageCases() map[string]func(*testing.T, store.Store) {
 			add(string(o1.ID), string(d1.ID), "2026-02-01", 7, 2, 10, 0)
 			add(string(o2.ID), string(d2.ID), "2026-01-31", 99, 0, 0, 0)
 
+			for _, c := range []int64{2, 1} { // cold starts are added up like the rest
+				if err := s.AddUsage(ctx, []store.UsageRow{{OrgID: o1.ID, DatabaseID: d1.ID, Day: "2026-01-31", ColdStarts: c}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			rows, err := s.ListUsage(ctx, o1.ID, "2026-01-01", "2026-01-31")
-			if err != nil || len(rows) != 1 || rows[0].Queries != 8 || rows[0].Errors != 1 || rows[0].BytesOut != 150 || rows[0].RunningSeconds != 90 {
+			if err != nil || len(rows) != 1 || rows[0].ColdStarts != 3 || rows[0].Queries != 8 || rows[0].Errors != 1 || rows[0].BytesOut != 150 || rows[0].RunningSeconds != 90 {
 				t.Fatalf("%+v %v", rows, err)
 			}
 

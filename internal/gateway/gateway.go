@@ -330,11 +330,21 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	}
 	defer g.end(id)
 
-	if ok, limit := g.admit(r.Context(), caller.OrgID); !ok {
+	ok, limit, over := g.admit(r.Context(), caller.OrgID)
+	if !ok {
 		refuse(&refusal{"quota_exceeded", http.StatusForbidden, problem.QuotaExceeded, "Quota Exceeded",
 			fmt.Sprintf("the plan allows at most %d queries per month; the allowance renews at the start of next month (UTC)", limit), 0})
 
 		return
+	}
+
+	if over {
+		// Past the monthly allowance, within the overage the plan lets pass. Say so, so a caller can warn.
+		w.Header().Set("X-Marquire-Over-Limit", "true")
+	}
+
+	if t.cold {
+		g.recordColdStart(caller.OrgID, id)
 	}
 
 	switch {

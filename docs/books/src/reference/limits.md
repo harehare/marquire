@@ -16,7 +16,7 @@ Limits apply per organization.
 | Branches at once | 2 | 20 |
 | Queries allowed over the monthly limit | 0% | 10% |
 
-Going over returns `403 quota-exceeded`. Where a plan allows an overage, queries are refused only after the monthly limit plus that percent; the emails at 80% and 100% still come. Owners and admins get an email at 80% and 100% of the monthly query limit. A platform operator changes an organization's plan, or sets limits for it alone. A service can define other plans.
+Going over returns `403 quota-exceeded`. Where a plan allows an overage (`query_overage_percent`), queries are refused only after the monthly limit plus that percent. Those past the limit carry `X-Marquire-Over-Limit: true`, and the emails at 80% and 100% still come. Owners and admins get an email at 80% and 100% of the monthly query limit. A platform operator changes an organization's plan, or sets limits for it alone. A service can define other plans.
 
 A database that uses more memory than its limit is stopped and starts again; queries fail meanwhile.
 
@@ -44,3 +44,7 @@ curl -X PATCH $ADDR/v1/databases/$DB_ID -H "authorization: Bearer $TOKEN" -H "If
 
 - At least 30 seconds, at most a day. `0` keeps the database running and never stops it: the plan limits how many (`max_always_on_databases`, none on `free`).
 - `POST /v1/databases/{id}/wake` starts a stopped database at once and returns `202` with `{"state": "starting"}` (or `running`). It is not a query and does not count against the monthly allowance. The console calls it when the query or search tab opens; call it yourself just before a job that will query.
+
+## What is metered
+
+`GET /v1/usage` (and the console's Usage page) reports, per day and per database: queries, errors, data returned, **running seconds** (what the database was up, so an always-on one counts all month and a scaled-to-zero one almost nothing) and **cold starts** (queries that waited for the database to start). Counts reach it within about a minute.

@@ -989,12 +989,13 @@ components:
         query_overage_percent: {type: integer, minimum: 0, maximum: 1000}
     UsageAmounts:
       type: object
-      required: [queries, errors, bytes_out, running_seconds]
+      required: [queries, errors, bytes_out, running_seconds, cold_starts]
       properties:
         queries: {type: integer, format: int64}
         errors: {type: integer, format: int64, description: 'Queries that got a 5xx or did not reach mq-db'}
         bytes_out: {type: integer, format: int64}
         running_seconds: {type: integer, format: int64, description: 'Seconds the database was running (sampled, up to one minute at a time)'}
+        cold_starts: {type: integer, format: int64, description: 'Queries that waited for a stopped database to start'}
     UsageReport:
       type: object
       required: [month, from, to, queries_limit, totals, databases, days]
@@ -1003,30 +1004,33 @@ components:
         from: {type: string, description: 'YYYY-MM-DD'}
         to: {type: string, description: 'YYYY-MM-DD'}
         queries_limit: {type: integer, format: int64, description: 'The plan''s monthly query limit'}
+        queries_refused_above: {type: integer, format: int64, description: 'Where queries are refused: the limit plus the overage the plan lets pass it. Equal to the limit if the plan has none'}
         totals: {$ref: '#/components/schemas/UsageAmounts'}
         databases: {type: array, items: {$ref: '#/components/schemas/UsageByDatabase'}}
         days: {type: array, items: {$ref: '#/components/schemas/UsageByDay'}}
     UsageByDatabase:
       type: object
-      required: [database_id, queries, errors, bytes_out, running_seconds]
+      required: [database_id, queries, errors, bytes_out, running_seconds, cold_starts]
       properties:
         database_id: {$ref: '#/components/schemas/Uuid'}
         queries: {type: integer, format: int64}
         errors: {type: integer, format: int64}
         bytes_out: {type: integer, format: int64}
         running_seconds: {type: integer, format: int64}
+        cold_starts: {type: integer, format: int64}
         size_bytes: {type: integer, format: int64, description: 'Store size from the last measurement while running. Absent if never measured'}
         document_count: {type: integer, format: int64}
         measured_time: {type: string, format: date-time}
     UsageByDay:
       type: object
-      required: [day, queries, errors, bytes_out, running_seconds]
+      required: [day, queries, errors, bytes_out, running_seconds, cold_starts]
       properties:
         day: {type: string, description: 'YYYY-MM-DD'}
         queries: {type: integer, format: int64}
         errors: {type: integer, format: int64}
         bytes_out: {type: integer, format: int64}
         running_seconds: {type: integer, format: int64}
+        cold_starts: {type: integer, format: int64}
     Usage:
       type: object
       required: [databases, tokens, members, queries_this_month, storage_bytes]

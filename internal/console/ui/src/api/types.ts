@@ -44,12 +44,14 @@ export interface DatabaseUsage {
   errors: number;
   bytes_out: number;
   running_seconds: number;
+  cold_starts?: number;
 }
 export interface Usage {
   month: string;
   queries_limit: number;
+  queries_refused_above?: number;
   days: DayUsage[];
-  totals: { queries: number; errors: number; bytes_out: number; running_seconds: number };
+  totals: { queries: number; errors: number; bytes_out: number; running_seconds: number; cold_starts?: number };
   databases: DatabaseUsage[];
 }
 

@@ -31,10 +31,11 @@ export function UsagePage() {
           <Stat label="Errors" value={t.errors} />
           <Stat label="Data returned" value={human(t.bytes_out)} />
           <Stat label="Running time" value={hours(t.running_seconds)} />
+          <Stat label="Cold starts" value={t.cold_starts ?? 0} />
         </div>
         {u.databases.length ? (
           <div className="card">
-            <Table head={["Database", "Size", "Documents", "Queries", "Errors", "Data", "Running"]}>
+            <Table head={["Database", "Size", "Documents", "Queries", "Errors", "Data", "Running", "Cold starts"]}>
               {u.databases.map((d) => (
                 <tr key={d.database_id}>
                   <td>{names.get(d.database_id) || <span className="muted">{d.database_id.slice(0, 8)}… (deleted)</span>}</td>
@@ -44,10 +45,11 @@ export function UsagePage() {
                   <td className="mono">{d.errors}</td>
                   <td className="mono">{human(d.bytes_out)}</td>
                   <td className="mono">{hours(d.running_seconds)}</td>
+                  <td className="mono">{d.cold_starts ?? 0}</td>
                 </tr>
               ))}
             </Table>
-            <p className="muted">Sizes are read from running databases about once a minute; a database that has not run since it was created shows a dash. Counts reach this page within about a minute. Queries over the monthly allowance are refused until the next month (UTC).</p>
+            <p className="muted">Sizes are read from running databases about once a minute; a database that has not run since it was created shows a dash. Counts reach this page within about a minute. Running time is what a database was up, so an always-on one counts all month, and a cold start is a query that waited for its database to start. Queries over the monthly allowance are refused until the next month (UTC){u.queries_refused_above && u.queries_refused_above > u.queries_limit ? `, after the ${u.queries_refused_above - u.queries_limit} your plan lets pass it` : ""}.</p>
           </div>
         ) : <div className="card empty">No queries yet this month.</div>}
       </div>

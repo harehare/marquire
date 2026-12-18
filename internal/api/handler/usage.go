@@ -44,7 +44,9 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 	if err != nil {
 		return nil, err
 	}
-	out := gen.UsageReport{Month: at.UTC().Format("2006-01"), From: from, To: to, QueriesLimit: plan.For(org.Plan, org.LimitOverrides).MaxQueriesPerMonth,
+	limits := plan.For(org.Plan, org.LimitOverrides)
+	hard := limits.MaxQueriesPerMonth + limits.MaxQueriesPerMonth*int64(limits.QueryOveragePercent)/100
+	out := gen.UsageReport{Month: at.UTC().Format("2006-01"), From: from, To: to, QueriesLimit: limits.MaxQueriesPerMonth, QueriesRefusedAbove: &hard,
 		Databases: []gen.UsageByDatabase{}, Days: []gen.UsageByDay{}}
 	byDB, byDay := map[string]*store.UsageRow{}, map[string]*store.UsageRow{}
 	add := func(m map[string]*store.UsageRow, k string, r store.UsageRow) {
@@ -57,6 +59,7 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 		c.Errors += r.Errors
 		c.BytesOut += r.BytesOut
 		c.RunningSeconds += r.RunningSeconds
+		c.ColdStarts += r.ColdStarts
 	}
 	var total store.UsageRow
 
@@ -70,6 +73,7 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 		total.Errors += r.Errors
 		total.BytesOut += r.BytesOut
 		total.RunningSeconds += r.RunningSeconds
+		total.ColdStarts += r.ColdStarts
 	}
 	out.Totals = amounts(total)
 	// Sizes are as of now, whatever the month; a database that took no queries still has one.
@@ -91,7 +95,7 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 	for _, k := range sortedKeys(byDB) {
 		r := byDB[k]
 
-		u := gen.UsageByDatabase{DatabaseId: k, Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds}
+		u := gen.UsageByDatabase{DatabaseId: k, Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds, ColdStarts: r.ColdStarts}
 		if in, ok := size[k]; ok && in.StoreBytes != nil && in.Documents != nil {
 			u.SizeBytes, u.DocumentCount, u.MeasuredTime = in.StoreBytes, in.Documents, in.MeasuredAt
 		}
@@ -100,14 +104,14 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 
 	for _, k := range sortedKeys(byDay) {
 		r := byDay[k]
-		out.Days = append(out.Days, gen.UsageByDay{Day: k, Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds})
+		out.Days = append(out.Days, gen.UsageByDay{Day: k, Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds, ColdStarts: r.ColdStarts})
 	}
 
 	return gen.GetUsage200JSONResponse(out), nil
 }
 
 func amounts(r store.UsageRow) gen.UsageAmounts {
-	return gen.UsageAmounts{Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds}
+	return gen.UsageAmounts{Queries: r.Queries, Errors: r.Errors, BytesOut: r.BytesOut, RunningSeconds: r.RunningSeconds, ColdStarts: r.ColdStarts}
 }
 
 func sortedKeys(m map[string]*store.UsageRow) []string {

@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/harehare/marquire/internal/plan"
+
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -160,5 +162,67 @@ func TestRunningTimeIsSampledAndCapped(t *testing.T) {
 
 	if secs != 90 {
 		t.Fatalf("running seconds = %d, want 30 + 60", secs)
+	}
+}
+
+func TestAPlanMayLetQueriesPassTheAllowanceBySome(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	clk := newClock()
+	r.gw.Now = clk.Now
+
+	ten, half := int64(10), 50 // 10 a month, and 50% more may pass: 15
+	if err := r.st.SetOrgLimits(ctx, r.org, planOverride(&ten, &half)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.st.AddUsage(ctx, []store.UsageRow{{OrgID: r.org, DatabaseID: r.db.ID, Day: "2026-01-01", Queries: 9}}); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 1; i <= 6; i++ { // the 10th is the last inside; 11 to 15 are over
+		code, _, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+		if code != 200 {
+			t.Fatalf("query %d: %d", 9+i, code)
+		}
+
+		if over := hdr.Get("X-Marquire-Over-Limit") == "true"; over != (9+i > 10) {
+			t.Fatalf("query %d: over header = %v", 9+i, over)
+		}
+	}
+	// 9 + 6 = 15 have passed: that was everything the plan lets through.
+	if code, body, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 403 || problemCode(t, body) != "quota-exceeded" {
+		t.Fatalf("past the overage: %d %s", code, body)
+	}
+}
+
+func planOverride(max *int64, overage *int) plan.Override {
+	return plan.Override{MaxQueriesPerMonth: max, QueryOveragePercent: overage}
+}
+
+func TestAQueryThatWaitedForTheDatabaseToStartIsACountedColdStart(t *testing.T) {
+	r := newRig(t, "active", "stopped", "stopped")
+	clk := newClock()
+	r.gw.Now = clk.Now
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: "running", Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1}, time.Now())
+	}()
+
+	if code, _, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 200 || hdr.Get("X-Marquire-Cold-Start") != "true" {
+		t.Fatalf("%d %v", code, hdr)
+	}
+
+	if code, _, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 200 { // warm now
+		t.Fatalf("%d", code)
+	}
+
+	if err := r.gw.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rows := usageOf(t, r, "2026-01-01", "2026-01-31")
+	if len(rows) != 1 || rows[0].Queries != 2 || rows[0].ColdStarts != 1 {
+		t.Fatalf("%+v", rows)
 	}
 }
