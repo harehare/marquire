@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/maint"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -121,6 +122,12 @@ func (s *Scheduler) upgrade(ctx context.Context, d store.Database, serving bool)
 		if busy, err := tx.HasActiveOperation(ctx, cur.ID.Resource()); err != nil || busy {
 			return err
 		}
+		// A new mq-db may rewrite a store when it opens it (a format migration), which breaks a
+		// branch that shares its pages. Such a database and its branches stay on their version
+		// until the branches are gone.
+		if sharing, err := sharesPages(ctx, tx, cur.ID); err != nil || sharing {
+			return err
+		}
 
 		if serving {
 			w, err := tx.GetMaintenanceWindow(ctx, cur.OrgID)
@@ -163,6 +170,22 @@ func (s *Scheduler) upgrade(ctx context.Context, d store.Database, serving bool)
 	}
 
 	return done && err == nil, err
+}
+
+// sharesPages says whether the database is a copy-on-write branch, or has some.
+func sharesPages(ctx context.Context, tx store.Store, id ids.DatabaseID) (bool, error) {
+	in, err := tx.GetInstance(ctx, id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+
+	if in.CowOf != "" {
+		return true, nil
+	}
+
+	n, err := tx.CountCowBranches(ctx, id)
+
+	return n > 0, err
 }
 
 // versionLess compares two versions of the form 1.2.3. One that is not of that form is never less.

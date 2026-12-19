@@ -93,6 +93,9 @@ type Settings struct {
 	// (MARQUIRE_AUTO_UPGRADE=1): at once for those scaled to zero, in the organization's
 	// maintenance window for those running. See jobs.Scheduler.Upgrade.
 	AutoUpgrade bool
+	// BranchCOW makes branches with mq-db's copy-on-write branch where the source allows it: at
+	// once, whatever the size. Every agent's mq-db must have the command.
+	BranchCOW bool
 	// BackupURL is where backups are also copied (MARQUIRE_BACKUP_URL): file:, s3: or rclone:.
 	BackupURL string
 	// NoAgent runs no agent in this process: agents connect from elsewhere (`marquire agent`).
@@ -192,6 +195,7 @@ func FromEnv() Settings {
 	}
 
 	s.AutoUpgrade = os.Getenv("MARQUIRE_AUTO_UPGRADE") == "1"
+	s.BranchCOW = os.Getenv("MARQUIRE_BRANCH_COW") == "1"
 	s.BackupURL = os.Getenv("MARQUIRE_BACKUP_URL")
 	if d, err := time.ParseDuration(os.Getenv("MARQUIRE_ARCHIVE_EVERY")); err == nil {
 		s.ArchiveEvery = d
@@ -665,6 +669,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		Logger: log, DefaultMqdbVersion: s.DefaultMqdbVersion, Telemetry: tel, AllowPrivateWebhooks: s.WebhookAllowPrivate, ExportDir: exportDir, OAuth: providers, PublicURL: s.PublicURL,
 		// Agents elsewhere have their own destinations, which only they know.
 		NoReplication: s.BackupURL == "" && !s.NoAgent,
+		BranchCOW:     s.BranchCOW,
 	})
 	if err != nil {
 		st.Close()

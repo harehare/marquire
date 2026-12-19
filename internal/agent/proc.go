@@ -161,6 +161,10 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 	}
 	out := &ring{secrets: secrets(in)}
 	grant := sandbox.Paths{Write: []string{dir}}
+	// A branch reads the pages it shares from its base's file, and writes none of them.
+	if base := a.cowBase(in.ID); base != "" {
+		grant.Read = append(grant.Read, filepath.Join(a.instDir(base), "store.mq-db"))
+	}
 	if a.Data.secure() {
 		grant.Read = []string{a.Data.CertFile, a.Data.KeyFile}
 	}

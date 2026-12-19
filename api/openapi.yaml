@@ -733,6 +733,11 @@ paths:
         and can be deleted early. It does not count against the plan's number of databases (`max_branches`
         limits them), but its storage counts. To keep a copy for good, restore a backup instead.
         The operation ends when the copy is ready. `GET /databases/{id}` of the branch shows `branch`.
+
+        Where the service is set to (`--branch-cow`) and the source holds data on one host without being
+        replicated, the branch shares the source's pages instead of copying them: it is made at once, whatever
+        the size. Until it is gone the source cannot be compacted or deleted (409), and the branch cannot be
+        backed up (409). A source that does not qualify is copied from a snapshot as usual.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BranchRequest'}}}}
       responses:

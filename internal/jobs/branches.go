@@ -35,6 +35,10 @@ func (s *Scheduler) ExpireBranches(ctx context.Context) (int, error) {
 			if err != nil {
 				return err
 			}
+			// Its own branches read its pages: they go first, and it is looked at again after.
+			if n, err := tx.CountCowBranches(ctx, cur.ID); err != nil || n > 0 {
+				return err
+			}
 			cur.State = store.DatabaseDeleting
 			cur.Version++
 			cur.Generation++

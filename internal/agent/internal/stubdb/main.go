@@ -67,6 +67,17 @@ func main() {
 			return
 		}
 		_ = os.WriteFile(flags["--db"]+".wal", []byte("wal"), 0o600)
+	case "branch":
+		// Like mq-db: a new file that holds its own pages and names its base.
+		if _, err := os.Stat(flags["--db"]); err != nil {
+			fmt.Fprintln(os.Stderr, "Error: Store file not found")
+			os.Exit(1)
+		}
+
+		if err := os.WriteFile(flags["--to"], []byte("branch of "+flags["--db"]), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "vacuum":
 		// Compacts: the store is rewritten (and, as in mq-db, a new log timeline starts).
 		if _, err := os.Stat(filepath.Join(filepath.Dir(flags["--db"]), "vacuum-fails")); err == nil {

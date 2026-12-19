@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/api/handler"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -98,4 +99,76 @@ func TestATokenLimitedToADatabaseCannotBranchOutOfIt(t *testing.T) {
 	var lim gen.TokenCreated
 	e.do("POST", "/tokens", u.Token, map[string]any{"name": "lim", "scopes": []string{"db:read", "db:write"}, "database_ids": []string{string(src.ID)}}).decode(t, &lim)
 	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", lim.Secret, map[string]any{"name": "x"}, "Idempotency-Key", key()), 403, "forbidden")
+}
+
+// With copy-on-write branches on, a source that holds data on a host is branched without a
+// snapshot of it, and then cannot be compacted, deleted or (the branch) backed up.
+func TestACopyOnWriteBranchTakesNoSnapshotAndProtectsItsSource(t *testing.T) {
+	e := newEnv(t, func(c *handler.Config) { c.BranchCOW = true })
+	ctx := context.Background()
+	u := e.verifiedUser("a@example.com")
+	hdr := func() []string { return []string{"Idempotency-Key", key()} }
+
+	sized := func(name string, replicated bool) store.Database {
+		d := activeDB(t, e, u.OrgID, name)
+		d.Config.Replicated = &replicated
+		d.Version++
+
+		if err := e.store.UpdateDatabase(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		now := e.now()
+		in := store.Instance{DatabaseID: d.ID, OrgID: u.OrgID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: store.RunStopped, CreatedAt: now, UpdatedAt: now}
+
+		if err := e.store.PutInstance(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := e.store.ClaimInstance(ctx, d.ID, "a1"); err != nil {
+			t.Fatal(err)
+		}
+
+		return d
+	}
+	src := sized("docs", false)
+
+	var op gen.Operation
+	e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": "pr-1"}, hdr()...).decode(t, &op)
+	id := (*op.Resource)[len("databases/"):]
+
+	got, err := e.store.GetDatabaseAny(ctx, ids.DatabaseID(id))
+	if err != nil || got.RestoredFromBackup != "" || got.BranchedFrom != src.ID {
+		t.Fatalf("branch: %+v %v", got, err)
+	}
+
+	if bs, _, _ := e.store.ListBackups(ctx, u.OrgID, src.ID, store.Page{Size: 10}); len(bs) != 0 {
+		t.Fatalf("a snapshot was taken: %+v", bs)
+	}
+
+	// The job marks the instance; do it as it does, then try what must be refused.
+	now := e.now()
+	if err := e.store.PutInstance(ctx, store.Instance{DatabaseID: ids.DatabaseID(id), OrgID: u.OrgID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: store.RunStopped, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.store.SetInstanceCow(ctx, ids.DatabaseID(id), src.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/compact", u.Token, nil, hdr()...), 409, "conflict")
+	problem(t, e.do("POST", "/databases/"+id+"/backups", u.Token, nil, hdr()...), 409, "conflict")
+
+	r := e.do("GET", "/databases/"+string(src.ID), u.Token, nil)
+	etag := r.Header.Get("ETag")
+	problem(t, e.do("DELETE", "/databases/"+string(src.ID), u.Token, nil, append(hdr(), "If-Match", etag)...), 409, "conflict")
+
+	// A replicated source is branched the old way, from a snapshot of it.
+	rep := sized("replicated", true)
+	e.do("POST", "/databases/"+string(rep.ID)+"/branches", u.Token, map[string]any{"name": "pr-2"}, hdr()...).decode(t, &op)
+
+	id2 := (*op.Resource)[len("databases/"):]
+
+	if d2, _ := e.store.GetDatabaseAny(ctx, ids.DatabaseID(id2)); d2.RestoredFromBackup == "" {
+		t.Fatalf("a replicated source was branched by sharing pages: %+v", d2)
+	}
 }

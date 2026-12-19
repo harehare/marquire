@@ -50,6 +50,11 @@ type Provisioner interface {
 	// changes srcDB. A missing backup is a permanent error. A non-empty toTime (RFC 3339) is the
 	// point in time to restore to; otherwise the latest the backup's log reaches.
 	Restore(ctx context.Context, s Spec, srcDB ids.DatabaseID, backupID, toTime string) error
+	// Branch makes the database s exist as a copy-on-write branch of srcDB, on the host that holds
+	// srcDB's store: at once whatever its size, holding only its own writes. It never changes
+	// srcDB. Until it is made standalone it reads srcDB's pages, so srcDB must not be compacted,
+	// upgraded or deleted, and the branch has no write-ahead log and cannot be backed up.
+	Branch(ctx context.Context, s Spec, srcDB ids.DatabaseID) error
 	// DeleteBackup removes a backup; a missing backup succeeds.
 	DeleteBackup(ctx context.Context, dbID ids.DatabaseID, backupID string) error
 	// Compact stops the database, keeps it stopped, compacts its store and takes a base backup

@@ -293,6 +293,11 @@ func (s *Server) DeleteDatabase(ctx context.Context, req gen.DeleteDatabaseReque
 		if err != nil {
 			return operationResult{}, err
 		}
+		if n, err := tx.CountCowBranches(ctx, d.ID); err != nil {
+			return operationResult{}, err
+		} else if n > 0 {
+			return operationResult{}, errConflict("the database has branches that read its pages; delete them first")
+		}
 		d.State = store.DatabaseDeleting
 
 		return s.saveAndRecord(ctx, tx, d, store.OpDeleteDatabase, store.AuditDatabaseDelete)

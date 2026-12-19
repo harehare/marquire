@@ -272,6 +272,8 @@ const (
 	InstanceCompact InstanceOpKind = "compact"
 	// InstanceMeasure vacuums a copy of a stopped instance's store and reports (Bytes) what that reclaimed.
 	InstanceMeasure InstanceOpKind = "measure"
+	// InstanceBranch makes the instance a copy-on-write branch of SourceDatabaseID, on this host.
+	InstanceBranch InstanceOpKind = "branch"
 )
 
 // InstanceOpState is where an agent's task stands; rejected means it cannot succeed.
@@ -504,6 +506,10 @@ type Instance struct {
 	// nil when it has not been measured (or since a compaction).
 	DeadBytes      *int64
 	DeadMeasuredAt *time.Time
+	// CowOf is the database whose store this one reads shared pages from (a copy-on-write branch).
+	// Such an instance has no write-ahead log, cannot be backed up or compacted, and lives on the
+	// host of the database it names.
+	CowOf ids.DatabaseID
 }
 
 // Measure is the size of a database's store.
@@ -774,6 +780,10 @@ type Store interface {
 	// running meanwhile returns ErrHeld.
 	HoldInstance(ctx context.Context, databaseID ids.DatabaseID, why string, at time.Time) error
 	ReleaseInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
+	// SetInstanceCow records that the instance is a copy-on-write branch of base.
+	SetInstanceCow(ctx context.Context, databaseID, base ids.DatabaseID) error
+	// CountCowBranches counts the live copy-on-write branches that read from the database.
+	CountCowBranches(ctx context.Context, base ids.DatabaseID) (int, error)
 	// SetInstanceDead records what a trial vacuum would reclaim.
 	SetInstanceDead(ctx context.Context, databaseID ids.DatabaseID, bytes int64, at time.Time) error
 	// ListMeasurable lists stopped, unheld instances held by an agent whose store is at most maxBytes

@@ -126,3 +126,93 @@ func TestBranchesPastTheirTimeAreDeleted(t *testing.T) {
 		t.Fatal("the source went with it")
 	}
 }
+
+// A branch with no snapshot shares the source's pages: the job asks for no backup, and the branch
+// is made by Branch, not Restore.
+func TestACopyOnWriteBranchIsMadeWithoutASnapshot(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+
+	now := e.clk.Now()
+	exp := now.Add(time.Hour)
+	d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "preview", MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
+		RestoredFromDatabase: src.ID, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
+	must(t, e.st.CreateDatabase(ctx, d))
+	bop := e.op("branch_database", d.ID, d.ID.Resource())
+	e.drain(e.worker("w1"))
+
+	if got := e.get(bop); got.State != "succeeded" {
+		t.Fatalf("operation: %+v", got)
+	}
+
+	if got := e.db(d); got.State != "active" {
+		t.Fatalf("branch: %+v", got)
+	}
+
+	if e.prov.BranchedFrom(d.ID) != src.ID || e.prov.RestoredFrom(d.ID) != nil {
+		t.Fatalf("made by %q, restored: %v", e.prov.BranchedFrom(d.ID), e.prov.RestoredFrom(d.ID))
+	}
+}
+
+func TestAFailedCopyOnWriteBranchIsMarkedFailedAndRemoved(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+
+	e.prov.Inject("Branch", provision.ErrPermanent)
+	now := e.clk.Now()
+	exp := now.Add(time.Hour)
+	d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "preview", MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
+		RestoredFromDatabase: src.ID, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
+	must(t, e.st.CreateDatabase(ctx, d))
+	bop := e.op("branch_database", d.ID, d.ID.Resource())
+	e.drain(e.worker("w1"))
+
+	if got := e.get(bop); got.State != "failed" {
+		t.Fatalf("operation: %+v", got)
+	}
+
+	if got := e.db(d); got.State != "failed" {
+		t.Fatalf("branch: %+v", got)
+	}
+}
+
+// A branch that other branches read pages from is not deleted at its time: they go first.
+func TestAnExpiredBranchWithBranchesOfItsOwnStaysUntilTheyAreGone(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+
+	mid, _, _ := e.branch(src, "mid", time.Hour)
+	leaf, _, _ := e.branch(src, "leaf", 3*time.Hour)
+	e.drain(e.worker("w1"))
+	for _, d := range []store.Database{mid, leaf} {
+		must(t, e.st.PutInstance(ctx, store.Instance{DatabaseID: d.ID, OrgID: e.org.ID, MqdbVersion: d.MqdbVersion, Generation: 1, DataKey: "k", Run: store.RunStopped, CreatedAt: e.clk.Now(), UpdatedAt: e.clk.Now()}))
+	}
+	must(t, e.st.SetInstanceCow(ctx, leaf.ID, mid.ID))
+
+	sch := jobs.NewScheduler(e.st, e.log)
+	sch.Now = e.clk.Now
+	e.clk.Add(2 * time.Hour) // mid is due; leaf is not
+
+	if n, err := sch.ExpireBranches(ctx); err != nil || n != 0 {
+		t.Fatalf("mid was deleted under its branch: %d %v", n, err)
+	}
+
+	if got := e.db(mid); got.State != "active" {
+		t.Fatalf("mid: %+v", got)
+	}
+	e.clk.Add(2 * time.Hour) // now both are due
+
+	if n, err := sch.ExpireBranches(ctx); err != nil || n != 1 {
+		t.Fatalf("the leaf first: %d %v", n, err)
+	}
+	e.drain(e.worker("w1"))
+	// The real provisioner removes the instance when it destroys the database; the fake does not.
+	must(t, e.st.DeleteInstance(ctx, leaf.ID))
+
+	if n, err := sch.ExpireBranches(ctx); err != nil || n != 1 {
+		t.Fatalf("then mid: %d %v", n, err)
+	}
+}

@@ -1867,3 +1867,105 @@ func TestRealMqdbCompact(t *testing.T) {
 		t.Fatalf("the copy: %d %s, want both rows", code, body)
 	}
 }
+
+// A copy-on-write branch with the real mq-db: made at once, a file of its own pages only, reads
+// the source's data, and writes stay in the branch. The source cannot be compacted or deleted
+// while it has one, and the branch cannot be backed up.
+func TestRealMqdbCopyOnWriteBranch(t *testing.T) {
+	bin := mqdbBin(t)
+
+	if out, err := exec.Command(bin, "branch", "--help").CombinedOutput(); err != nil {
+		t.Skipf("this mq-db has no branch command: %s", out)
+	}
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond, BranchCOW: true})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	src := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	sql := func(id, stmt string) string {
+		t.Helper()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+id+"/sql", fmt.Sprintf(`{"query":%q}`, stmt))
+		if code != 200 {
+			t.Fatalf("%s: %d %s", stmt, code, body)
+		}
+
+		return body
+	}
+	sql(src, "CREATE TABLE notes (n INTEGER)")
+	sql(src, "INSERT INTO notes VALUES (1)")
+
+	code, bop := callKey(t, a, "POST", "/databases/"+src+"/branches", tok, "k-branch-0001", map[string]any{"name": "pr-1"})
+	if code != 202 || waitOp(t, a, tok, bop)["state"] != "succeeded" {
+		t.Fatalf("branch: %d %v", code, bop)
+	}
+	br := strings.TrimPrefix(fmt.Sprint(bop["resource"]), "databases/")
+
+	// It was made without a backup of the source.
+	if bs, _ := a.Store.GetInstance(context.Background(), ids.DatabaseID(br)); bs.CowOf != ids.DatabaseID(src) {
+		t.Fatalf("not marked as sharing pages: %+v", bs)
+	}
+
+	srcStore, brStore := filepath.Join(dir, "agent", src, "store.mq-db"), filepath.Join(dir, "agent", br, "store.mq-db")
+	s1, _ := os.Stat(srcStore)
+	s2, err := os.Stat(brStore)
+
+	if err != nil || s2.Size() >= s1.Size() {
+		t.Fatalf("the branch file holds the source's pages: %v %v", s1, s2)
+	}
+
+	if b := sql(br, "SELECT n FROM notes"); !strings.Contains(b, "1") {
+		t.Fatalf("the branch does not see the source's data: %s", b)
+	}
+	sql(br, "INSERT INTO notes VALUES (2)")
+
+	if b := sql(src, "SELECT count(*) AS c FROM notes"); !strings.Contains(b, `"c":1`) {
+		t.Fatalf("a write to the branch reached the source: %s", b)
+	}
+
+	if b := sql(br, "SELECT count(*) AS c FROM notes"); !strings.Contains(b, `"c":2`) {
+		t.Fatalf("the branch lost its write: %s", b)
+	}
+
+	// What it must not do, and what must not be done to its source.
+	if code, _ := callKey(t, a, "POST", "/databases/"+br+"/backups", tok, "k-bk-0001", nil); code != 409 {
+		t.Fatalf("backup of a branch: %d", code)
+	}
+
+	if code, _ := callKey(t, a, "POST", "/databases/"+src+"/compact", tok, "k-compact-0001", nil); code != 409 {
+		t.Fatalf("compact a database with a branch: %d", code)
+	}
+
+	if code, _ := callKey(t, a, "DELETE", "/databases/"+src, tok, "k-delete-0001", nil); code != 409 {
+		t.Fatalf("delete a database with a branch: %d", code)
+	}
+
+	if code, _ := callKey(t, a, "POST", "/databases/"+br+"/branches", tok, "k-branch-0002", map[string]any{"name": "again"}); code != 202 {
+		// A branch of a branch is made the slow way, from a backup, so it is refused only if that fails.
+		t.Logf("branch of a branch: %d", code)
+	}
+
+	// With the branch gone, the source can be deleted.
+	code, del := callKey(t, a, "DELETE", "/databases/"+br, tok, "k-delete-0002", nil)
+	if code != 202 || waitOp(t, a, tok, del)["state"] != "succeeded" {
+		t.Fatalf("delete the branch: %d %v", code, del)
+	}
+}

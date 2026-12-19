@@ -67,6 +67,9 @@ type Config struct {
 	ClientMetadata *http.Client
 	// NoReplication is set when the service knows nothing would copy a replicated database.
 	NoReplication bool
+	// BranchCOW makes a branch with mq-db's copy-on-write branch, at once, when the source allows it.
+	// It needs the agents' mq-db to have that command: an older one fails the branch.
+	BranchCOW bool
 }
 
 type limiters struct {

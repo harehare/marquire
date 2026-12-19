@@ -352,3 +352,54 @@ func TestAMeasurementOfARunningDatabaseIsRefused(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 }
+
+func TestABranchIsMadeAtOnceFromAStoreOnTheHostAndCannotBeBackedUpOrCompacted(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	base := r.put("stopped", 1, store.DatabaseConfig{})
+	baseID := string(base.DatabaseID)
+	r.until(baseID, "stopped", phase("stopped"))
+
+	branchID := string(ids.New())
+	r.op("branch", branchID, baseID, "branch")
+
+	op := r.untilOp("branch", branchID, "branch", "succeeded", "failed", "rejected")
+	if op.State != "succeeded" || op.Bytes <= 0 {
+		t.Fatalf("%+v", op)
+	}
+
+	dir := filepath.Join(r.dir, branchID)
+	if b, _ := os.ReadFile(filepath.Join(dir, "cow-base")); strings.TrimSpace(string(b)) != baseID {
+		t.Fatalf("the branch does not say what it reads from: %q", b)
+	}
+
+	if exists(filepath.Join(dir, "store.mq-db.branching")) {
+		t.Fatal("the half-made file was left behind")
+	}
+
+	// What shares pages and has no log cannot be backed up, compacted or measured.
+	for _, kind := range []store.InstanceOpKind{"backup", "compact", "measure"} {
+		r.op(kind, branchID, "", "x-"+string(kind))
+
+		if got := r.untilOp(kind, branchID, "x-"+string(kind), "rejected", "succeeded", "failed"); got.State != "rejected" || !strings.Contains(got.Message, "branch") {
+			t.Fatalf("%s of a branch: %+v", kind, got)
+		}
+	}
+
+	// A branch is not branched again.
+	again := string(ids.New())
+	r.op("branch", again, branchID, "branch")
+
+	if got := r.untilOp("branch", again, "branch", "rejected", "succeeded", "failed"); got.State != "rejected" || exists(filepath.Join(r.dir, again, "store.mq-db")) {
+		t.Fatalf("a branch of a branch: %+v", got)
+	}
+}
+
+func TestBranchingFromAMissingStoreIsRefused(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	br := string(ids.New())
+	r.op("branch", br, string(ids.New()), "branch")
+
+	if op := r.untilOp("branch", br, "branch", "rejected", "succeeded", "failed"); op.State != "rejected" || !strings.Contains(op.Message, "no store") {
+		t.Fatalf("%+v", op)
+	}
+}

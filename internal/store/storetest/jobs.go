@@ -689,6 +689,52 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("still there: %+v", in)
 			}
 		},
+		"instance: copy-on-write branches are counted for their base until they are gone, and are not measured": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "nnn")
+			put := func() store.Instance {
+				in := mk(t, s, o.ID, 1)
+				if err := s.PutInstance(ctx, in); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ClaimInstance(ctx, in.DatabaseID, "a"); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := s.ReportInstance(ctx, in.DatabaseID, "a", store.InstanceReport{Phase: "stopped", Measure: &store.Measure{StoreBytes: 10}}, base); err != nil {
+					t.Fatal(err)
+				}
+				_ = s.SetInstanceRun(ctx, in.DatabaseID, "stopped", base)
+
+				return in
+			}
+			baseIn, branch := put(), put()
+
+			if n, err := s.CountCowBranches(ctx, baseIn.DatabaseID); err != nil || n != 0 {
+				t.Fatalf("none yet: %d %v", n, err)
+			}
+
+			if err := s.SetInstanceCow(ctx, branch.DatabaseID, baseIn.DatabaseID); err != nil {
+				t.Fatal(err)
+			}
+
+			if n, _ := s.CountCowBranches(ctx, baseIn.DatabaseID); n != 1 {
+				t.Fatalf("one branch: %d", n)
+			}
+
+			if got, _ := s.GetInstance(ctx, branch.DatabaseID); got.CowOf != baseIn.DatabaseID {
+				t.Fatalf("not kept: %+v", got)
+			}
+			// What shares pages is not measured (a vacuum of a copy would not mean anything); its base is.
+			got, _ := s.ListMeasurable(ctx, base, 1000, 10)
+			if len(got) != 1 || got[0].DatabaseID != baseIn.DatabaseID {
+				t.Fatalf("measurable: %+v", got)
+			}
+
+			if err := s.SetInstanceCow(ctx, ids.DatabaseID("none"), baseIn.DatabaseID); err != store.ErrNotFound {
+				t.Fatalf("a missing instance: %v", err)
+			}
+		},
 		"instance: a held instance is stopped and cannot be woken until it is released": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "hhh")
 			in := mk(t, s, o.ID, 1)

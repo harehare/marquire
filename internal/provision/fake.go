@@ -194,6 +194,36 @@ func (f *Fake) Restore(ctx context.Context, s Spec, srcDB ids.DatabaseID, backup
 	return writeAtomic(filepath.Join(dir, "spec.json"), b)
 }
 
+// Branch makes the database s a branch of srcDB: it holds what srcDB's spec said, and is marked.
+func (f *Fake) Branch(ctx context.Context, s Spec, srcDB ids.DatabaseID) error {
+	if err := f.enter("Branch"); err != nil {
+		return err
+	}
+
+	if _, err := os.ReadFile(filepath.Join(f.root, string(srcDB), "spec.json")); err != nil {
+		return fmt.Errorf("database %s is not provisioned: %w", srcDB, ErrPermanent)
+	}
+
+	dir := filepath.Join(f.root, string(s.ID))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	if err := writeAtomic(filepath.Join(dir, "branched-from"), []byte(srcDB)); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(s)
+
+	return writeAtomic(filepath.Join(dir, "spec.json"), b)
+}
+
+// BranchedFrom returns the database a copy-on-write branch was made from, or "".
+func (f *Fake) BranchedFrom(id ids.DatabaseID) ids.DatabaseID {
+	b, _ := os.ReadFile(filepath.Join(f.root, string(id), "branched-from"))
+
+	return ids.DatabaseID(b)
+}
+
 // RestoredFrom returns the backup content a database was restored from, or nil.
 func (f *Fake) RestoredFrom(id ids.DatabaseID) []byte {
 	b, err := os.ReadFile(filepath.Join(f.root, string(id), "restored.json"))

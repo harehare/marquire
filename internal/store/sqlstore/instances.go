@@ -10,7 +10,7 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch, move_to, hold, dead_bytes, dead_measured_at`
+const instCols = `database_id, org_id, mqdb_version, config, generation, data_key, run, agent_id, observed_generation, phase, addr, message, reported_at, last_request_at, traceparent, created_at, updated_at, next_data_key, prev_data_key, revoke_old, key_epoch, observed_key_epoch, keys_rotated_at, store_bytes, documents, measured_at, replicated_at, epoch, replica_epoch, move_to, hold, dead_bytes, dead_measured_at, cow_of`
 
 func scanInstance(r scanner) (store.Instance, error) {
 	var in store.Instance
@@ -21,7 +21,7 @@ func scanInstance(r scanner) (store.Instance, error) {
 	var revoke int
 	if err := r.Scan(&in.DatabaseID, &in.OrgID, &in.MqdbVersion, &cfg, &in.Generation, &in.DataKey, &in.Run, &in.AgentID,
 		&in.ObservedGeneration, &in.Phase, &in.Addr, &in.Message, &reported, &last, &in.Traceparent, &created, &updated,
-		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch, &in.MoveTo, &in.Hold, &dead, &deadAt); err != nil {
+		&in.NextDataKey, &in.PrevDataKey, &revoke, &in.KeyEpoch, &in.ObservedKeyEpoch, &rotated, &bytes, &docs, &measured, &replicated, &in.Epoch, &in.ReplicaEpoch, &in.MoveTo, &in.Hold, &dead, &deadAt, &in.CowOf); err != nil {
 		return in, notFound(err)
 	}
 
@@ -62,7 +62,7 @@ func (s *Store) PutInstance(ctx context.Context, in store.Instance) error {
 		return err
 	}
 
-	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, '', '', NULL, NULL)`,
+	_, err = s.execChange(ctx, `INSERT INTO instances (`+instCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', NULL, NULL, ?, ?, ?, '', '', 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, '', '', NULL, NULL, '')`,
 		in.DatabaseID, in.OrgID, in.MqdbVersion, string(cfg), in.Generation, in.DataKey, in.Run, in.Traceparent, micros(in.CreatedAt), micros(in.UpdatedAt))
 	if err == store.ErrAlreadyExists {
 		return store.ErrConflict // exists and is absent: a deleted instance cannot be revived
@@ -265,9 +265,21 @@ func (s *Store) SetInstanceDead(ctx context.Context, id ids.DatabaseID, bytes in
 	return s.one(ctx, `UPDATE instances SET dead_bytes = ?, dead_measured_at = ? WHERE database_id = ?`, bytes, micros(at), id)
 }
 
+func (s *Store) SetInstanceCow(ctx context.Context, id, base ids.DatabaseID) error {
+	return s.one(ctx, `UPDATE instances SET cow_of = ? WHERE database_id = ?`, base, id)
+}
+
+func (s *Store) CountCowBranches(ctx context.Context, base ids.DatabaseID) (int, error) {
+	var n int
+
+	err := s.queryRow(ctx, `SELECT COUNT(*) FROM instances WHERE cow_of = ? AND run <> 'absent'`, base).Scan(&n)
+
+	return n, err
+}
+
 func (s *Store) ListMeasurable(ctx context.Context, before time.Time, maxBytes int64, limit int) ([]store.Instance, error) {
 	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances
-		WHERE run = 'stopped' AND phase = 'stopped' AND hold = '' AND agent_id <> '' AND store_bytes IS NOT NULL AND store_bytes <= ?
+		WHERE run = 'stopped' AND phase = 'stopped' AND hold = '' AND agent_id <> '' AND cow_of = '' AND store_bytes IS NOT NULL AND store_bytes <= ?
 		AND (dead_measured_at IS NULL OR dead_measured_at < ?)
 		ORDER BY COALESCE(dead_measured_at, 0), database_id LIMIT ?`, maxBytes, micros(before), limit)
 	if err != nil {

@@ -13,8 +13,20 @@ marquire db rm pr-142                             # or let it expire
 - A branch has its own ID, keys and backups, and takes queries like any database. It is not replicated, and it never stays running when idle, whatever the source does.
 - It lives 7 days unless you give `-ttl` (5 minutes to 30 days). When its time is up it is deleted like any database (`database.branch_expire` in the activity log). Deleting it earlier is the same as deleting a database.
 - To keep a copy for good, [restore a backup](api.md) instead: that makes an ordinary database.
-- Branches do not count against the plan's number of databases; `max_branches` limits them (2 on `free`, 20 on `pro`). Their storage counts, and making one needs room for about two more copies of the source while it is built.
+- Branches do not count against the plan's number of databases; `max_branches` limits them (2 on `free`, 20 on `pro`). Their storage counts, and making one the usual way needs room for about two more copies of the source while it is built (a copy-on-write branch needs none).
 - A token limited to some databases cannot branch: the copy would be outside what it may reach.
+
+## Copy-on-write branches
+
+With `--branch-cow` (`MARQUIRE_BRANCH_COW=1`) a branch is made by mq-db's own `branch`: **at once, whatever the size of the source**, with no snapshot and no copy. The branch's file holds only what the branch writes; the rest it reads from the source's file. This needs `mq-db branch` on every agent (an older mq-db fails the branch), and it is only used for a source that holds data on one host and is not replicated. Any other source is branched from a snapshot, as above.
+
+Because the branch reads the source's pages, a few things are refused while it lives:
+
+- the source cannot be **compacted** (by hand, or automatically, which skips it), **deleted** or moved to a new mq-db version (the upgrade leaves it and its branches where they are). Delete the branches, or let them expire, first;
+- a branch cannot be **backed up**, **compacted** or branched again, and has no write-ahead log, so it cannot be restored to a point in time. It is scratch data: if you need to keep it, copy out what you want;
+- a branch runs on the same host as its source.
+
+Writes to either stay out of the other. An expired source branch is not deleted before the branches made from it.
 
 ## In CI
 

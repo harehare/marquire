@@ -197,7 +197,8 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 		},
 	},
 	// A branch is a restore of a backup made just now: snapshot the source, build the copy from
-	// the snapshot, then drop the snapshot. The source keeps serving throughout.
+	// the snapshot, then drop the snapshot. The source keeps serving throughout. A branch with no
+	// snapshot (RestoredFromBackup is empty) shares the source's pages instead, and skips both.
 	store.OpBranchDatabase: {
 		Steps: []opStep{
 			{Name: "snapshot",
@@ -205,6 +206,10 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
 					if err != nil {
 						return err
+					}
+
+					if d.RestoredFromBackup == "" {
+						return nil // a copy-on-write branch needs no snapshot
 					}
 
 					n, err := e.Prov.Backup(ctx, d.RestoredFromDatabase, d.RestoredFromBackup)
@@ -220,6 +225,10 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 						return err
 					}
 
+					if d.RestoredFromBackup == "" {
+						return nil
+					}
+
 					return e.Prov.DeleteBackup(ctx, d.RestoredFromDatabase, d.RestoredFromBackup)
 				}},
 			{Name: "copy",
@@ -227,6 +236,11 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
 					if err != nil {
 						return err
+					}
+
+					if d.RestoredFromBackup == "" {
+						// Made at once, sharing the source's pages; no copy of the data.
+						return e.Prov.Branch(ctx, spec(d), d.RestoredFromDatabase)
 					}
 
 					return e.Prov.Restore(ctx, spec(d), d.RestoredFromDatabase, d.RestoredFromBackup, "")

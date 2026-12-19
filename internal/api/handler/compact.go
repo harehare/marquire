@@ -45,6 +45,16 @@ func (s *Server) CompactDatabase(ctx context.Context, req gen.CompactDatabaseReq
 			return operationResult{}, errConflict("the database is being moved or compacted")
 		}
 
+		if in.CowOf != "" {
+			return operationResult{}, errConflict("this database is a copy-on-write branch and shares pages with its source; it cannot be compacted")
+		}
+
+		if n, err := tx.CountCowBranches(ctx, d.ID); err != nil {
+			return operationResult{}, err
+		} else if n > 0 {
+			return operationResult{}, errConflict("the database has branches that read its pages; compacting would break them. Delete them or let them expire first")
+		}
+
 		org, err := tx.GetOrg(ctx, p.OrgID)
 		if err != nil {
 			return operationResult{}, err

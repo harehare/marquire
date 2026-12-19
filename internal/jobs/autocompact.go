@@ -157,8 +157,12 @@ func (s *Scheduler) compactOne(ctx context.Context, in store.Instance, dead int6
 		}
 
 		cur, err := tx.GetInstance(ctx, d.ID)
-		if err != nil || cur.Run != store.RunStopped || cur.Hold != "" || cur.MoveTo != "" {
-			return nil // woken, held or moving since it was measured
+		if err != nil || cur.Run != store.RunStopped || cur.Hold != "" || cur.MoveTo != "" || cur.CowOf != "" {
+			return nil // woken, held or moving since it was measured, or a branch that shares pages
+		}
+
+		if n, err := tx.CountCowBranches(ctx, d.ID); err != nil || n > 0 {
+			return err // branches read its pages: a compaction would break them
 		}
 
 		org, err := tx.GetOrg(ctx, d.OrgID)

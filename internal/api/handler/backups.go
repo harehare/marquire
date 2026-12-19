@@ -81,6 +81,10 @@ func (s *Server) CreateBackup(ctx context.Context, req gen.CreateBackupRequestOb
 			return operationResult{}, errConflict("database is being deleted")
 		}
 
+		if in, err := tx.GetInstance(ctx, d.ID); err == nil && in.CowOf != "" {
+			return operationResult{}, errConflict("this database is a copy-on-write branch, which shares pages with its source and cannot be backed up")
+		}
+
 		org, err := tx.GetOrg(ctx, p.OrgID)
 		if err != nil {
 			return operationResult{}, err

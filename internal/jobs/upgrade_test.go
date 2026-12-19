@@ -128,3 +128,27 @@ func TestUpgradeDoesNothingWithoutATarget(t *testing.T) {
 		t.Fatalf("%d %v", n, err)
 	}
 }
+
+// A new mq-db may migrate a store as it opens it, which would break a branch that shares its
+// pages: a database with such branches, and the branches, stay on their version.
+func TestUpgradeLeavesADatabaseWithCopyOnWriteBranchesAlone(t *testing.T) {
+	e := newEnv(t)
+	base := e.activeAt("base", "0.5.0", store.RunStopped)
+	branch := e.activeAt("branch", "0.5.0", store.RunStopped)
+	other := e.activeAt("other", "0.5.0", store.RunStopped)
+	must(t, e.st.SetInstanceCow(ctx, branch.ID, base.ID))
+
+	if n, err := e.upgrader("0.5.1").Upgrade(ctx); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+
+	for name, d := range map[string]store.Database{"base": base, "branch": branch} {
+		if got := e.db(d); got.MqdbVersion != "0.5.0" {
+			t.Fatalf("%s was upgraded: %+v", name, got)
+		}
+	}
+
+	if got := e.db(other); got.MqdbVersion != "0.5.1" {
+		t.Fatalf("other: %+v", got)
+	}
+}

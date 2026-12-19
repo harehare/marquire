@@ -156,6 +156,7 @@ func serve(args []string) error {
 	fs.StringVar(&s.ProvisionerURL, "provisioner", s.ProvisionerURL, "agent: (default) runs mq-db; fake:<dir> is a stand-in, chosen unasked only for a local run without mq-db")
 	fs.StringVar(&s.MqdbBin, "mqdb-bin", s.MqdbBin, "path to the mq-db executable (default: mq-db on PATH)")
 	fs.DurationVar(&s.IdleAfter, "idle-after", s.IdleAfter, "scale a database to zero after this long without queries (default 5m)")
+	fs.BoolVar(&s.BranchCOW, "branch-cow", s.BranchCOW, "make branches with mq-db's copy-on-write branch (at once, whatever the size) where the source allows it; every agent's mq-db must have `mq-db branch`")
 	fs.BoolVar(&s.AutoUpgrade, "auto-upgrade", s.AutoUpgrade, "move databases to the mq-db version new ones get: at once if scaled to zero, in the organization's maintenance window if running")
 	fs.BoolVar(&s.NoAgent, "no-agent", s.NoAgent, "do not run an agent in this process; start `marquire agent` elsewhere")
 	fs.StringVar(&s.TLSDomain, "tls-domain", s.TLSDomain, "also serve this name on ports 443 and 80, with a certificate from Let's Encrypt (accepting its terms)")

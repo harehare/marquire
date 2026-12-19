@@ -21,7 +21,7 @@ A database runs the mq-db version it was created with (`mqdb_version`). To move 
 
 - a database that is **scaled to zero** is changed at once. It starts on the new version the next time something queries it, so nobody notices;
 - a database that is **running** is restarted (queries in that moment fail and can be retried) only inside its organization's maintenance window (`PUT /v1/orgs/{id}/maintenance-window`, or the organization's settings in the console), at most three per pass, and only if it has a window. An organization without one is never restarted for this: its databases move when they next scale to zero. An always-on database in such an organization stays where it is until someone changes its `mqdb_version`;
-- it only moves forward, skips databases that are being changed and branches, and records `database.upgrade` in the activity log.
+- it only moves forward, skips databases that are being changed, branches, and databases with copy-on-write branches (a new mq-db may rewrite a store as it opens it, which would break them), and records `database.upgrade` in the activity log.
 
 Without the flag nothing moves by itself: change a database's `mqdb_version` with `PATCH /v1/databases/{id}`.
 

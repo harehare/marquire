@@ -240,6 +240,20 @@ func (p *Provisioner) Compact(ctx context.Context, dbID ids.DatabaseID, backupID
 		return 0, "", errors.New("no agent has picked up the instance yet")
 	}
 
+	// Branches made since the request read this store's pages, which a compaction replaces. (Once
+	// held, none are made: a branch is not shared from a held database.)
+	if in.Hold == "" {
+		if in.CowOf != "" {
+			return 0, "", fmt.Errorf("database %s is a copy-on-write branch: %w", dbID, provision.ErrPermanent)
+		}
+
+		if n, err := p.Store.CountCowBranches(ctx, dbID); err != nil {
+			return 0, "", err
+		} else if n > 0 {
+			return 0, "", fmt.Errorf("database %s has %d branches that read its pages: %w", dbID, n, provision.ErrPermanent)
+		}
+	}
+
 	switch err := p.Store.HoldInstance(ctx, dbID, holdCompact, p.Now()); {
 	case errors.Is(err, store.ErrHeld):
 		return 0, "", fmt.Errorf("database %s is held for another reason: %w", dbID, provision.ErrPermanent)
@@ -299,6 +313,35 @@ func (p *Provisioner) Restore(ctx context.Context, s provision.Spec, srcDB ids.D
 	}
 
 	return nil
+}
+
+func (p *Provisioner) Branch(ctx context.Context, s provision.Spec, srcDB ids.DatabaseID) error {
+	src, err := p.Store.GetInstance(ctx, srcDB)
+	if err != nil {
+		return err
+	}
+
+	if src.AgentID == "" {
+		return fmt.Errorf("database %s has no data on any host to branch from: %w", srcDB, provision.ErrPermanent)
+	}
+
+	if src.CowOf != "" {
+		return fmt.Errorf("database %s is itself a branch that shares pages: %w", srcDB, provision.ErrPermanent)
+	}
+	// The key of the op is the branch's id, so a retry is the same op and is idempotent.
+	if _, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceBranch, AgentID: src.AgentID, DatabaseID: s.ID, SourceDatabaseID: srcDB, BackupID: "branch", MqdbVersion: s.MqdbVersion}); err != nil {
+		return err
+	}
+
+	if err := p.Ensure(ctx, s); err != nil {
+		return err
+	}
+	// The branch reads the pages of srcDB's file: it can only run where that file is.
+	if err := p.Store.ClaimInstance(ctx, s.ID, src.AgentID); err != nil {
+		return fmt.Errorf("the branch must run on agent %s, which holds its base: %w", src.AgentID, err)
+	}
+
+	return p.Store.SetInstanceCow(ctx, s.ID, srcDB)
 }
 
 func (p *Provisioner) DeleteBackup(ctx context.Context, dbID ids.DatabaseID, backupID string) error {

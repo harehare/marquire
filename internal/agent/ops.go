@@ -138,7 +138,14 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 		return failed("the database is still being rebuilt on agent %s", a.ID)
 	}
 
+	// A copy-on-write branch has pages in its base and no log: none of these can be done to it.
+	if (op.Kind == store.InstanceBackup || op.Kind == store.InstanceCompact || op.Kind == store.InstanceMeasure) && a.cowBase(op.DatabaseID) != "" {
+		return rejected("the database is a branch that shares pages with another; it cannot be %s", map[store.InstanceOpKind]string{store.InstanceBackup: "backed up", store.InstanceCompact: "compacted", store.InstanceMeasure: "measured"}[op.Kind])
+	}
+
 	switch op.Kind {
+	case store.InstanceBranch:
+		return a.branch(ctx, bin, op)
 	case store.InstanceBackup:
 		return a.backup(ctx, bin, op)
 	case store.InstanceRestore:
