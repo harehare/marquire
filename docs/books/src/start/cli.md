@@ -6,6 +6,11 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | --- | --- |
 | `signup`, `login`, `logout`, `whoami` | Your account |
 | `db ls \| create <name> \| rm <db>` | Databases |
+| `db branch <db> <name> [-ttl 72h]` | A copy that deletes itself: [branches](../guides/branches.md) |
+| `db detach <branch>` | Keep a branch that shares its source's pages: it becomes a database of its own |
+| `db diff <before> <after>` | Which documents differ between two databases, by the hash of their blocks. For a branch: the database it was made from, then the branch. It reads both with a query each, and sees documents only |
+| `db compact <db>` | Reclaim the dead space in the store. The database is stopped meanwhile: [operating](../reference/operating.md#dead-space) |
+| `db wake <db> [-wait]` | Start a database that is scaled to zero. With `-wait`, show its phase until it serves queries |
 | `query <db> "SELECT ..."` | Run SQL (`-f file`, or `-f -` for stdin) |
 | `upload <db> <dir\|file>...` | Upload Markdown files |
 | `import <db> <archive>` | Import a `.zip` or `.tar.gz` of Markdown |

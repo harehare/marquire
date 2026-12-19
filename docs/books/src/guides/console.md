@@ -4,7 +4,7 @@ The console is served at the same address as the API. The top bar shows where yo
 
 ## Databases
 
-The first screen shows totals for the organization, a card for each database, queries per day, recent activity and a `curl` command to connect with. Create a database with the field at the top right.
+The first screen shows totals for the organization, a card for each database, queries per day, recent activity and a `curl` command to connect with. Create a database with the field at the top right. Each card says how the database is serving now: **Running**, **Starting**, **Scaled to zero** (the next query starts it) or **Compacting** (stopped until that is done, queries get 503), and, once it has been measured, how much a compaction would reclaim.
 
 ## One database
 
@@ -15,7 +15,7 @@ The first screen shows totals for the organization, a card for each database, qu
 | Search | Full-text search of what the documents say, best match first. Turn on **Markdown** to read the matches as one text, grouped by document, and copy or download it |
 | Documents | Upload, filter by path, title or `#tag`, preview and delete |
 | Connect | Commands and code for this database |
-| Backups | Create, restore into a new database, download |
+| Backups | Create, restore into a new database, download. Also **Branch** (a copy that deletes itself), and **Compact** (reclaim dead space) or, for a branch that shares its source's pages, **Make standalone** |
 
 The preview shows the blocks mq-db parsed, as plain text. mq-db does not keep the Markdown source, so keep your own copy of the files.
 
@@ -25,4 +25,4 @@ The console reads your data through the same gateway as the API, so its requests
 
 ## Settings
 
-Account (password, sessions, connected applications, multi-factor authentication with a QR code), API tokens, and the organization's members and invitations.
+Account (password, sessions, connected applications, multi-factor authentication with a QR code), API tokens, and the organization's members and invitations. The organization's page also has the maintenance window, with the choice to let the service [compact databases automatically](../reference/operating.md#automatic-compaction) inside it.

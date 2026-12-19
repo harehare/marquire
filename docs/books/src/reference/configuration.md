@@ -12,6 +12,7 @@ Every setting is a flag or an environment variable.
 | `--mqdb-bin` / `MARQUIRE_MQDB_BIN` | `mq-db` on `PATH` | The mq-db the agent runs. Its version is the default for new databases |
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |
 | `--auto-upgrade` / `MARQUIRE_AUTO_UPGRADE=1` | off | Move databases to the mq-db version new ones get (`MARQUIRE_MQDB_VERSION`, or the agent's), without anyone having to change them. See [upgrading mq-db](operating.md#upgrading-mq-db) |
+| `--branch-cow` / `MARQUIRE_BRANCH_COW=1` | off | Make [branches](../guides/branches.md#copy-on-write-branches) with mq-db's `branch` command: at once, whatever the size, where the source allows it. Every agent's mq-db must have that command (an older one fails the branch) |
 | `--no-agent` / `MARQUIRE_NO_AGENT=1` | agent runs in-process | Leave the work to a `marquire agent` on another host |
 | `--agent-cert-any-name` / `MARQUIRE_AGENT_CERT_ANY_NAME=1` | off | With mutual TLS, accept an agent certificate whose name is not the agent's `-id`. Any agent can then speak for another |
 | `--data-ca` / `MARQUIRE_DATA_CA` | system CAs | CA that issued the certificates of databases on other hosts |

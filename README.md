@@ -94,6 +94,9 @@ marquire query docs "SELECT path FROM documents LIMIT 10"
 marquire token create -name ci -scope db:read -db docs -days 30
 marquire session ls                           # where you are signed in; rm <id> | rm-others to sign out
 marquire backup create docs
+marquire db branch docs pr-142 -ttl 72h     # a copy that deletes itself; db detach <branch> keeps it
+marquire db diff docs pr-142                 # which documents the branch changed
+marquire db compact docs                     # reclaim dead space (stops the database while it runs)
 marquire backup download docs <backup-id>   # a gzipped copy that mq-db restore reads
 marquire invite create teammate@example.com -role member   # they accept with: marquire invite accept <token>
 marquire password reset -url http://127.0.0.1:62735 -email me@example.com
