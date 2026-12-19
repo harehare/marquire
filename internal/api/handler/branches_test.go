@@ -172,3 +172,72 @@ func TestACopyOnWriteBranchTakesNoSnapshotAndProtectsItsSource(t *testing.T) {
 		t.Fatalf("a replicated source was branched by sharing pages: %+v", d2)
 	}
 }
+
+func TestDetachABranchThatSharesPages(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	u := e.verifiedUser("a@example.com")
+	hdr := func() []string { return []string{"Idempotency-Key", key()} }
+	now := e.now()
+
+	mk := func(name string, branchOf ids.DatabaseID) store.Database {
+		var d store.Database
+		if branchOf == "" {
+			d = activeDB(t, e, u.OrgID, name)
+		} else {
+			exp := now.Add(time.Hour)
+			d = store.Database{ID: ids.NewDatabaseID(), OrgID: u.OrgID, Name: name, MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, BranchedFrom: branchOf, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
+			if err := e.store.CreateDatabase(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := e.store.PutInstance(ctx, store.Instance{DatabaseID: d.ID, OrgID: u.OrgID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: store.RunStopped, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := e.store.ClaimInstance(ctx, d.ID, "a1"); err != nil {
+			t.Fatal(err)
+		}
+
+		return d
+	}
+	src := mk("docs", "")
+	br := mk("pr-1", src.ID)
+
+	// Not a branch that shares pages: nothing to detach.
+	problem(t, e.do("POST", "/databases/"+string(br.ID)+"/detach", u.Token, nil, hdr()...), 409, "conflict")
+	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/detach", u.Token, nil, hdr()...), 409, "conflict")
+
+	if err := e.store.SetInstanceCow(ctx, br.ID, src.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The list says it shares pages.
+	var l gen.DatabaseList
+	e.do("GET", "/databases", u.Token, nil).decode(t, &l)
+
+	for _, d := range l.Items {
+		if d.Id == string(br.ID) && (d.Branch == nil || d.Branch.SharesPages == nil || !*d.Branch.SharesPages) {
+			t.Fatalf("the list does not say it shares pages: %+v", d.Branch)
+		}
+	}
+
+	r := e.do("POST", "/databases/"+string(br.ID)+"/detach", u.Token, nil, hdr()...)
+	if r.Status != 202 {
+		t.Fatalf("detach: %d %s", r.Status, r.Body)
+	}
+	var op gen.Operation
+	r.decode(t, &op)
+
+	if op.Type != gen.DetachDatabase {
+		t.Fatalf("operation: %+v", op)
+	}
+
+	bs, _, _ := e.store.ListBackups(ctx, u.OrgID, br.ID, store.Page{Size: 10})
+	if len(bs) != 1 || bs[0].Kind != store.BackupCompact || bs[0].State != store.BackupPending {
+		t.Fatalf("backup: %+v", bs)
+	}
+	// Busy now: not twice.
+	problem(t, e.do("POST", "/databases/"+string(br.ID)+"/detach", u.Token, nil, hdr()...), 409, "conflict")
+}

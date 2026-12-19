@@ -54,6 +54,7 @@ const (
 	AuditDatabaseRestore            AuditAction = "database.restore"
 	AuditDatabaseBranch             AuditAction = "database.branch"
 	AuditDatabaseCompact            AuditAction = "database.compact"
+	AuditDatabaseDetach             AuditAction = "database.detach"
 	AuditDatabaseBranchExpire       AuditAction = "database.branch_expire"
 	AuditDatabaseUpgrade            AuditAction = "database.upgrade"
 	AuditDatabaseRotateKey          AuditAction = "database.rotate_key"

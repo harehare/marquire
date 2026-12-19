@@ -42,8 +42,9 @@ func toDatabase(d store.Database) gen.Database {
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.BranchedFrom != "" && d.ExpiresAt != nil {
 		out.Branch = &struct {
-			DatabaseId gen.Uuid  `json:"database_id"`
-			ExpireTime time.Time `json:"expire_time"`
+			DatabaseId  gen.Uuid  `json:"database_id"`
+			ExpireTime  time.Time `json:"expire_time"`
+			SharesPages *bool     `json:"shares_pages,omitempty"`
 		}{DatabaseId: string(d.BranchedFrom), ExpireTime: *d.ExpiresAt}
 	} else if d.RestoredFromBackup != "" {
 		out.RestoredFrom = &struct {
@@ -380,6 +381,10 @@ func setServing(g *gen.Database, in store.Instance) {
 		state = gen.DatabaseServingStateStarting
 	case in.Run != store.RunStopped:
 		return // being removed
+	}
+	if in.CowOf != "" && g.Branch != nil {
+		shares := true
+		g.Branch.SharesPages = &shares
 	}
 	g.Serving = &struct {
 		ReclaimableBytes        *int64                   `json:"reclaimable_bytes,omitempty"`

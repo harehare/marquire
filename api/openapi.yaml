@@ -767,6 +767,26 @@ paths:
       responses:
         '202': {$ref: '#/components/responses/OperationAccepted'}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/detach:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: detachDatabase
+      tags: [databases]
+      summary: Make a branch that shares its source's pages a database of its own
+      description: |
+        A branch made at once (see `POST /databases/{id}/branches`) reads most of its pages from its
+        source's file. This rewrites its store so it holds every page it uses, gives it a write-ahead
+        log and a base backup (kind `compact`), and makes it an ordinary database: it stops expiring and
+        counts against `max_databases`, not `max_branches`. After it, the source can be compacted or
+        deleted without regard to this branch.
+
+        **The branch is stopped while this runs**, like a compaction, and answers `503` with
+        `Retry-After`. The operation is `detach_database`. Requires `db:admin`. It refuses a database that
+        is not such a branch, is busy, or would not fit the plan's databases, backups or storage.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
   /orgs/{id}/maintenance-window:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1558,6 +1578,7 @@ components:
           properties:
             database_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The database it was copied from'}
             expire_time: {type: string, format: date-time, description: 'When the branch is deleted'}
+            shares_pages: {type: boolean, description: 'True for a branch made at once, which reads most of its pages from its source until `POST /databases/{id}/detach`. Then it cannot be backed up or compacted, and its source cannot be compacted or deleted. Given by the list and GET of a database'}
         serving:
           type: object
           description: 'Whether queries are served now. Absent while the database is being created or deleted'
@@ -1665,7 +1686,7 @@ components:
       required: [id, type, target, state, attempt, create_time]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
-        type: {type: string, enum: [create_database, update_database, delete_database, create_backup, restore_database, branch_database, compact_database, delete_backup]}
+        type: {type: string, enum: [create_database, update_database, delete_database, create_backup, restore_database, branch_database, compact_database, detach_database, delete_backup]}
         target: {type: string, description: 'What the operation acts on: databases/{id}'}
         resource: {type: string, description: 'What the operation creates: databases/{id} or backups/{id}'}
         state: {type: string, enum: [pending, running, succeeded, failed, cancelled]}

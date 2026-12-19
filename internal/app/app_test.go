@@ -1963,9 +1963,39 @@ func TestRealMqdbCopyOnWriteBranch(t *testing.T) {
 		t.Logf("branch of a branch: %d", code)
 	}
 
-	// With the branch gone, the source can be deleted.
-	code, del := callKey(t, a, "DELETE", "/databases/"+br, tok, "k-delete-0002", nil)
-	if code != 202 || waitOp(t, a, tok, del)["state"] != "succeeded" {
-		t.Fatalf("delete the branch: %d %v", code, del)
+	// Made standalone, the branch owns its pages, has a log and a backup, and keeps its data. The
+	// source is then free to be compacted.
+	code, dop := callKey(t, a, "POST", "/databases/"+br+"/detach", tok, "k-detach-0001", nil)
+	if code != 202 || waitOp(t, a, tok, dop)["state"] != "succeeded" {
+		t.Fatalf("detach: %d %v", code, dop)
+	}
+
+	if d, _ := a.Store.GetDatabase(context.Background(), ids.OrgID(orgOf(t, a, tok)), ids.DatabaseID(br)); d.BranchedFrom != "" || d.ExpiresAt != nil {
+		t.Fatalf("still a branch: %+v", d)
+	}
+
+	if in, _ := a.Store.GetInstance(context.Background(), ids.DatabaseID(br)); in.CowOf != "" {
+		t.Fatalf("still sharing pages: %+v", in)
+	}
+
+	if _, err := os.Stat(brStore + ".wal"); err != nil {
+		t.Fatalf("no log after detaching: %v", err)
+	}
+
+	if b := sql(br, "SELECT count(*) AS c FROM notes"); !strings.Contains(b, `"c":2`) {
+		t.Fatalf("the branch lost its data: %s", b)
+	}
+	// What was written before is in the base backup the detach took: restoring it brings it back.
+	bks, _, _ := a.Store.ListBackups(context.Background(), ids.OrgID(orgOf(t, a, tok)), ids.DatabaseID(br), store.Page{Size: 10})
+	if len(bks) != 1 || bks[0].State != store.BackupAvailable {
+		t.Fatalf("backups of the detached branch: %+v", bks)
+	}
+
+	if code, cop := callKey(t, a, "POST", "/databases/"+src+"/compact", tok, "k-compact-0002", nil); code != 202 || waitOp(t, a, tok, cop)["state"] != "succeeded" {
+		t.Fatalf("compact the source after its branch was detached: %d %v", code, cop)
+	}
+
+	if b := sql(br, "SELECT count(*) AS c FROM notes"); !strings.Contains(b, `"c":2`) {
+		t.Fatalf("compacting the source broke the detached branch: %s", b)
 	}
 }

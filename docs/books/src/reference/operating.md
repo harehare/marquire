@@ -43,7 +43,8 @@ Things to know:
 
 - It needs free disk space about the size of the store while it runs.
 - It refuses a database that is not active, that is being moved or compacted, or that already has as many backups as the plan allows (delete one first).
-- If it fails after the vacuum but before the new backup is taken, the hold is lifted anyway and the operation reports the failure. Take a backup (`marquire backup`) at once: until then, writes since the vacuum are not covered by any backup.
+- If it fails after the vacuum but before the new backup is taken, the hold is lifted anyway (the database serves again) and the operation reports the failure, and **a new backup is queued at once** so the new log is covered (kind `compact`, in the activity log as `database.compact` by `system`). If the backup was in fact taken and only its record was lost, that backup is recorded instead. The same is done when making a branch standalone fails.
+- When a compaction or a detach ends, the organization's owners and admins are mailed how it went (and webhooks get the usual `operation.succeeded` or `operation.failed`).
 
 ### Automatic compaction
 

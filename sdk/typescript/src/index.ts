@@ -373,6 +373,12 @@ export class Marquire {
     await this.wait(op.id);
   }
 
+  /** Makes a branch that shares its source's pages a database of its own, and waits. It is stopped meanwhile and no longer expires. Needs db:admin. */
+  async detach(dbId: string): Promise<void> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/detach`, undefined, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
   /** Starts a database that is scaled to zero, so the next query does not wait for it. It is not a query. */
   async wake(dbId: string): Promise<"running" | "starting"> {
     return (await this.request<{ state: "running" | "starting" }>("POST", `/v1/databases/${dbId}/wake`)).data.state;

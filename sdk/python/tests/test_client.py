@@ -95,6 +95,14 @@ class ClientTest(unittest.TestCase):
         self.c.wake_and_wait("d", seen.append)
         self.assertEqual(seen, ["stopped", "starting", "running"])
 
+    def test_detach_waits_for_the_operation(self):
+        Fake.script = {
+            ("POST", "/v1/databases/b/detach"): [(202, {"id": "op2", "state": "pending"}, {})],
+            ("GET", "/v1/operations/op2"): [(200, {"id": "op2", "state": "succeeded"}, {})],
+        }
+        self.c.detach("b")
+        self.assertEqual(Fake.calls[0][:2], ("POST", "/v1/databases/b/detach"))
+
     def test_compact_waits_for_the_operation(self):
         Fake.script = {
             ("POST", "/v1/databases/d/compact"): [(202, {"id": "op1", "state": "pending"}, {})],

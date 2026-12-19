@@ -217,6 +217,20 @@ func (f *Fake) Branch(ctx context.Context, s Spec, srcDB ids.DatabaseID) error {
 	return writeAtomic(filepath.Join(dir, "spec.json"), b)
 }
 
+// Detach stands for making a branch standalone: the mark goes, and a backup is taken.
+func (f *Fake) Detach(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, string, error) {
+	if err := f.enter("Detach"); err != nil {
+		return 0, "", err
+	}
+
+	if err := os.Remove(filepath.Join(f.root, string(dbID), "branched-from")); err != nil {
+		return 0, "", fmt.Errorf("database %s is not a branch: %w", dbID, ErrPermanent)
+	}
+	n, err := f.Backup(ctx, dbID, backupID)
+
+	return n, "fake detach", err
+}
+
 // BranchedFrom returns the database a copy-on-write branch was made from, or "".
 func (f *Fake) BranchedFrom(id ids.DatabaseID) ids.DatabaseID {
 	b, _ := os.ReadFile(filepath.Join(f.root, string(id), "branched-from"))

@@ -735,6 +735,44 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("a missing instance: %v", err)
 			}
 		},
+		"database: a branch is promoted to a database that does not expire, once": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "ppp")
+			src := newDatabase(t, s, o.ID, "src", base)
+			exp := base.Add(time.Hour)
+			br := store.Database{ID: ids.NewDatabaseID(), OrgID: o.ID, Name: "br", MqdbVersion: "0.4.2", State: store.DatabaseActive, Version: 1, Generation: 1, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: base, UpdatedAt: base}
+			if err := s.CreateDatabase(ctx, br); err != nil {
+				t.Fatal(err)
+			}
+
+			if n, _ := s.CountBranches(ctx, o.ID); n != 1 {
+				t.Fatalf("branches: %d", n)
+			}
+
+			if err := s.PromoteBranch(ctx, o.ID, br.ID, base); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ := s.GetDatabase(ctx, o.ID, br.ID)
+			if got.BranchedFrom != "" || got.ExpiresAt != nil || got.Version != 2 {
+				t.Fatalf("not promoted: %+v", got)
+			}
+
+			if nb, _ := s.CountBranches(ctx, o.ID); nb != 0 {
+				t.Fatalf("still a branch: %d", nb)
+			}
+
+			if nd, _ := s.CountDatabases(ctx, o.ID); nd != 2 {
+				t.Fatalf("databases: %d", nd)
+			}
+			// Not a branch (any more): nothing to do.
+			if err := s.PromoteBranch(ctx, o.ID, br.ID, base); err != store.ErrNotFound {
+				t.Fatalf("again: %v", err)
+			}
+
+			if err := s.PromoteBranch(ctx, o.ID, src.ID, base); err != store.ErrNotFound {
+				t.Fatalf("a database that never was: %v", err)
+			}
+		},
 		"instance: a held instance is stopped and cannot be woken until it is released": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "hhh")
 			in := mk(t, s, o.ID, 1)

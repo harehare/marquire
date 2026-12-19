@@ -230,6 +230,19 @@ const holdCompact = "compact"
 // compact the store, then takes the new base backup. A failure leaves the hold in place (a retry
 // continues; Release lifts it).
 func (p *Provisioner) Compact(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, string, error) {
+	return p.rewrite(ctx, dbID, backupID, store.InstanceCompact)
+}
+
+// Detach makes a copy-on-write branch standalone the same way: held stopped, its store rewritten
+// by the agent, then a base backup. Once the agent has done it the branch no longer reads its
+// source's pages, so the control plane forgets that it does.
+func (p *Provisioner) Detach(ctx context.Context, dbID ids.DatabaseID, backupID string) (int64, string, error) {
+	return p.rewrite(ctx, dbID, backupID, store.InstanceDetach)
+}
+
+// rewrite is what Compact and Detach share: the store is rewritten while nothing runs, which
+// starts a new log, so a base backup of the result follows.
+func (p *Provisioner) rewrite(ctx context.Context, dbID ids.DatabaseID, backupID string, kind store.InstanceOpKind) (int64, string, error) {
 	in, err := p.Store.GetInstance(ctx, dbID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -243,8 +256,12 @@ func (p *Provisioner) Compact(ctx context.Context, dbID ids.DatabaseID, backupID
 	// Branches made since the request read this store's pages, which a compaction replaces. (Once
 	// held, none are made: a branch is not shared from a held database.)
 	if in.Hold == "" {
-		if in.CowOf != "" {
-			return 0, "", fmt.Errorf("database %s is a copy-on-write branch: %w", dbID, provision.ErrPermanent)
+		if kind == store.InstanceCompact && in.CowOf != "" {
+			return 0, "", fmt.Errorf("database %s is a copy-on-write branch; detach it instead: %w", dbID, provision.ErrPermanent)
+		}
+
+		if kind == store.InstanceDetach && in.CowOf == "" {
+			return 0, "", fmt.Errorf("database %s is not a copy-on-write branch: %w", dbID, provision.ErrPermanent)
 		}
 
 		if n, err := p.Store.CountCowBranches(ctx, dbID); err != nil {
@@ -270,9 +287,15 @@ func (p *Provisioner) Compact(ctx context.Context, dbID ids.DatabaseID, backupID
 		return 0, "", fmt.Errorf("the database has not stopped: %w", err)
 	}
 
-	op, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceCompact, AgentID: in.AgentID, DatabaseID: dbID, BackupID: backupID, MqdbVersion: in.MqdbVersion})
+	op, err := p.runOp(ctx, store.InstanceOp{Kind: kind, AgentID: in.AgentID, DatabaseID: dbID, BackupID: backupID, MqdbVersion: in.MqdbVersion})
 	if err != nil {
 		return 0, "", err
+	}
+
+	if kind == store.InstanceDetach {
+		if err := p.Store.SetInstanceCow(ctx, dbID, ""); err != nil {
+			return 0, "", err
+		}
 	}
 	// The new base is an ordinary backup, so restoring from it works like any other.
 	n, err := p.Backup(ctx, dbID, backupID)

@@ -207,8 +207,10 @@ const (
 	OpRestoreDatabase OperationType = "restore_database"
 	OpBranchDatabase  OperationType = "branch_database"
 	OpCompactDatabase OperationType = "compact_database"
-	OpCreateBackup    OperationType = "create_backup"
-	OpDeleteBackup    OperationType = "delete_backup"
+	// OpDetachDatabase makes a copy-on-write branch a database of its own that does not expire.
+	OpDetachDatabase OperationType = "detach_database"
+	OpCreateBackup   OperationType = "create_backup"
+	OpDeleteBackup   OperationType = "delete_backup"
 )
 
 // SagaPhase is whether an operation is running its steps or undoing them.
@@ -274,6 +276,9 @@ const (
 	InstanceMeasure InstanceOpKind = "measure"
 	// InstanceBranch makes the instance a copy-on-write branch of SourceDatabaseID, on this host.
 	InstanceBranch InstanceOpKind = "branch"
+	// InstanceDetach makes a copy-on-write branch standalone: its store is rewritten with every page
+	// of its own, and given a write-ahead log.
+	InstanceDetach InstanceOpKind = "detach"
 )
 
 // InstanceOpState is where an agent's task stands; rejected means it cannot succeed.
@@ -784,6 +789,9 @@ type Store interface {
 	SetInstanceCow(ctx context.Context, databaseID, base ids.DatabaseID) error
 	// CountCowBranches counts the live copy-on-write branches that read from the database.
 	CountCowBranches(ctx context.Context, base ids.DatabaseID) (int, error)
+	// PromoteBranch makes a branch an ordinary database: it no longer expires or counts as a branch.
+	// ErrNotFound if it is not one.
+	PromoteBranch(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID, at time.Time) error
 	// SetInstanceDead records what a trial vacuum would reclaim.
 	SetInstanceDead(ctx context.Context, databaseID ids.DatabaseID, bytes int64, at time.Time) error
 	// ListMeasurable lists stopped, unheld instances held by an agent whose store is at most maxBytes

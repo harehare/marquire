@@ -403,3 +403,62 @@ func TestBranchingFromAMissingStoreIsRefused(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 }
+
+func TestADetachedBranchHasItsOwnPagesAndALogAndIsABranchNoMore(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	base := r.put("stopped", 1, store.DatabaseConfig{})
+	baseID := string(base.DatabaseID)
+	r.until(baseID, "stopped", phase("stopped"))
+
+	branchID := string(ids.New())
+	r.op("branch", branchID, baseID, "branch")
+
+	if op := r.untilOp("branch", branchID, "branch", "succeeded", "failed", "rejected"); op.State != "succeeded" {
+		t.Fatalf("%+v", op)
+	}
+	dir := filepath.Join(r.dir, branchID)
+
+	r.op("detach", branchID, "", "d1")
+
+	op := r.untilOp("detach", branchID, "d1", "succeeded", "failed", "rejected")
+	if op.State != "succeeded" {
+		t.Fatalf("%+v", op)
+	}
+
+	if exists(filepath.Join(dir, "cow-base")) {
+		t.Fatal("it still says it reads its base's pages")
+	}
+
+	if !exists(filepath.Join(dir, "store.mq-db.wal")) {
+		t.Fatal("it has no log")
+	}
+
+	if b, _ := os.ReadFile(filepath.Join(dir, "store.mq-db")); string(b) != "vacuumed" {
+		t.Fatalf("the store was not rewritten: %q", b)
+	}
+
+	// Asked again after the report was lost, it is done: nothing is vacuumed twice.
+	r.op("detach", branchID, "", "d1-again")
+
+	if got := r.untilOp("detach", branchID, "d1-again", "succeeded", "failed", "rejected"); got.State != "rejected" {
+		t.Fatalf("a database that is not a branch: %+v", got)
+	}
+	// And it can be backed up now.
+	r.op("backup", branchID, "", "b1")
+
+	if got := r.untilOp("backup", branchID, "b1", "succeeded", "failed", "rejected"); got.State != "succeeded" {
+		t.Fatalf("backup of the detached branch: %+v", got)
+	}
+}
+
+func TestADatabaseThatIsNotABranchCannotBeDetached(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	in := r.put("stopped", 1, store.DatabaseConfig{})
+	id := string(in.DatabaseID)
+	r.until(id, "stopped", phase("stopped"))
+	r.op("detach", id, "", "d1")
+
+	if op := r.untilOp("detach", id, "d1", "succeeded", "failed", "rejected"); op.State != "rejected" {
+		t.Fatalf("%+v", op)
+	}
+}

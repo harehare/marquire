@@ -1184,6 +1184,18 @@ func (c *Client) Compact(ctx context.Context, dbID string) error {
 	return c.Wait(ctx, op.ID)
 }
 
+// Detach makes a branch that shares its source's pages a database of its own, and waits. The
+// branch is stopped meanwhile, like a compaction (queries get 503 with a retry hint), and from
+// then on it does not expire.
+func (c *Client) Detach(ctx context.Context, dbID string) error {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/detach", nil, idem(), &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
 // Wake starts a database that is scaled to zero, so that the next query does not wait for it. It
 // returns "running" or "starting".
 func (c *Client) Wake(ctx context.Context, dbID string) (string, error) {

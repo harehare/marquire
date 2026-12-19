@@ -156,6 +156,66 @@ func dropSnapshot(ctx context.Context, e *stepEnv) error {
 	})
 }
 
+// failedRewrite is what a compaction or a detach does when it gives up. The hold is lifted, so the
+// database serves again, and the backup that was to hold its new base is accounted for:
+//
+//   - if the base backup was taken after all (only its record was lost), it is recorded;
+//   - if the store was rewritten but no base backup exists, the new log is covered by nothing, so
+//     a new backup is queued at once. Without it a restore would go back to before the rewrite;
+//   - if nothing was rewritten, the backup is simply marked failed.
+func failedRewrite(kind store.InstanceOpKind) func(ctx context.Context, e *stepEnv) error {
+	return func(ctx context.Context, e *stepEnv) error {
+		if err := e.Prov.Release(ctx, dbID(e.Op)); err != nil {
+			return err
+		}
+		db, bid := dbID(e.Op), backupID(e.Op)
+
+		if bk, err := e.Store.GetOp(ctx, store.InstanceBackup, db, bid); err == nil && bk.State == store.InstanceOpSucceeded {
+			return e.Store.SetBackupStatus(ctx, e.Op.OrgID, bid, store.BackupAvailable, bk.Bytes)
+		}
+
+		if err := e.Store.SetBackupStatus(ctx, e.Op.OrgID, bid, store.BackupFailed, 0); err != nil {
+			return err
+		}
+
+		done, err := e.Store.GetOp(ctx, kind, db, bid)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && done.State != store.InstanceOpSucceeded) {
+			return nil // the store was not rewritten
+		}
+
+		if err != nil {
+			return err
+		}
+
+		return e.Store.Tx(ctx, func(tx store.Store) error {
+			d, err := tx.GetDatabaseAny(ctx, db)
+			if errors.Is(err, store.ErrNotFound) || (err == nil && (d.State != store.DatabaseActive || d.DeletedAt != nil)) {
+				return nil // it is going away: nothing to protect
+			}
+
+			if err != nil {
+				return err
+			}
+			now := e.Now()
+			b := store.Backup{ID: ids.New(), OrgID: e.Op.OrgID, DatabaseID: db, Kind: store.BackupCompact, State: store.BackupPending, CreatedAt: now}
+
+			if err := tx.CreateBackup(ctx, b); err != nil {
+				return err
+			}
+
+			if err := tx.CreateOperation(ctx, store.Operation{ID: ids.New(), OrgID: e.Op.OrgID, Type: store.OpCreateBackup, Target: db.Resource(), Resource: "backups/" + b.ID,
+				State: store.OperationPending, Step: "queued", CreatedAt: now, UpdatedAt: now, NextRunAt: now}); err != nil {
+				return err
+			}
+
+			_, err = tx.AppendAudit(ctx, store.AuditEvent{At: now, OrgID: e.Op.OrgID, Actor: "system", Action: store.AuditDatabaseCompact, Target: db.Resource(),
+				Detail: "the store was rewritten but its new base backup failed; taking another backup (backups/" + b.ID + ") so the new log is covered"})
+
+			return err
+		})
+	}
+}
+
 // workerOperationPlans holds the steps for each type of operation. Worker.run looks one up by op.Type;
 // whoever creates an operation (the API, the reconciler, the scheduler) need not know them.
 var workerOperationPlans = map[store.OperationType]opPlan{
@@ -289,13 +349,34 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Release(ctx, dbID(e.Op)) }},
 			{Name: "release", Do: func(ctx context.Context, e *stepEnv) error { return e.Prov.Release(ctx, dbID(e.Op)) }},
 		},
-		OnFail: func(ctx context.Context, e *stepEnv) error {
-			if err := e.Prov.Release(ctx, dbID(e.Op)); err != nil {
-				return err
-			}
+		OnFail: failedRewrite(store.InstanceCompact),
+	},
+	// Detaching makes a copy-on-write branch standalone and permanent: the store is rewritten as
+	// compaction does it, then the branch stops expiring and counts as a database of its own.
+	store.OpDetachDatabase: {
+		Steps: []opStep{
+			{Name: "detach",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					n, _, err := e.Prov.Detach(ctx, dbID(e.Op), backupID(e.Op))
+					if err != nil {
+						return err
+					}
 
-			return e.Store.SetBackupStatus(ctx, e.Op.OrgID, backupID(e.Op), store.BackupFailed, 0)
+					return e.Store.SetBackupStatus(ctx, e.Op.OrgID, backupID(e.Op), store.BackupAvailable, n)
+				},
+				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Release(ctx, dbID(e.Op)) }},
+			{Name: "promote",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					err := e.Store.PromoteBranch(ctx, e.Op.OrgID, dbID(e.Op), e.Now())
+					if errors.Is(err, store.ErrNotFound) {
+						return nil // done before, or it is gone
+					}
+
+					return err
+				}},
+			{Name: "release", Do: func(ctx context.Context, e *stepEnv) error { return e.Prov.Release(ctx, dbID(e.Op)) }},
 		},
+		OnFail: failedRewrite(store.InstanceDetach),
 	},
 	store.OpCreateBackup: {
 		Steps: []opStep{

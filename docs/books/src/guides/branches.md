@@ -26,6 +26,8 @@ Because the branch reads the source's pages, a few things are refused while it l
 - a branch cannot be **backed up**, **compacted** or branched again, and has no write-ahead log, so it cannot be restored to a point in time. It is scratch data: if you need to keep it, copy out what you want;
 - a branch runs on the same host as its source.
 
+To keep one, **detach** it: `marquire db detach <branch>` (or `POST /v1/databases/{id}/detach`, or "Make standalone" on its page in the console). Its store is rewritten so it holds every page it uses, it gets a write-ahead log and a base backup, and it becomes an ordinary database: it stops expiring and counts against the plan's databases, not its branches. It is stopped while that runs, like a compaction (queries get 503 with `Retry-After`). After it, the source can be compacted or deleted without regard to the branch.
+
 Writes to either stay out of the other. An expired source branch is not deleted before the branches made from it.
 
 ## In CI

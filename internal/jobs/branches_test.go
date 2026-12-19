@@ -216,3 +216,82 @@ func TestAnExpiredBranchWithBranchesOfItsOwnStaysUntilTheyAreGone(t *testing.T) 
 		t.Fatalf("then mid: %d %v", n, err)
 	}
 }
+
+// cowBranch makes a database that is a branch sharing its source's pages, and its instance as the
+// provisioner would leave it.
+func (e *env) cowBranch(src store.Database, name string, ttl time.Duration) store.Database {
+	e.t.Helper()
+	now := e.clk.Now()
+	exp := now.Add(ttl)
+	d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: name, MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
+		RestoredFromDatabase: src.ID, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
+	must(e.t, e.st.CreateDatabase(ctx, d))
+	e.op("branch_database", d.ID, d.ID.Resource())
+	e.drain(e.worker("w1"))
+	must(e.t, e.st.PutInstance(ctx, store.Instance{DatabaseID: d.ID, OrgID: e.org.ID, MqdbVersion: d.MqdbVersion, Generation: 1, DataKey: "k", Run: store.RunStopped, CreatedAt: now, UpdatedAt: now}))
+	must(e.t, e.st.SetInstanceCow(ctx, d.ID, src.ID))
+
+	return d
+}
+
+func TestDetachingABranchKeepsItAndTakesABackup(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+	br := e.cowBranch(src, "preview", time.Hour)
+
+	b := store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: br.ID, Kind: store.BackupCompact, State: store.BackupPending, CreatedAt: e.clk.Now()}
+	must(t, e.st.CreateBackup(ctx, b))
+	op := e.op("detach_database", br.ID, "backups/"+b.ID)
+	e.drain(e.worker("w1"))
+
+	if got := e.get(op); got.State != "succeeded" {
+		t.Fatalf("operation: %+v", got)
+	}
+
+	got, err := e.st.GetDatabase(ctx, e.org.ID, br.ID)
+	if err != nil || got.BranchedFrom != "" || got.ExpiresAt != nil || got.State != "active" {
+		t.Fatalf("not promoted: %+v %v", got, err)
+	}
+
+	if bk, _ := e.st.GetBackup(ctx, e.org.ID, b.ID); bk.State != store.BackupAvailable {
+		t.Fatalf("backup: %+v", bk)
+	}
+
+	if e.prov.BranchedFrom(br.ID) != "" {
+		t.Fatal("the provisioner still has it sharing pages")
+	}
+	// It does not expire any more.
+	e.clk.Add(48 * time.Hour)
+	sch := jobs.NewScheduler(e.st, e.log)
+	sch.Now = e.clk.Now
+
+	if n, _ := sch.ExpireBranches(ctx); n != 0 {
+		t.Fatalf("a detached branch expired: %d", n)
+	}
+}
+
+func TestAFailedDetachLeavesTheBranchAsItWas(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+	br := e.cowBranch(src, "preview", time.Hour)
+
+	e.prov.Inject("Detach", provision.ErrPermanent)
+	b := store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: br.ID, Kind: store.BackupCompact, State: store.BackupPending, CreatedAt: e.clk.Now()}
+	must(t, e.st.CreateBackup(ctx, b))
+	op := e.op("detach_database", br.ID, "backups/"+b.ID)
+	e.drain(e.worker("w1"))
+
+	if got := e.get(op); got.State != "failed" {
+		t.Fatalf("operation: %+v", got)
+	}
+
+	if got, _ := e.st.GetDatabase(ctx, e.org.ID, br.ID); got.BranchedFrom != src.ID || got.ExpiresAt == nil {
+		t.Fatalf("it was promoted: %+v", got)
+	}
+
+	if bk, _ := e.st.GetBackup(ctx, e.org.ID, b.ID); bk.State != store.BackupFailed {
+		t.Fatalf("backup: %+v", bk)
+	}
+}

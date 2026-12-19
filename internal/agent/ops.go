@@ -146,6 +146,8 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 	switch op.Kind {
 	case store.InstanceBranch:
 		return a.branch(ctx, bin, op)
+	case store.InstanceDetach:
+		return a.detach(ctx, bin, op)
 	case store.InstanceBackup:
 		return a.backup(ctx, bin, op)
 	case store.InstanceRestore:

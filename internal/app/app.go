@@ -753,7 +753,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		host, _ := os.Hostname()
 		for i := 0; i < s.Workers; i++ {
 			w := jobs.NewWorker(st, prov, fmt.Sprintf("%s/%d/%d", host, os.Getpid(), i), log)
-			w.Tel = tel
+			w.Tel, w.Mailer = tel, mailer
 			a.workers = append(a.workers, w)
 		}
 		a.reconciler = jobs.NewReconciler(st, log)

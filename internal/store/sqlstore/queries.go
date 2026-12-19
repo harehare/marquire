@@ -620,6 +620,11 @@ func (s *Store) CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error
 	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL AND branched_from = ''`, orgID)
 }
 
+func (s *Store) PromoteBranch(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID, at time.Time) error {
+	return s.one(ctx, `UPDATE databases SET branched_from = '', expires_at = NULL, version = version + 1, updated_at = ?
+		WHERE id = ? AND org_id = ? AND branched_from <> '' AND deleted_at IS NULL`, micros(at), id, orgID)
+}
+
 func (s *Store) CountBranches(ctx context.Context, orgID ids.OrgID) (int, error) {
 	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL AND branched_from <> ''`, orgID)
 }

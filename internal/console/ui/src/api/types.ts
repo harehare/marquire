@@ -29,7 +29,7 @@ export interface Database {
   mqdb_version: string;
   create_time: string;
   restored_from?: { backup_id: string; database_id: string };
-  branch?: { database_id: string; expire_time: string };
+  branch?: { database_id: string; expire_time: string; shares_pages?: boolean };
   config?: { replicated?: boolean; idle_after_s?: number };
   replicated_time?: string;
   serving?: { state: "running" | "starting" | "stopped" | "compacting"; reclaimable_bytes?: number; reclaimable_measured_time?: string };

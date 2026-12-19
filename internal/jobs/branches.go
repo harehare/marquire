@@ -35,6 +35,10 @@ func (s *Scheduler) ExpireBranches(ctx context.Context) (int, error) {
 			if err != nil {
 				return err
 			}
+			// Being made standalone (or compacted): it is looked at again after.
+			if busy, err := tx.HasActiveOperation(ctx, cur.ID.Resource()); err != nil || busy {
+				return err
+			}
 			// Its own branches read its pages: they go first, and it is looked at again after.
 			if n, err := tx.CountCowBranches(ctx, cur.ID); err != nil || n > 0 {
 				return err

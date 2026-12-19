@@ -61,6 +61,10 @@ type Provisioner interface {
 	// of the result as backupID (returning its size, and a note on what it did). Queries meanwhile are refused, not
 	// queued. Call Release when done, whatever the outcome.
 	Compact(ctx context.Context, dbID ids.DatabaseID, backupID string) (bytes int64, note string, err error)
+	// Detach makes the copy-on-write branch dbID standalone, as Compact does a store: stopped and
+	// held, its store rewritten to own every page and given a log, then a base backup of it as
+	// backupID. Call Release when done, whatever the outcome.
+	Detach(ctx context.Context, dbID ids.DatabaseID, backupID string) (bytes int64, note string, err error)
 	// Release lets a database stopped by Compact be woken again. It stays stopped until the
 	// next query. Releasing one that is not held succeeds.
 	Release(ctx context.Context, dbID ids.DatabaseID) error

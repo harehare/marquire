@@ -170,6 +170,31 @@ function Compact({ d }: { d: Database }) {
   );
 }
 
+// A branch made at once reads most of its pages from its source: until it is detached it cannot be
+// backed up or compacted and it expires. Detaching rewrites its store (it is stopped meanwhile),
+// so it asks twice.
+function Detach({ d }: { d: Database }) {
+  const run = useAction();
+  const [sure, setSure] = useState(false);
+  return (
+    <div>
+      <h2>Make standalone</h2>
+      <div className="card">
+        <p className="muted">{d.name} is a branch that reads most of its pages from its source. That is why it was made at once, and why it cannot be backed up or compacted, and why its source cannot be compacted or deleted while it lives.
+          {" "}Making it standalone copies those pages into it, gives it a backup, and keeps it: it no longer expires, and counts as a database, not a branch. It is stopped while this runs.</p>
+        {!sure
+          ? <button type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Make standalone…</button>
+          : <div className="row">
+              <button type="button" className="primary" onClick={async () => {
+                if (await run(() => api("POST", `/databases/${d.id}/detach`, undefined, idempotencyKey()), "Started. The branch is stopped until it is done.")) setSure(false);
+              }}>Stop {d.name} and make it standalone</button>
+              <button type="button" onClick={() => setSure(false)}>Cancel</button>
+            </div>}
+      </div>
+    </div>
+  );
+}
+
 // The page of one database: a summary above five sections, one at a time. The open one is kept in
 // the address (#documents), so a reload and a link stay on it. Hidden sections keep what was typed.
 function DatabaseView({ id }: { id: string }) {
@@ -246,7 +271,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "search" && <SearchPanel d={d} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
-            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} /><Compact d={d} /><BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
+            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} />{d.branch?.shares_pages ? <Detach d={d} /> : <Compact d={d} />}<BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
           </div>
         ))}
       </div>

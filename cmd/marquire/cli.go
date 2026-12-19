@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | diff <before> <after> | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | detach <branch> | wake <db> [-wait] | diff <before> <after> | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -336,6 +336,19 @@ func dbCmd(args []string) error {
 		fmt.Fprintln(os.Stderr, "compacting; the database is stopped until it is done")
 
 		return c.Compact(ctx, d.ID)
+	case "detach":
+		if len(args) != 2 {
+			return errors.New("usage: marquire db detach <branch>")
+		}
+
+		d, err := c.FindDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		fmt.Fprintln(os.Stderr, "making the branch standalone; it is stopped until that is done")
+
+		return c.Detach(ctx, d.ID)
 	case "wake":
 		fs := newFlags("db wake")
 

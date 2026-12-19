@@ -119,7 +119,13 @@ func (a *Agent) vacuum(ctx context.Context, bin, id, storePath string) (before i
 
 	before = fileSize(storePath)
 
-	if out, err := a.mqdb(ctx, sandbox.Paths{}, bin, a.instDir(id), "vacuum", "--db", storePath); err != nil {
+	// A branch still reads its pages from its base: that is what vacuum copies into the branch.
+	var grant sandbox.Paths
+	if base := a.cowBase(id); base != "" {
+		grant.Read = []string{filepath.Join(a.instDir(base), "store.mq-db")}
+	}
+
+	if out, err := a.mqdb(ctx, grant, bin, a.instDir(id), "vacuum", "--db", storePath); err != nil {
 		return before, fmt.Errorf("mq-db vacuum: %s", out)
 	}
 
@@ -208,4 +214,57 @@ func copyFile(from, to string) error {
 	}
 
 	return out.Close()
+}
+
+// detach makes a copy-on-write branch standalone. mq-db vacuum rewrites it as a store with every
+// page of its own and no base; the branch has no log, so one is started, and the control plane
+// takes the base backup next. The base is only read, and may be running. The steps leave marks so
+// a retry does not repeat them: the vacuum's marker first, then the log, then the branch mark goes.
+func (a *Agent) detach(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
+	failed := func(format string, args ...any) agentapi.OpReport {
+		return agentapi.OpReport{State: store.InstanceOpFailed, Message: fmt.Sprintf(format, args...)}
+	}
+
+	id := op.DatabaseID
+	dir := a.instDir(id)
+	storePath := filepath.Join(dir, "store.mq-db")
+	marker := filepath.Join(dir, "detached-"+op.BackupID)
+
+	if !exists(storePath) {
+		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database"}
+	}
+
+	if a.cowBase(id) == "" && !exists(marker) {
+		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "the database is not a branch that shares pages"}
+	}
+
+	if a.holdsProcess(id) {
+		return failed("mq-db is still running for the database; it has to stop first")
+	}
+	note, err := os.ReadFile(marker)
+
+	if err != nil {
+		before, err := a.vacuum(ctx, bin, id, storePath)
+		if err != nil {
+			return failed("%v", err)
+		}
+		note = []byte(fmt.Sprintf("store %d bytes before, %d after", before, fileSize(storePath)))
+
+		if err := writeFileAtomic(marker, note); err != nil {
+			return failed("%v", err)
+		}
+	}
+	// Standalone now. A log is what point-in-time restore and backups need.
+	if !exists(storePath + ".wal") {
+		if err := a.enableWAL(ctx, bin, dir); err != nil {
+			return failed("cannot start a log for the standalone store: %v", err)
+		}
+	}
+
+	if err := os.Remove(filepath.Join(dir, cowBaseFile)); err != nil && !os.IsNotExist(err) {
+		return failed("%v", err)
+	}
+	a.Log.Info("made a branch standalone", "database", id, "note", string(note))
+
+	return agentapi.OpReport{State: store.InstanceOpSucceeded, Message: string(note)}
 }

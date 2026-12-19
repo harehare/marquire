@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/harehare/marquire/internal/mail"
 	"github.com/harehare/marquire/internal/provision"
 	"github.com/harehare/marquire/internal/store"
 	"github.com/harehare/marquire/internal/supervise"
@@ -41,6 +42,8 @@ type Worker struct {
 	BackoffMax  time.Duration
 	// Super recovers from panics; the zero value is ready to use.
 	Super supervise.Supervisor
+	// Mailer, if set, tells an organization's owners and admins how a compaction or detach ended.
+	Mailer mail.Mailer
 }
 
 func NewWorker(st store.Store, p provision.Provisioner, owner string, log *slog.Logger) *Worker {
@@ -334,6 +337,7 @@ func (w *Worker) finish(ctx context.Context, op store.Operation, state store.Ope
 		a := telemetry.Attrs("type", string(op.Type), "result", string(state))
 		w.Tel.M.OperationsFinished.Add(ctx, 1, a)
 		w.Tel.M.OperationDuration.Record(ctx, w.Now().Sub(op.CreatedAt).Seconds(), a)
+		w.notifyRewrite(ctx, op, state)
 	}
 
 	return err

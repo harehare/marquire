@@ -148,6 +148,11 @@ class Marquire:
         backup, which counts against the database's backups. Needs db:admin."""
         self.wait(self._request("POST", f"/v1/databases/{db_id}/compact", None, {"Idempotency-Key": _key()})[0]["id"])
 
+    def detach(self, db_id: str) -> None:
+        """Makes a branch that shares its source's pages a database of its own, and waits. The branch is
+        stopped meanwhile (queries get 503 with Retry-After) and no longer expires. Needs db:admin."""
+        self.wait(self._request("POST", f"/v1/databases/{db_id}/detach", None, {"Idempotency-Key": _key()})[0]["id"])
+
     def wake(self, db_id: str) -> str:
         """Starts a database that is scaled to zero, so the next query does not wait. Returns "running" or "starting"."""
         return self._request("POST", f"/v1/databases/{db_id}/wake")[0]["state"]
