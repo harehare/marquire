@@ -42,10 +42,14 @@ func toDatabase(d store.Database) gen.Database {
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.BranchedFrom != "" && d.ExpiresAt != nil {
 		out.Branch = &struct {
-			DatabaseId  gen.Uuid  `json:"database_id"`
-			ExpireTime  time.Time `json:"expire_time"`
-			SharesPages *bool     `json:"shares_pages,omitempty"`
+			DatabaseId  gen.Uuid   `json:"database_id"`
+			ExpireTime  time.Time  `json:"expire_time"`
+			FromTime    *time.Time `json:"from_time,omitempty"`
+			SharesPages *bool      `json:"shares_pages,omitempty"`
 		}{DatabaseId: string(d.BranchedFrom), ExpireTime: *d.ExpiresAt}
+		if t, err := time.Parse(time.RFC3339Nano, d.RestoredToTime); err == nil {
+			out.Branch.FromTime = &t
+		}
 	} else if d.RestoredFromBackup != "" {
 		out.RestoredFrom = &struct {
 			BackupId   gen.Uuid   `json:"backup_id"`

@@ -83,6 +83,15 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(out["completed"], 1)
         self.assertEqual(Fake.calls[1][2], {"queries": ["SELECT 1"], "continue_on_error": True})
 
+    def test_branch_from_a_point_in_time_sends_the_time(self):
+        Fake.script = {
+            ("POST", "/v1/databases/d/branches"): [(202, {"id": "op3", "state": "succeeded", "resource": "databases/b"}, {})],
+            ("GET", "/v1/operations/op3"): [(200, {"id": "op3", "state": "succeeded", "resource": "databases/b"}, {})],
+            ("GET", "/v1/databases/b"): [(200, {"id": "b"}, {})],
+        }
+        self.c.branch("d", "then", from_time="2026-01-02T03:04:05Z")
+        self.assertEqual(Fake.calls[0][2], {"name": "then", "from_time": "2026-01-02T03:04:05Z"})
+
     def test_insights_passes_the_options_and_returns_the_items(self):
         Fake.script = {("GET", "/v1/databases/d/insights?sort=count&limit=5"): [(200, {"items": [{"shape": "select ?", "queries": 3}]}, {})]}
         self.assertEqual(self.c.insights("d", sort="count", limit=5)[0]["queries"], 3)

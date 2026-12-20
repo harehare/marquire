@@ -142,6 +142,10 @@ func dropSnapshot(ctx context.Context, e *stepEnv) error {
 		return err
 	}
 
+	if d.RestoredToTime != "" {
+		return nil // made from a backup the person has; it stays
+	}
+
 	return e.Store.Tx(ctx, func(tx store.Store) error {
 		b, err := tx.GetBackup(ctx, e.Op.OrgID, d.RestoredFromBackup)
 		if errors.Is(err, store.ErrNotFound) {
@@ -268,8 +272,8 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 						return err
 					}
 
-					if d.RestoredFromBackup == "" {
-						return nil // a copy-on-write branch needs no snapshot
+					if d.RestoredFromBackup == "" || d.RestoredToTime != "" {
+						return nil // a copy-on-write branch needs no snapshot, nor does one made from a backup at a point in time
 					}
 
 					n, err := e.Prov.Backup(ctx, d.RestoredFromDatabase, d.RestoredFromBackup)
@@ -285,7 +289,7 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 						return err
 					}
 
-					if d.RestoredFromBackup == "" {
+					if d.RestoredFromBackup == "" || d.RestoredToTime != "" {
 						return nil
 					}
 
@@ -303,7 +307,7 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 						return e.Prov.Branch(ctx, spec(d), d.RestoredFromDatabase)
 					}
 
-					return e.Prov.Restore(ctx, spec(d), d.RestoredFromDatabase, d.RestoredFromBackup, "")
+					return e.Prov.Restore(ctx, spec(d), d.RestoredFromDatabase, d.RestoredFromBackup, d.RestoredToTime)
 				},
 				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
 			activate,

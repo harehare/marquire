@@ -241,3 +241,79 @@ func TestDetachABranchThatSharesPages(t *testing.T) {
 	// Busy now: not twice.
 	problem(t, e.do("POST", "/databases/"+string(br.ID)+"/detach", u.Token, nil, hdr()...), 409, "conflict")
 }
+
+// A branch can be made from the database as it was at a time: from the newest backup before it,
+// replayed to it. The backup is the person's, so it is kept and no snapshot is taken.
+func TestBranchFromAPointInTime(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	u := e.verifiedUser("a@example.com")
+	src := activeDB(t, e, u.OrgID, "docs")
+	hdr := func() []string { return []string{"Idempotency-Key", key()} }
+	branch := func(body map[string]any) resp {
+		return e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, body, hdr()...)
+	}
+	start := e.now()
+	at := func(d time.Duration) string { return start.Add(d).Format(time.RFC3339Nano) }
+
+	// No backup yet: there is nothing to rebuild it from.
+	problem(t, branch(map[string]any{"name": "early", "from_time": at(-time.Hour)}), 422, "invalid-request")
+
+	older := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupManual, State: store.BackupAvailable, Bytes: 10, CreatedAt: start.Add(-3 * time.Hour)}
+	newer := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupScheduled, State: store.BackupAvailable, Bytes: 10, CreatedAt: start.Add(-time.Hour)}
+	// Neither a failed backup nor a branch's snapshot is a base to rebuild from.
+	failed := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupManual, State: store.BackupFailed, CreatedAt: start.Add(-30 * time.Minute)}
+	snapshot := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupBranch, State: store.BackupAvailable, CreatedAt: start.Add(-20 * time.Minute)}
+
+	for _, b := range []store.Backup{older, newer, failed, snapshot} {
+		if err := e.store.CreateBackup(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Before the oldest backup, and in the future.
+	problem(t, branch(map[string]any{"name": "toolate", "from_time": at(-4 * time.Hour)}), 422, "invalid-request")
+	problem(t, branch(map[string]any{"name": "future", "from_time": at(2 * time.Hour)}), 422, "invalid-request")
+
+	// Between the two: the older backup is the base.
+	r := branch(map[string]any{"name": "then", "from_time": at(-2 * time.Hour)})
+	if r.Status != 202 {
+		t.Fatalf("branch: %d %s", r.Status, r.Body)
+	}
+	var op gen.Operation
+	r.decode(t, &op)
+
+	got, err := e.store.GetDatabase(ctx, u.OrgID, ids.DatabaseID((*op.Resource)[len("databases/"):]))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.RestoredFromBackup != older.ID || got.BranchedFrom != src.ID || got.ExpiresAt == nil {
+		t.Fatalf("branch = %+v, want it made from backup %s", got, older.ID)
+	}
+
+	if want := start.Add(-2 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"); got.RestoredToTime != want {
+		t.Fatalf("to time = %q, want %q", got.RestoredToTime, want)
+	}
+
+	d, _ := e.getDB(u.Token, string(got.ID))
+	if d.Branch == nil || d.Branch.FromTime == nil || d.Branch.FromTime.Sub(start.Add(-2*time.Hour)).Abs() > time.Second {
+		t.Fatalf("API branch = %+v", d.Branch)
+	}
+
+	// Now: the newest good backup, and still no snapshot made.
+	r = branch(map[string]any{"name": "latest", "from_time": at(0)})
+	if r.Status != 202 {
+		t.Fatalf("branch at now: %d %s", r.Status, r.Body)
+	}
+	r.decode(t, &op)
+	got, _ = e.store.GetDatabase(ctx, u.OrgID, ids.DatabaseID((*op.Resource)[len("databases/"):]))
+
+	if got.RestoredFromBackup != newer.ID {
+		t.Fatalf("made from %s, want the newest good backup %s", got.RestoredFromBackup, newer.ID)
+	}
+
+	if n, _ := e.store.CountBackups(ctx, u.OrgID, src.ID); n != 4 {
+		t.Fatalf("%d backups, want the 4 there were (no snapshot is taken)", n)
+	}
+}

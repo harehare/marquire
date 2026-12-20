@@ -46,7 +46,7 @@ export interface Database {
   id: string; name: string; state: "creating" | "active" | "deleting" | "failed";
   mqdb_version: string; create_time: string; config?: DatabaseConfig;
   /** Set on a branch: the database it was copied from, and when it is deleted. */
-  branch?: { database_id: string; expire_time: string };
+  branch?: { database_id: string; expire_time: string; from_time?: string; shares_pages?: boolean };
 }
 /** One shape of statement a database was asked: its text with literals replaced by ?, and how it fared. */
 export interface Insight {
@@ -366,11 +366,13 @@ export class Marquire {
 
   /**
    * Copies a database into a new one that is deleted after `ttlSeconds` (default 7 days, at most
-   * 30) and waits for it. The source is not changed and keeps serving.
+   * 30) and waits for it. The source is not changed and keeps serving. With `fromTime` it is made
+   * from the database as it was then (the newest backup before it, replayed to it).
    */
-  async branch(dbId: string, name: string, ttlSeconds?: number): Promise<Database> {
+  async branch(dbId: string, name: string, ttlSeconds?: number, fromTime?: Date | string): Promise<Database> {
     const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/branches`,
-      { name, ...(ttlSeconds ? { ttl_seconds: ttlSeconds } : {}) }, { "Idempotency-Key": newKey() });
+      { name, ...(ttlSeconds ? { ttl_seconds: ttlSeconds } : {}),
+        ...(fromTime ? { from_time: typeof fromTime === "string" ? fromTime : fromTime.toISOString() } : {}) }, { "Idempotency-Key": newKey() });
     await this.wait(op.id);
     return this.getDatabase((op.resource ?? "").replace(/^databases\//, ""));
   }

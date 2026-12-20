@@ -295,3 +295,41 @@ func TestAFailedDetachLeavesTheBranchAsItWas(t *testing.T) {
 		t.Fatalf("backup: %+v", bk)
 	}
 }
+
+// A branch from a point in time is a restore of a backup the person has, replayed to the time.
+// That backup is not a snapshot, so it must not be dropped when the branch is ready, nor when it fails.
+func TestABranchFromAPointInTimeKeepsTheBackupItIsMadeFrom(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		e := newEnv(t)
+		src := e.activeDB("docs")
+		b := store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: src.ID, Kind: "manual", State: "pending", CreatedAt: e.clk.Now()}
+		must(t, e.st.CreateBackup(ctx, b))
+		e.op("create_backup", src.ID, "backups/"+b.ID)
+		e.drain(e.worker("w"))
+
+		if fail {
+			e.prov.Inject("Restore", provision.ErrPermanent)
+		}
+		now := e.clk.Now()
+		exp := now.Add(time.Hour)
+		at := now.Add(-time.Minute).UTC().Format("2006-01-02T15:04:05.000Z")
+		d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "then", MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
+			RestoredFromDatabase: src.ID, RestoredFromBackup: b.ID, RestoredToTime: at, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
+		must(t, e.st.CreateDatabase(ctx, d))
+		op := e.op("branch_database", d.ID, d.ID.Resource())
+		e.drain(e.worker("w"))
+
+		want := map[bool]string{false: "succeeded", true: "failed"}[fail]
+		if got := e.get(op); string(got.State) != want {
+			t.Fatalf("fail=%v: operation %+v, want %s", fail, got, want)
+		}
+
+		if got, err := e.st.GetBackup(ctx, e.org.ID, b.ID); err != nil || got.State != store.BackupAvailable {
+			t.Fatalf("fail=%v: the person's backup was %+v, %v", fail, got, err)
+		}
+
+		if !fail && e.prov.RestoredTo(d.ID) != at {
+			t.Fatalf("restored to %q, want %q", e.prov.RestoredTo(d.ID), at)
+		}
+	}
+}

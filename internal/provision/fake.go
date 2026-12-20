@@ -238,6 +238,16 @@ func (f *Fake) BranchedFrom(id ids.DatabaseID) ids.DatabaseID {
 	return ids.DatabaseID(b)
 }
 
+// RestoredTo returns the point in time a database was restored to, or "" for the latest.
+func (f *Fake) RestoredTo(id ids.DatabaseID) string {
+	b, err := os.ReadFile(filepath.Join(f.root, string(id), "restored-to"))
+	if err != nil {
+		return ""
+	}
+
+	return string(b)
+}
+
 // RestoredFrom returns the backup content a database was restored from, or nil.
 func (f *Fake) RestoredFrom(id ids.DatabaseID) []byte {
 	b, err := os.ReadFile(filepath.Join(f.root, string(id), "restored.json"))

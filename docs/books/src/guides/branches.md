@@ -16,6 +16,21 @@ marquire db rm pr-142                             # or let it expire
 - Branches do not count against the plan's number of databases; `max_branches` limits them (2 on `free`, 20 on `pro`). Their storage counts, and making one the usual way needs room for about two more copies of the source while it is built (a copy-on-write branch needs none).
 - A token limited to some databases cannot branch: the copy would be outside what it may reach.
 
+## As of a time
+
+A branch can be made from the database **as it was at a time**: to look at what a document said before a bad upload, to try a change against last week's data, or to take the data out before something was deleted.
+
+```sh
+marquire db branch myproject before-upload -at 90m                    # as it was 90 minutes ago
+marquire db branch myproject before-upload -at 2026-01-02T15:04:05Z   # or at a time (RFC 3339)
+```
+
+- It is made from the newest backup taken at or before the time, and the write-ahead log is replayed up to it, as in a restore to a point in time. A database with no backup before that time cannot be branched as of it (the error says so); a time in the future is refused. Take [scheduled backups](api.md) so there is always one to start from.
+- The time can be no later than the log reaches. If the log stops before it (the host was lost, or a [compaction](../reference/operating.md#dead-space) started a new log after the backup), the branch is as of the last point the log has, not as of the time asked.
+- It is always a full copy, never a copy-on-write branch, so it needs room for the copy (about the backup's size) and takes as long as a restore. The backup it is made from is not changed or removed.
+- Otherwise it is a branch like any other: it expires, counts in `max_branches`, and can be queried, diffed against its source, and deleted.
+- The API takes `from_time` in the body of `POST /v1/databases/{id}/branches`, and `GET /v1/databases/{id}` of the branch has `branch.from_time`. The SDKs take it too (`from_time` in Python, the fourth argument in TypeScript, `BranchAt` in Go), and the console's Branch form has "As of".
+
 ## Copy-on-write branches
 
 With `--branch-cow` (`MARQUIRE_BRANCH_COW=1`) a branch is made by mq-db's own `branch`: **at once, whatever the size of the source**, with no snapshot and no copy. The branch's file holds only what the branch writes; the rest it reads from the source's file. This needs `mq-db branch` on every agent (an older mq-db fails the branch), and it is only used for a source that holds data on one host and is not replicated. Any other source is branched from a snapshot, as above.

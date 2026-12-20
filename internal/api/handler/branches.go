@@ -57,14 +57,50 @@ func (s *Server) BranchDatabase(ctx context.Context, req gen.BranchDatabaseReque
 		if n >= limits.MaxBranches {
 			return operationResult{}, errQuota("branches", limits.MaxBranches)
 		}
-		cow, err := s.cowAllowed(ctx, tx, src)
-		if err != nil {
-			return operationResult{}, err
+		now := s.cfg.Now()
+
+		// From a point in time: the newest backup at or before it, with the log replayed to it.
+		var at *time.Time
+		var from store.Backup
+
+		if b.FromTime != nil {
+			t := b.FromTime.UTC()
+			if t.After(now.Add(time.Minute)) {
+				return operationResult{}, errInvalid("from_time", "must not be in the future")
+			}
+
+			bk, err := backupBefore(ctx, tx, p.OrgID, src.ID, t)
+			if err != nil {
+				return operationResult{}, err
+			}
+
+			if bk == nil {
+				return operationResult{}, errInvalid("from_time", "the database has no backup from before then, so it cannot be rebuilt as it was; ask for a later time")
+			}
+			at, from = &t, *bk
+		}
+
+		cow := false
+
+		if at == nil {
+			if cow, err = s.cowAllowed(ctx, tx, src); err != nil {
+				return operationResult{}, err
+			}
 		}
 
 		var snap store.Backup
 
-		if !cow {
+		if at != nil {
+			// The copy is about the size of the backup, and the backup stays where it is.
+			used, err := tx.StorageUsed(ctx, org.ID)
+			if err != nil {
+				return operationResult{}, err
+			}
+
+			if used+from.Bytes > limits.MaxStorageBytes {
+				return operationResult{}, errStorageFull(limits.MaxStorageBytes)
+			}
+		} else if !cow {
 			// While it is made there is the source, the copy taken from it and the branch: about
 			// two more of the source's size. A source never measured counts as empty.
 			var size int64
@@ -84,7 +120,6 @@ func (s *Server) BranchDatabase(ctx context.Context, req gen.BranchDatabaseReque
 				return operationResult{}, errStorageFull(limits.MaxStorageBytes)
 			}
 		}
-		now := s.cfg.Now()
 
 		ttl := DefaultBranchTTL
 		if b.TtlSeconds != nil {
@@ -92,7 +127,12 @@ func (s *Server) BranchDatabase(ctx context.Context, req gen.BranchDatabaseReque
 		}
 		expires := now.Add(ttl)
 
-		if !cow {
+		toTime := ""
+
+		if at != nil {
+			snap = from // not created here, and not removed when the branch is ready
+			toTime = at.Format("2006-01-02T15:04:05.000Z")
+		} else if !cow {
 			snap = store.Backup{ID: ids.New(), OrgID: p.OrgID, DatabaseID: src.ID, Kind: store.BackupBranch, State: store.BackupPending, CreatedAt: now}
 			if err := tx.CreateBackup(ctx, snap); err != nil {
 				return operationResult{}, err
@@ -103,7 +143,7 @@ func (s *Server) BranchDatabase(ctx context.Context, req gen.BranchDatabaseReque
 		cfg.Replicated, cfg.IdleAfterS = nil, nil
 
 		d := store.Database{ID: ids.NewDatabaseID(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: src.MqdbVersion, State: store.DatabaseCreating, Config: cfg,
-			Version: 1, Generation: 1, RestoredFromDatabase: src.ID, RestoredFromBackup: snap.ID, // empty for a copy-on-write branch
+			Version: 1, Generation: 1, RestoredFromDatabase: src.ID, RestoredFromBackup: snap.ID, RestoredToTime: toTime, // the backup is empty for a copy-on-write branch
 			BranchedFrom: src.ID, ExpiresAt: &expires, CreatedAt: now, UpdatedAt: now}
 		if err := tx.CreateDatabase(ctx, d); err == store.ErrAlreadyExists {
 			return operationResult{}, errConflict(fmt.Sprintf("database %q already exists", b.Name))
@@ -123,6 +163,37 @@ func (s *Server) BranchDatabase(ctx context.Context, req gen.BranchDatabaseReque
 	}
 
 	return gen.BranchDatabase202JSONResponse{OperationAcceptedJSONResponse: accepted(op)}, nil
+}
+
+// backupBefore is the newest backup of a database that is available and was taken at or before t,
+// not counting the snapshots that branches are made from. It is nil if there is none.
+func backupBefore(ctx context.Context, tx store.Store, orgID ids.OrgID, db ids.DatabaseID, t time.Time) (*store.Backup, error) {
+	var after *store.Cursor
+
+	var best *store.Backup
+
+	for {
+		page, next, err := tx.ListBackups(ctx, orgID, db, store.Page{Size: 200, After: after})
+		if err != nil {
+			return nil, err
+		}
+
+		for _, b := range page {
+			if b.Kind == store.BackupBranch || b.State != store.BackupAvailable || b.CreatedAt.After(t) {
+				continue
+			}
+
+			if best == nil || b.CreatedAt.After(best.CreatedAt) {
+				c := b
+				best = &c
+			}
+		}
+
+		if next == nil {
+			return best, nil
+		}
+		after = next
+	}
 }
 
 // cowAllowed says whether a branch of src can share its pages (mq-db's branch) instead of being

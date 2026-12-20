@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | detach <branch> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -254,7 +254,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>")
 	}
 
 	c, err := api()
@@ -307,8 +307,14 @@ func dbCmd(args []string) error {
 		fs := newFlags("db branch")
 
 		ttl := fs.Duration("ttl", 0, "how long the branch lives (5m to 720h; default 168h)")
-		if err := fs.Parse(reorder(args[1:], "ttl")); err != nil || fs.NArg() != 2 {
-			return errors.New("usage: marquire db branch <db> <name> [-ttl 168h]")
+		at := fs.String("at", "", "make it from the database as it was then: a time (2026-01-02T15:04:05Z) or how long ago (90m, 36h)")
+		if err := fs.Parse(reorder(args[1:], "ttl", "at")); err != nil || fs.NArg() != 2 {
+			return errors.New("usage: marquire db branch <db> <name> [-ttl 168h] [-at 2026-01-02T15:04:05Z|90m]")
+		}
+
+		from, err := parseAt(*at, time.Now())
+		if err != nil {
+			return err
 		}
 
 		src, err := c.FindDatabase(ctx, fs.Arg(0))
@@ -316,7 +322,7 @@ func dbCmd(args []string) error {
 			return err
 		}
 
-		nd, err := c.Branch(ctx, src.ID, fs.Arg(1), *ttl)
+		nd, err := c.BranchAt(ctx, src.ID, fs.Arg(1), *ttl, from)
 		if err != nil {
 			return err
 		}
@@ -1420,3 +1426,26 @@ func webhookCmd(args []string) error {
 
 // ms writes a duration given in milliseconds.
 func ms(n int64) string { return (time.Duration(n) * time.Millisecond).String() }
+
+// parseAt reads the -at of db branch: empty is now (the zero time), a duration is that long ago,
+// and anything else is an RFC 3339 time.
+func parseAt(v string, now time.Time) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+
+	if d, err := time.ParseDuration(v); err == nil {
+		if d <= 0 {
+			return time.Time{}, errors.New("-at: a time ago must be positive, such as 90m")
+		}
+
+		return now.Add(-d), nil
+	}
+
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("-at: %q is neither a time such as 2026-01-02T15:04:05Z nor a time ago such as 90m", v)
+	}
+
+	return t, nil
+}
