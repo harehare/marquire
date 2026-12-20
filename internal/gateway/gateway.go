@@ -493,6 +493,17 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgI
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
+
+	// A statement is read for the insights before it is relayed, and noted when it has run.
+	if rt.handle == nil && rt.path == "/sql" {
+		if sql := readStatement(r); sql != "" {
+			began := time.Now()
+			defer func() {
+				g.recordInsight(r.Context(), orgID, t.id, sql, time.Since(began), failed || sw.status >= 400, sw.bytes)
+			}()
+		}
+	}
+
 	if t.cold {
 		w.Header().Set("X-Marquire-Cold-Start", "true")
 	}
@@ -731,6 +742,7 @@ func (g *Gateway) Reap(ctx context.Context, every time.Duration) {
 		if now := g.Now(); now.Sub(lastFlush) >= FlushEvery {
 			lastFlush = now
 			g.prune()
+			g.expireInsights(ctx, now)
 
 			if err := g.Flush(ctx); err != nil {
 				g.Log.WarnContext(ctx, "gateway: flush usage", "error", err)

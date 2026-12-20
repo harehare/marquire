@@ -152,3 +152,53 @@ func usageCases() map[string]func(*testing.T, store.Store) {
 		},
 	}
 }
+
+func insightCases() map[string]func(*testing.T, store.Store) {
+	return map[string]func(*testing.T, store.Store){
+		"insights add up per shape and day, list by the chosen order, and expire": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "ins")
+			other, _ := newOrg(t, s, "ins2")
+			d := newDatabase(t, s, o.ID, "a", base)
+			row := func(day, id string, q, e, total, max int64) store.InsightRow {
+				return store.InsightRow{OrgID: o.ID, DatabaseID: d.ID, Day: day, ShapeID: id, Shape: "select " + id, Queries: q, Errors: e, TotalMS: total, MaxMS: max, BytesOut: q * 10}
+			}
+
+			if err := s.AddInsights(ctx, []store.InsightRow{row("2026-01-01", "slow", 2, 0, 900, 800), row("2026-01-01", "many", 50, 1, 100, 5)}); err != nil {
+				t.Fatal(err)
+			}
+			// The same shape later: counts add, the longest stays the longest.
+			if err := s.AddInsights(ctx, []store.InsightRow{row("2026-01-01", "slow", 1, 1, 100, 100), row("2026-01-02", "slow", 1, 0, 50, 50)}); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := s.ListInsights(ctx, o.ID, d.ID, "2026-01-01", "2026-01-31", store.InsightByTotalTime, 10)
+			if err != nil || len(got) != 2 || got[0].ShapeID != "slow" {
+				t.Fatalf("by time = %+v, %v", got, err)
+			}
+
+			if g := got[0]; g.Queries != 4 || g.Errors != 1 || g.TotalMS != 1050 || g.MaxMS != 800 || g.BytesOut != 40 || g.Shape != "select slow" {
+				t.Fatalf("slow = %+v", g)
+			}
+
+			if got, _ = s.ListInsights(ctx, o.ID, d.ID, "2026-01-01", "2026-01-31", store.InsightByCount, 1); len(got) != 1 || got[0].ShapeID != "many" {
+				t.Fatalf("by count, limit 1 = %+v", got)
+			}
+
+			if got, _ = s.ListInsights(ctx, o.ID, d.ID, "2026-01-02", "2026-01-02", store.InsightByCount, 10); len(got) != 1 || got[0].Queries != 1 {
+				t.Fatalf("one day = %+v", got)
+			}
+			// Another organization sees none of it, even with the database's ID.
+			if got, _ = s.ListInsights(ctx, other.ID, d.ID, "2026-01-01", "2026-01-31", store.InsightByCount, 10); len(got) != 0 {
+				t.Fatalf("other organization = %+v", got)
+			}
+
+			if n, err := s.DeleteInsightsBefore(ctx, "2026-01-02"); err != nil || n != 2 {
+				t.Fatalf("expired %d, %v; want 2", n, err)
+			}
+
+			if got, _ = s.ListInsights(ctx, o.ID, d.ID, "2026-01-01", "2026-01-31", store.InsightByCount, 10); len(got) != 1 {
+				t.Fatalf("after expiry = %+v", got)
+			}
+		},
+	}
+}

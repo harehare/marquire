@@ -213,3 +213,13 @@ test("signing in with a provider: nothing configured", async () => {
   await assert.rejects(c.exchangeOAuthCode("nonsense"), (e: MarquireError) => e.status === 400);
   await assert.rejects(c.unlinkOAuthProvider("github"), (e: MarquireError) => e.status === 404);
 });
+
+test("insights of a database that has been asked nothing is empty, and a bad sort is refused", async () => {
+  const c = new Marquire({ baseUrl: base, pollIntervalMs: 20 });
+  await c.signup("insights@example.com", "a long enough pass");
+  await c.verifyEmail(mailToken("insights@example.com", "Confirm"));
+  const db = await c.createDatabase("ins");
+  assert.deepEqual(await c.insights(db.id, { sort: "count", limit: 5 }), []);
+  // @ts-expect-error not one of the allowed orders
+  await assert.rejects(c.insights(db.id, { sort: "nope" }), MarquireError);
+});

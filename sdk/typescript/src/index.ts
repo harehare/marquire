@@ -48,6 +48,18 @@ export interface Database {
   /** Set on a branch: the database it was copied from, and when it is deleted. */
   branch?: { database_id: string; expire_time: string };
 }
+/** One shape of statement a database was asked: its text with literals replaced by ?, and how it fared. */
+export interface Insight {
+  shape_id: string; shape: string; queries: number; errors: number;
+  total_ms: number; avg_ms: number; max_ms: number; bytes_out: number;
+}
+export interface InsightOptions {
+  /** UTC days, YYYY-MM-DD. Default: the last 7 days. */
+  from?: string; to?: string;
+  sort?: "total_time" | "count" | "max_time" | "errors" | "bytes_out";
+  /** At most 200. Default 50. */
+  limit?: number;
+}
 export interface Member { user_id: string; email: string; role: string; create_time: string }
 export type Role = "owner" | "admin" | "member";
 export interface Invitation {
@@ -382,6 +394,14 @@ export class Marquire {
   /** Starts a database that is scaled to zero, so the next query does not wait for it. It is not a query. */
   async wake(dbId: string): Promise<"running" | "starting"> {
     return (await this.request<{ state: "running" | "starting" }>("POST", `/v1/databases/${dbId}/wake`)).data.state;
+  }
+
+  /** What a database was asked, grouped by the shape of the statement. It does not wake the database. */
+  async insights(dbId: string, o: InsightOptions = {}): Promise<Insight[]> {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(o)) if (v !== undefined) q.set(k, String(v));
+    const qs = q.size > 0 ? `?${q}` : "";
+    return (await this.request<{ items: Insight[] }>("GET", `/v1/databases/${dbId}/insights${qs}`)).data.items;
   }
 
   /** Starts a database and resolves when it serves queries; onProgress gets the instance's phase each time it is asked. */

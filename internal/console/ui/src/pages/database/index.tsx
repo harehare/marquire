@@ -12,13 +12,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { BackupsPanel } from "./backups-panel";
 import { ConnectPanel } from "./connect-panel";
 import { DocumentsPanel } from "./documents-panel";
+import { InsightsPanel } from "./insights-panel";
 import { OverviewPanel } from "./overview-panel";
 import { QueryPanel } from "./query-panel";
 import { SearchPanel } from "./search-panel";
 import { useFlash } from "../../components/flash";
 import { useAction } from "../../lib/hooks";
 
-const TABS = [["overview", "Overview"], ["search", "Search"], ["query", "Query"], ["documents", "Documents"], ["connect", "Connect"], ["backups", "Backups"]] as const;
+const TABS = [["overview", "Overview"], ["search", "Search"], ["query", "Query"], ["insights", "Insights"], ["documents", "Documents"], ["connect", "Connect"], ["backups", "Backups"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 const SAMPLE_DOCS: [string, string][] = [
@@ -269,6 +270,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "overview" && <OverviewPanel d={d} active={tab === k} onTag={(t) => { setFilter("#" + t); setTab("documents"); }} />}
             {k === "query" && <QueryPanel d={d} injected={injected} />}
             {k === "search" && <SearchPanel d={d} />}
+            {k === "insights" && <InsightsPanel d={d} active={tab === k} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
             {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} />{d.branch?.shares_pages ? <Detach d={d} /> : <Compact d={d} />}<BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}

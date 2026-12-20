@@ -157,6 +157,13 @@ class Marquire:
         """Starts a database that is scaled to zero, so the next query does not wait. Returns "running" or "starting"."""
         return self._request("POST", f"/v1/databases/{db_id}/wake")[0]["state"]
 
+    def insights(self, db_id: str, *, from_day: str = "", to_day: str = "", sort: str = "", limit: int = 0) -> list:
+        """What a database was asked, grouped by the shape of the statement (literals replaced by ?).
+        sort is total_time, count, max_time, errors or bytes_out. Days are UTC, YYYY-MM-DD. It does not wake the database."""
+        q = {k: v for k, v in (("from", from_day), ("to", to_day), ("sort", sort), ("limit", limit or "")) if v != ""}
+        path = f"/v1/databases/{db_id}/insights" + (("?" + urllib.parse.urlencode(q)) if q else "")
+        return self._request("GET", path)[0]["items"]
+
     def wake_and_wait(self, db_id: str, on_progress=None) -> None:
         """Starts a database and returns when it serves queries. on_progress(phase) is called each time it is asked."""
         deadline = time.monotonic() + self.timeout

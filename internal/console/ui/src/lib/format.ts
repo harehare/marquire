@@ -19,3 +19,6 @@ export function device(ua?: string): string {
 }
 
 export const DB_NAME_PATTERN = "[a-z]([a-z0-9\\-]{0,61}[a-z0-9])?";
+
+/** A duration given in milliseconds. */
+export const millis = (n: number) => (n >= 60000 ? (n / 60000).toFixed(1) + " min" : n >= 1000 ? (n / 1000).toFixed(2) + " s" : n >= 10 ? Math.round(n) + " ms" : n.toFixed(1) + " ms");

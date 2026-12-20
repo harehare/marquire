@@ -13,6 +13,7 @@ The first screen shows totals for the organization, a card for each database, qu
 | Overview | Counts of documents, headings, code blocks and tags, code by language, and the largest documents. An empty database offers sample documents instead |
 | Query | A SQL editor with completion and highlighting, and sortable results |
 | Search | Full-text search of what the documents say, best match first. Turn on **Markdown** to read the matches as one text, grouped by document, and copy or download it |
+| Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. [More](insights.md) |
 | Documents | Upload, filter by path, title or `#tag`, preview and delete |
 | Connect | Commands and code for this database |
 | Backups | Create, restore into a new database, download. Also **Branch** (a copy that deletes itself), and **Compact** (reclaim dead space) or, for a branch that shares its source's pages, **Make standalone** |

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/problem"
@@ -98,6 +99,7 @@ func (g *Gateway) sqlBatch(w http.ResponseWriter, r *http.Request, orgID ids.Org
 		up.Header.Set("Authorization", "Bearer "+t.key)
 		up.Header.Set("Content-Type", "application/json")
 
+		began := time.Now()
 		resp, err := g.proxy.Transport.RoundTrip(up)
 		if err != nil {
 			g.Log.WarnContext(r.Context(), "gateway: batch: database stopped answering", "error", err)
@@ -119,6 +121,7 @@ func (g *Gateway) sqlBatch(w http.ResponseWriter, r *http.Request, orgID ids.Org
 			return true
 		}
 		size += len(answer)
+		g.recordInsight(r.Context(), orgID, t.id, q, time.Since(began), resp.StatusCode >= 300, int64(len(answer)))
 
 		if i > 0 {
 			g.record(orgID, t.id, false, int64(len(answer)))

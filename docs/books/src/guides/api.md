@@ -58,6 +58,7 @@ print(c.sql(db["id"], "SELECT path FROM documents"))
 pr = c.branch(db["id"], "pr-142", ttl_seconds=3 * 86400)   # a copy that deletes itself
 c.wake(db["id"])                                            # start it before a burst of queries
 c.wake_and_wait(db["id"], print)                           # or wait until it serves queries, showing the phase
+c.insights(db["id"], sort="count", limit=10)                # what it was asked, by statement shape
 c.detach(pr["id"])                                          # keep a branch: it becomes a database of its own
 ```
 

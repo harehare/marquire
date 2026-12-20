@@ -196,6 +196,7 @@ type Metrics struct {
 
 	GatewayRequests      metric.Int64Counter
 	GatewayDuration      metric.Float64Histogram
+	QueryDuration        metric.Float64Histogram
 	ColdStarts           metric.Int64Counter
 	ColdStartDuration    metric.Float64Histogram
 	ScaledToZero         metric.Int64Counter
@@ -233,6 +234,7 @@ func newMetrics(m metric.Meter, c Config) (*Metrics, error) {
 	counter(&x.ReconcileScheduled, "marquire.reconcile.scheduled", "Operations created by the reconciler, by type")
 	counter(&x.GatewayRequests, "marquire.gateway.requests", "Data-path requests by result")
 	hist(&x.GatewayDuration, "marquire.gateway.request.duration", "Data-path request duration including any cold start", fast...)
+	hist(&x.QueryDuration, "marquire.gateway.query.duration", "Time the database took for one SQL statement, by operation (select, insert, ...) and result. Per-statement figures are in the console's insights, not here: a statement is too many distinct values for a label", fast...)
 	counter(&x.ColdStarts, "marquire.gateway.cold_starts", "Requests that had to wake a stopped database, by result")
 	hist(&x.ColdStartDuration, "marquire.gateway.cold_start.duration", "Time a request waited for a database to start", .1, .25, .5, 1, 2, 5, 10, 30)
 	counter(&x.ScaledToZero, "marquire.gateway.scaled_to_zero", "Databases stopped for being idle")

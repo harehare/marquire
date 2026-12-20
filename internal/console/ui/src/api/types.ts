@@ -98,3 +98,6 @@ export interface ImportResult {
   imported: number; skipped_count?: number; failed_count?: number; ignored?: number; truncated?: boolean;
   skipped?: { path: string; reason: string }[]; failed?: { path: string; reason: string }[];
 }
+
+export interface Insight { shape_id: string; shape: string; queries: number; errors: number; total_ms: number; avg_ms: number; max_ms: number; bytes_out: number }
+export interface InsightReport { from: string; to: string; retention_days: number; items: Insight[] }

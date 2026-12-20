@@ -432,6 +432,32 @@ type UsageRow struct {
 	ColdStarts int64
 }
 
+// InsightRow is what one database was asked in one shape on one day. Shape is the statement with
+// its literals removed (see package insights); ShapeID names it.
+type InsightRow struct {
+	OrgID      ids.OrgID
+	DatabaseID ids.DatabaseID
+	Day        string
+	ShapeID    string
+	Shape      string
+	Queries    int64
+	Errors     int64
+	// TotalMS is the time all of them took together, MaxMS the longest one.
+	TotalMS, MaxMS int64
+	BytesOut       int64
+}
+
+// InsightSort says what ListInsights orders by, largest first.
+type InsightSort string
+
+const (
+	InsightByTotalTime InsightSort = "total_time"
+	InsightByCount     InsightSort = "count"
+	InsightByMaxTime   InsightSort = "max_time"
+	InsightByErrors    InsightSort = "errors"
+	InsightByBytes     InsightSort = "bytes_out"
+)
+
 // OrgQueries is an organization's plan and its query count over a range of days.
 type OrgQueries struct {
 	OrgID     ids.OrgID
@@ -868,6 +894,14 @@ type Store interface {
 	SetPlatformAdmin(ctx context.Context, email string, on bool) error
 	// ListUsage returns rows with fromDay <= day <= toDay (inclusive, "YYYY-MM-DD").
 	ListUsage(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) ([]UsageRow, error)
+	// AddInsights adds the given amounts to the matching (database, day, shape) rows, creating
+	// them, in one transaction.
+	AddInsights(ctx context.Context, rows []InsightRow) error
+	// ListInsights sums a database's rows over fromDay <= day <= toDay by shape, ordered by sort
+	// (largest first), at most limit of them. The row's Day is empty; MaxMS is the largest of the days.
+	ListInsights(ctx context.Context, orgID ids.OrgID, dbID ids.DatabaseID, fromDay, toDay string, sort InsightSort, limit int) ([]InsightRow, error)
+	// DeleteInsightsBefore removes rows of days before day ("YYYY-MM-DD") and reports how many.
+	DeleteInsightsBefore(ctx context.Context, day string) (int, error)
 	// CountQueries sums queries over the same range.
 	CountQueries(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) (int64, error)
 

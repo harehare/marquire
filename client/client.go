@@ -1210,6 +1210,64 @@ func (c *Client) Wake(ctx context.Context, dbID string) (string, error) {
 	return out.State, nil
 }
 
+// Insight is one shape of statement a database was asked: the text with its literals replaced by
+// ?, how many times it ran, how many failed, and how long they took.
+type Insight struct {
+	ShapeID  string  `json:"shape_id"`
+	Shape    string  `json:"shape"`
+	Queries  int64   `json:"queries"`
+	Errors   int64   `json:"errors"`
+	TotalMS  int64   `json:"total_ms"`
+	AvgMS    float64 `json:"avg_ms"`
+	MaxMS    int64   `json:"max_ms"`
+	BytesOut int64   `json:"bytes_out"`
+}
+
+// InsightOptions narrows Insights. Zero values use the service's defaults: the last 7 days, the
+// 50 shapes that took the most time.
+type InsightOptions struct {
+	// From and To are UTC days, "YYYY-MM-DD".
+	From, To string
+	// Sort is total_time, count, max_time, errors or bytes_out.
+	Sort  string
+	Limit int
+}
+
+// Insights reports what a database was asked, grouped by the shape of the statement. It does not
+// wake the database.
+func (c *Client) Insights(ctx context.Context, dbID string, o InsightOptions) ([]Insight, error) {
+	q := url.Values{}
+	if o.From != "" {
+		q.Set("from", o.From)
+	}
+
+	if o.To != "" {
+		q.Set("to", o.To)
+	}
+
+	if o.Sort != "" {
+		q.Set("sort", o.Sort)
+	}
+
+	if o.Limit > 0 {
+		q.Set("limit", strconv.Itoa(o.Limit))
+	}
+
+	path := "/v1/databases/" + dbID + "/insights"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+
+	var out struct {
+		Items []Insight `json:"items"`
+	}
+	if _, err := c.do(ctx, "GET", path, nil, nil, &out); err != nil {
+		return nil, err
+	}
+
+	return out.Items, nil
+}
+
 // WakeAndWait starts a database that is scaled to zero and returns when it serves queries. progress,
 // if not nil, is called with the instance's phase each time it is asked.
 func (c *Client) WakeAndWait(ctx context.Context, dbID string, progress func(phase string)) error {

@@ -491,6 +491,10 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		cases[name] = fn
 	}
 
+	for name, fn := range insightCases() {
+		cases[name] = fn
+	}
+
 	for name, fn := range backupCases() {
 		cases[name] = fn
 	}

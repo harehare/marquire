@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | detach <branch> | wake <db> [-wait] | diff <before> <after> | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | detach <branch> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -254,7 +254,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | diff <before> <after> | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>")
 	}
 
 	c, err := api()
@@ -419,6 +419,36 @@ func dbCmd(args []string) error {
 		fmt.Printf("%d added, %d removed, %d changed, %d unchanged (documents only)\n", len(d.Added), len(d.Removed), len(d.Changed), d.Unchanged)
 
 		return nil
+	case "insights":
+		fs := newFlags("db insights")
+		sortBy := fs.String("sort", "total_time", "total_time, count, max_time, errors or bytes_out")
+		days := fs.Int("days", 7, "how many days back, up to 30")
+		n := fs.Int("n", 20, "how many statements")
+
+		if err := fs.Parse(reorder(args[1:], "sort", "days", "n")); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: marquire db insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20]")
+		}
+
+		d, err := c.FindDatabase(ctx, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+
+		today := time.Now().UTC()
+		items, err := c.Insights(ctx, d.ID, client.InsightOptions{
+			From: today.AddDate(0, 0, -(max(*days, 1) - 1)).Format("2006-01-02"), To: today.Format("2006-01-02"), Sort: *sortBy, Limit: *n})
+		if err != nil {
+			return err
+		}
+
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "QUERIES\tERRORS\tTOTAL\tAVG\tMAX\tSTATEMENT")
+
+		for _, x := range items {
+			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%s\n", x.Queries, x.Errors, ms(x.TotalMS), ms(int64(x.AvgMS)), ms(x.MaxMS), x.Shape)
+		}
+
+		return w.Flush()
 	case "rm":
 		if len(args) != 2 {
 			return errors.New("usage: marquire db rm <db>")
@@ -1387,3 +1417,6 @@ func webhookCmd(args []string) error {
 
 	return fmt.Errorf("unknown webhook command %q", args[0])
 }
+
+// ms writes a duration given in milliseconds.
+func ms(n int64) string { return (time.Duration(n) * time.Millisecond).String() }

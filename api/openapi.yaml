@@ -660,6 +660,27 @@ paths:
       responses:
         '202': {description: The database is running or starting, content: {application/json: {schema: {$ref: '#/components/schemas/WakeStatus'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/insights:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getInsights
+      tags: [databases]
+      summary: What a database was asked, grouped by the shape of the statement
+      description: |
+        Statements are grouped by their shape: literals are replaced by `?` and a list of values
+        is one value, so `WHERE path = 'a.md'` and `WHERE path = 'b.md'` are one row. The values
+        themselves are never kept. Each row has how many times it ran, how many failed, and the
+        time it took in total and at the longest. A database keeps at most 200 shapes a day (the
+        rest are counted as `other`), and figures are kept for 30 days. They lag by tens of
+        seconds, and a statement the database never received (refused by the gateway) is not in them.
+      parameters:
+        - {name: from, in: query, required: false, schema: {type: string, format: date}, description: 'First UTC day. Defaults to 6 days before `to`'}
+        - {name: to, in: query, required: false, schema: {type: string, format: date}, description: 'Last UTC day. Defaults to today'}
+        - {name: sort, in: query, required: false, schema: {type: string, enum: [total_time, count, max_time, errors, bytes_out], default: total_time}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/InsightReport'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/backups:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1065,6 +1086,26 @@ components:
       properties:
         projected_queries: {type: integer, format: int64, description: 'Queries by the end of the month at this pace'}
         reaches_limit_on: {type: string, description: 'YYYY-MM-DD (UTC) the monthly limit is passed at this pace. Absent if the month ends under it or it is already passed'}
+    InsightReport:
+      type: object
+      required: [from, to, retention_days, items]
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        retention_days: {type: integer}
+        items: {type: array, items: {$ref: '#/components/schemas/InsightShape'}}
+    InsightShape:
+      type: object
+      required: [shape_id, shape, queries, errors, total_ms, avg_ms, max_ms, bytes_out]
+      properties:
+        shape_id: {type: string, description: 'A short stable name for the shape'}
+        shape: {type: string, description: 'The statement with its literals replaced by ?'}
+        queries: {type: integer, format: int64}
+        errors: {type: integer, format: int64, description: 'Statements the database refused or failed'}
+        total_ms: {type: integer, format: int64}
+        avg_ms: {type: number}
+        max_ms: {type: integer, format: int64}
+        bytes_out: {type: integer, format: int64}
     UsageByDatabase:
       type: object
       required: [database_id, queries, errors, bytes_out, running_seconds, cold_starts]

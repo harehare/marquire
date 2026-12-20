@@ -36,6 +36,7 @@ Your Markdown stays in git; Marquire is where it is searched and queried. [Set i
 - **Query gateway**: `POST /v1/databases/{id}/sql` is relayed to the database with per-organization isolation, concurrency limits and a circuit breaker
 - **Web console**: a dashboard of databases, usage and recent activity; per-database overview, SQL editor with completion and highlighting, document list with tag filter and preview, connection snippets and backups; tokens, MFA (QR code) and organization settings
 - **Usage and quotas**: monthly query counts, data returned, database size, per-plan limits; owners and admins get an email at 80% and 100% of the monthly query limit
+- **Query insights**: what each database was asked, grouped by the shape of the statement (values removed): runs, errors, total and slowest time, in the console, `marquire db insights`, the API and the SDKs; also exported to OpenTelemetry ([guide](docs/books/src/guides/insights.md))
 - **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](docs/runbooks/load-test.md))
 - **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs
 - **API reference**: served by the service itself at `/api` (and the OpenAPI document at `/v1/openapi.yaml`), with no sign-in

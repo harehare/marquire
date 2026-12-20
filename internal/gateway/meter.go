@@ -32,14 +32,16 @@ type monthState struct {
 }
 
 type meter struct {
-	mu      sync.Mutex
-	pending map[usageKey]*store.UsageRow
-	months  map[ids.OrgID]*monthState
-	lastRun time.Time
+	mu         sync.Mutex
+	pending    map[usageKey]*store.UsageRow
+	months     map[ids.OrgID]*monthState
+	lastRun    time.Time
+	book       insightBook
+	lastExpire time.Time
 }
 
 func newMeter() *meter {
-	return &meter{pending: map[usageKey]*store.UsageRow{}, months: map[ids.OrgID]*monthState{}}
+	return &meter{pending: map[usageKey]*store.UsageRow{}, months: map[ids.OrgID]*monthState{}, book: newInsightBook()}
 }
 
 func dayOf(t time.Time) string   { return t.UTC().Format("2006-01-02") }
@@ -207,7 +209,7 @@ func (g *Gateway) Flush(ctx context.Context) error {
 	g.meter.mu.Unlock()
 
 	if len(rows) == 0 {
-		return nil
+		return g.flushInsights(ctx)
 	}
 
 	if err := g.Store.AddUsage(ctx, rows); err != nil {
@@ -230,7 +232,7 @@ func (g *Gateway) Flush(ctx context.Context) error {
 		return err
 	}
 
-	return nil
+	return g.flushInsights(ctx)
 }
 
 // statusWriter remembers the status and the bytes of a response.

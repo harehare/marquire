@@ -73,11 +73,27 @@ describe("console", () => {
     });
     mount("/databases/d1");
     expect(await screen.findByRole("tab", { name: "Query" })).toBeInTheDocument();
-    for (const n of ["Overview", "Documents", "Connect", "Backups"]) expect(screen.getByRole("tab", { name: n })).toBeInTheDocument();
+    for (const n of ["Overview", "Insights", "Documents", "Connect", "Backups"]) expect(screen.getByRole("tab", { name: n })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Query" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Query" }), "SELECT path FROM documents");
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(screen.getByRole("cell", { name: "a.md" })).toBeInTheDocument());
+  });
+
+  it("shows what a database was asked, by the shape of the statement", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({
+      "GET /v1/databases/d1": dbs.items[0],
+      "GET /v1/databases/d1/insights": { from: "2026-01-01", to: "2026-01-07", retention_days: 30, items: [
+        { shape_id: "a", shape: "select path from documents where path = ?", queries: 1200, errors: 3, total_ms: 90000, avg_ms: 75, max_ms: 2400, bytes_out: 5000 }] },
+    });
+    mount("/databases/d1");
+    await userEvent.click(await screen.findByRole("tab", { name: "Insights" }));
+    expect(await screen.findByText("select path from documents where path = ?")).toBeInTheDocument();
+    expect(screen.getByText("1,200")).toBeInTheDocument();
+    expect(screen.getByText("1.5 min")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("order by"), "count");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("insights?sort=count"))).toBe(true));
   });
 
   it("leads an address without an organization to the current one's", async () => {
