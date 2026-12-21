@@ -17,6 +17,8 @@ export interface Me { user: User; org: Org; role: string; mfa_enabled: boolean }
 export interface Token {
   id: string; org_id?: string; name: string; prefix: string; scopes: Scope[];
   database_ids?: string[]; create_time?: string; expire_time?: string; last_used_time?: string;
+  /** Where the token may be used from, as well as the organization's own list. Absent: anywhere that list allows. */
+  allowed_cidrs?: string[];
 }
 /** A sign-in: a browser or tool that logged in to the account. */
 export interface Session {
@@ -607,11 +609,14 @@ export class Marquire {
     return (await this.request<{ items: Token[] }>("GET", "/v1/tokens?page_size=100")).data.items;
   }
 
-  async createToken(o: { name: string; scopes: Scope[]; expiresInDays?: number; databaseIds?: string[] }): Promise<TokenCreated> {
+  /** `allowedCidrs` limits the token to addresses or CIDR ranges (at most 20): a request from any other gets 403. */
+  async createToken(o: { name: string; scopes: Scope[]; expiresInDays?: number; databaseIds?: string[]; allowedCidrs?: string[] }): Promise<TokenCreated> {
     const body: Record<string, unknown> = { name: o.name, scopes: o.scopes };
     if (o.expiresInDays) body.expires_in_days = o.expiresInDays;
 
     if (o.databaseIds?.length) body.database_ids = o.databaseIds;
+
+    if (o.allowedCidrs?.length) body.allowed_cidrs = o.allowedCidrs;
     return (await this.request<TokenCreated>("POST", "/v1/tokens", body)).data;
   }
 

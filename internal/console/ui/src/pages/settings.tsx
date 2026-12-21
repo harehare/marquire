@@ -39,6 +39,7 @@ export function TokensPage() {
   const [name, setName] = useState("");
   const scopes = useChecked([Scope.DbRead, Scope.DbWrite]);
   const only = useChecked();
+  const [from, setFrom] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
 
   if (tokens.isError) return <LoadError error={tokens.error} />;
@@ -51,6 +52,9 @@ export function TokensPage() {
     const body: Record<string, unknown> = { name, scopes: scopes.values };
 
     if (only.values.length) body.database_ids = only.values;
+    const cidrs = from.split(/[\s,]+/).filter(Boolean);
+
+    if (cidrs.length) body.allowed_cidrs = cidrs;
     await run(async () => { setFresh((await api<TokenResult>("POST", "/tokens", body)).secret); }, "Token created. Copy it now; it is shown only once.");
   };
 
@@ -75,6 +79,10 @@ export function TokensPage() {
               ? <div className="checks">{dbs.data.items.map((d) => <label key={d.id}><input type="checkbox" checked={only.has(d.id)} onChange={() => only.toggle(d.id)} />{d.name}</label>)}</div>
               : <div className="muted">No databases yet.</div>}
           </div>
+          <label>Where it may be used from (optional)
+            <input placeholder="203.0.113.0/24, 198.51.100.9" aria-label="allowed addresses" autoComplete="off" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <div className="muted">Addresses or CIDR ranges, for a token that CI or a server holds. Any other address gets 403. Empty means anywhere your organization allows.</div>
         </form>
       </div>
       <div className="card">
@@ -83,13 +91,14 @@ export function TokensPage() {
       </div>
       <div className="card">
         {tokens.data.items.length ? (
-          <Table head={["Name", "Token", "Permissions", "Databases", "Last used", ""]}>
+          <Table head={["Name", "Token", "Permissions", "Databases", "From", "Last used", ""]}>
             {tokens.data.items.map((t) => (
               <tr key={t.id}>
                 <td>{t.name}</td>
                 <td className="mono">{t.prefix}…</td>
                 <td className="muted">{t.scopes.join(" ")}</td>
                 <td className="muted">{t.database_ids?.length ? t.database_ids.map((i) => names.get(i) || i.slice(0, 8) + "…").join(", ") : "all"}</td>
+                <td className="muted">{t.allowed_cidrs?.length ? t.allowed_cidrs.join(", ") : "anywhere"}</td>
                 <td className="muted">{fmt(t.last_used_time)}</td>
                 <td className="actions">
                   <button className="danger" onClick={async () => {

@@ -56,9 +56,15 @@ func errAddress(ip string) *Error {
 	return newError(http.StatusForbidden, problem.IPNotAllowed, "Forbidden", "this organization accepts requests only from its allowed addresses; yours is "+ip)
 }
 
+func errTokenAddress(ip string) *Error {
+	return newError(http.StatusForbidden, problem.IPNotAllowed, "Forbidden", "this token can be used only from its allowed addresses; yours is "+ip)
+}
+
 // refused says why the caller's organization does not take this request, if it does not.
 func (p *principal) refused(method, path string) *Error {
 	switch {
+	case p.tokenRefusedIP != "":
+		return errTokenAddress(p.tokenRefusedIP)
 	case p.refusedIP != "" && !allowedElsewhere(p, method, path):
 		return errAddress(p.refusedIP)
 	case p.needsMFA && !allowedElsewhere(p, method, path) && !setsUpMFA(p, method, path):

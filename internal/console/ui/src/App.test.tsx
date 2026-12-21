@@ -274,6 +274,25 @@ describe("console", () => {
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("metrics?range=7d"))).toBe(true));
   });
 
+  it("limits a token to the addresses typed", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({
+      "GET /v1/tokens": { items: [{ id: "t1", name: "old", prefix: "abc", scopes: ["db:read"], allowed_cidrs: ["203.0.113.0/24"] }, { id: "t2", name: "free", prefix: "def", scopes: ["db:read"] }] },
+      "POST /v1/tokens": { token: { id: "t3" }, secret: "mqs_secret" },
+    });
+    mount("/settings/tokens");
+    expect(await screen.findByText("203.0.113.0/24")).toBeInTheDocument();
+    expect(screen.getByText("anywhere")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("token name"), "ci");
+    await userEvent.type(screen.getByLabelText("allowed addresses"), "192.0.2.7, 198.51.100.0/24");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => {
+      const post = vi.mocked(fetch).mock.calls.find(([u, i]) => String(u).endsWith("/v1/tokens") && i?.method === "POST");
+      expect(post).toBeTruthy();
+      expect(JSON.parse(String(post![1]!.body)).allowed_cidrs).toEqual(["192.0.2.7", "198.51.100.0/24"]);
+    });
+  });
+
   it("leads an address without an organization to the current one's", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ "GET /v1/databases/d1": dbs.items[0] });

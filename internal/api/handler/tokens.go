@@ -23,7 +23,42 @@ func toToken(t store.Token) gen.Token {
 		out.DatabaseIds = &dbs
 	}
 
+	if len(t.AllowedCIDRs) > 0 {
+		c := append([]string{}, t.AllowedCIDRs...)
+		out.AllowedCidrs = &c
+	}
+
 	return out
+}
+
+// tokenCIDRs reads the addresses a new token is limited to, in their canonical form. A session is
+// the person's own sign-in and moves with them, so it takes none.
+func tokenCIDRs(raw *[]string, kind string) ([]string, error) {
+	if raw == nil || len(*raw) == 0 {
+		return nil, nil
+	}
+
+	if kind != store.TokenAPI {
+		return nil, errInvalid("allowed_cidrs", "only an API token can be limited to addresses")
+	}
+
+	var out []string
+
+	seen := map[string]bool{}
+
+	for _, r := range *raw {
+		c, ok := parseCIDR(r)
+		if !ok {
+			return nil, errInvalid("allowed_cidrs", "not an address or CIDR range: "+r)
+		}
+
+		if !seen[c.String()] {
+			seen[c.String()] = true
+			out = append(out, c.String())
+		}
+	}
+
+	return out, nil
 }
 
 func (s *Server) ListTokens(ctx context.Context, req gen.ListTokensRequestObject) (gen.ListTokensResponseObject, error) {
@@ -131,6 +166,10 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		}
 		kind = store.TokenSession
 	}
+	cidrs, err := tokenCIDRs(req.Body.AllowedCidrs, kind)
+	if err != nil {
+		return nil, err
+	}
 	var tok gen.TokenCreated
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
@@ -153,7 +192,7 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 				return errQuota("active tokens", limit)
 			}
 		}
-		tok, err = s.issueToken(ctx, tx, kind, p.UserID, orgID, req.Body.Name, scopes, dbIDs, exp)
+		tok, err = s.issueToken(ctx, tx, kind, p.UserID, orgID, req.Body.Name, scopes, dbIDs, exp, cidrs...)
 
 		return err
 	})

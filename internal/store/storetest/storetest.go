@@ -132,6 +132,18 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 				}
 			}
 
+			// A token's address limit is kept as written and comes back in order; none comes back as none.
+			for i, cidrs := range [][]string{{"203.0.113.0/24", "192.0.2.7/32"}, nil} {
+				tok := store.Token{ID: ids.New(), UserID: u.ID, OrgID: org, CreatedAt: base, Kind: store.TokenAPI, AllowedCIDRs: cidrs, Prefix: fmt.Sprint("cp", i), Hash: fmt.Sprint("ch", i), Name: "ci", Scopes: []string{"db:read"}}
+				if err := s.CreateToken(ctx, tok); err != nil {
+					t.Fatal(err)
+				}
+
+				if got, err := s.GetTokenByPrefix(ctx, tok.Prefix); err != nil || !slices.Equal(got.AllowedCIDRs, cidrs) {
+					t.Fatalf("token %d: %+v %v", i, got.AllowedCIDRs, err)
+				}
+			}
+
 			// Identities made through it go with it, and so does the requirement.
 			if err := s.CreateIdentity(ctx, store.Identity{Provider: "oidc:" + string(org), Subject: "sub-1", UserID: u.ID, Email: "a@example.com", CreatedAt: base}); err != nil {
 				t.Fatal(err)

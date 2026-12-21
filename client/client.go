@@ -209,6 +209,9 @@ type Token struct {
 	Prefix    string   `json:"prefix"`
 	Scopes    []string `json:"scopes"`
 	ExpiresAt string   `json:"expire_time,omitempty"`
+	// AllowedCIDRs are the addresses the token may be used from; empty means anywhere the
+	// organization allows.
+	AllowedCIDRs []string `json:"allowed_cidrs,omitempty"`
 }
 
 // TokenCreated is returned once, when a token is created: Secret is never shown again.
@@ -1001,13 +1004,35 @@ func (c *Client) ListTokens(ctx context.Context) ([]Token, error) {
 
 // CreateToken scopes are db:read, db:write, db:admin and org:admin. databaseIDs may be empty.
 func (c *Client) CreateToken(ctx context.Context, name string, scopes []string, expiresInDays int, databaseIDs []string) (TokenCreated, error) {
-	body := map[string]any{"name": name, "scopes": scopes}
-	if expiresInDays > 0 {
-		body["expires_in_days"] = expiresInDays
+	return c.CreateTokenWith(ctx, TokenOptions{Name: name, Scopes: scopes, ExpiresInDays: expiresInDays, DatabaseIDs: databaseIDs})
+}
+
+// TokenOptions describe a token to create. Only Name and Scopes are required.
+type TokenOptions struct {
+	Name   string
+	Scopes []string
+	// ExpiresInDays is 0 for a token that does not expire.
+	ExpiresInDays int
+	// DatabaseIDs limits the token to these databases; empty means all of the organization's.
+	DatabaseIDs []string
+	// AllowedCIDRs limits the token to these addresses or CIDR ranges (at most 20), as well as the
+	// organization's own list. Requests from any other address get 403.
+	AllowedCIDRs []string
+}
+
+// CreateTokenWith is CreateToken with every option.
+func (c *Client) CreateTokenWith(ctx context.Context, o TokenOptions) (TokenCreated, error) {
+	body := map[string]any{"name": o.Name, "scopes": o.Scopes}
+	if o.ExpiresInDays > 0 {
+		body["expires_in_days"] = o.ExpiresInDays
 	}
 
-	if len(databaseIDs) > 0 {
-		body["database_ids"] = databaseIDs
+	if len(o.DatabaseIDs) > 0 {
+		body["database_ids"] = o.DatabaseIDs
+	}
+
+	if len(o.AllowedCIDRs) > 0 {
+		body["allowed_cidrs"] = o.AllowedCIDRs
 	}
 	var t TokenCreated
 	_, err := c.do(ctx, "POST", "/v1/tokens", body, nil, &t)

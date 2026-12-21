@@ -171,6 +171,9 @@ type Token struct {
 	GrantID string
 	// SSO marks a session made by signing in with the organization's own identity provider.
 	SSO bool
+	// AllowedCIDRs limits where the token may be used from, on top of the organization's own list;
+	// empty means anywhere that list allows.
+	AllowedCIDRs []string
 }
 
 // OrgSSO is the OpenID Connect identity provider one organization signs in with. The endpoints

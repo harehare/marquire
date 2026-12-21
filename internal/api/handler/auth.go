@@ -28,6 +28,10 @@ type principal struct {
 	scopes map[string]bool
 	// refusedIP is set when the organization does not accept the caller's address.
 	refusedIP string
+	// tokenCIDRs is the token's own list of addresses, and tokenRefusedIP is set when the caller's
+	// address is not on it.
+	tokenCIDRs     []string
+	tokenRefusedIP string
 	// needsMFA is set when the organization requires a second factor the user has not set up.
 	needsMFA bool
 	// needsSSO is set when the organization requires its identity provider, and this session was
@@ -277,6 +281,9 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	p := &principal{TokenID: t.ID, UserID: user.ID, OrgID: t.OrgID, Role: m.Role, Verified: user.EmailVerifiedAt != nil, Kind: t.Kind, scopes: map[string]bool{}, cidrs: org.AllowedCIDRs}
 	if !addressAllowed(org.AllowedCIDRs, ip) {
 		p.refusedIP = ip
+	}
+	if p.tokenCIDRs = t.AllowedCIDRs; !addressAllowed(t.AllowedCIDRs, ip) {
+		p.tokenRefusedIP = ip
 	}
 	// Signing in with the organization's provider is the provider's second factor, not ours.
 	p.needsMFA = org.RequireMFA && user.MFAEnabledAt == nil && !t.SSO

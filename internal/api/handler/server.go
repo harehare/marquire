@@ -217,7 +217,9 @@ type Caller struct {
 // AllowsRequest reports whether the organization accepts the address r comes from. Resolve has
 // checked it; this is for a caller remembered from an earlier request.
 func (c Caller) AllowsRequest(r *http.Request) bool {
-	return addressAllowed(c.p.cidrs, clientIP(c.s.withClientIP(r)))
+	ip := clientIP(c.s.withClientIP(r))
+
+	return addressAllowed(c.p.cidrs, ip) && addressAllowed(c.p.tokenCIDRs, ip)
 }
 
 // Can reports whether the caller holds scope (token scopes within the role's limit).
@@ -249,6 +251,8 @@ const (
 func (a *Authenticator) Resolve(w http.ResponseWriter, r *http.Request) (Caller, AuthResult) {
 	p, e := a.s.authenticate(r)
 	switch {
+	case e == nil && p.tokenRefusedIP != "":
+		e = errTokenAddress(p.tokenRefusedIP)
 	case e == nil && p.refusedIP != "":
 		e = errAddress(p.refusedIP)
 	case e == nil && p.needsMFA:

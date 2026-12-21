@@ -865,10 +865,14 @@ func tokenCmd(args []string) error {
 			return err
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "NAME\tID\tPREFIX\tSCOPES\tEXPIRES")
+		fmt.Fprintln(w, "NAME\tID\tPREFIX\tSCOPES\tEXPIRES\tFROM")
 
 		for _, t := range ts {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), t.ExpiresAt)
+			from := "anywhere"
+			if len(t.AllowedCIDRs) > 0 {
+				from = strings.Join(t.AllowedCIDRs, ",")
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), t.ExpiresAt, from)
 		}
 
 		return w.Flush()
@@ -879,6 +883,7 @@ func tokenCmd(args []string) error {
 		days := fs.Int("days", 0, "expire after this many days (0: never)")
 
 		dbs := fs.String("db", "", "comma-separated databases (names or IDs) the token is limited to")
+		from := fs.String("from", "", "comma-separated addresses or CIDR ranges the token may be used from, such as 203.0.113.0/24")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -898,7 +903,15 @@ func tokenCmd(args []string) error {
 			}
 		}
 
-		t, err := c.CreateToken(ctx, *name, strings.Split(*scope, ","), *days, ids)
+		var cidrs []string
+
+		for _, a := range strings.Split(*from, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				cidrs = append(cidrs, a)
+			}
+		}
+
+		t, err := c.CreateTokenWith(ctx, client.TokenOptions{Name: *name, Scopes: strings.Split(*scope, ","), ExpiresInDays: *days, DatabaseIDs: ids, AllowedCIDRs: cidrs})
 		if err != nil {
 			return err
 		}
