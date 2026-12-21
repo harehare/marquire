@@ -1999,3 +1999,215 @@ func TestRealMqdbCopyOnWriteBranch(t *testing.T) {
 		t.Fatalf("compacting the source broke the detached branch: %s", b)
 	}
 }
+
+// A branch made at once is merged on its source with mq-db's own branch merge, and reset to take
+// what the source holds, both through the control plane: the branch and its source are held
+// stopped, the real mq-db runs on the files, and both serve again afterwards.
+func TestRealMqdbMergeAndResetABranch(t *testing.T) {
+	bin := mqdbBin(t)
+
+	if out, err := exec.Command(bin, "branch", "merge", "--help").CombinedOutput(); err != nil || !strings.Contains(string(out), "--json") {
+		t.Skipf("this mq-db has no branch merge --json: %s", out)
+	}
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond, BranchCOW: true})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	src := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+
+	put := func(id, path, text string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"path": path, "content": text})
+		req, _ := http.NewRequest("PUT", srv.URL+"/v1/databases/"+id+"/documents", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+
+		if res.StatusCode != 200 && res.StatusCode != 201 {
+			body, _ := io.ReadAll(res.Body)
+			t.Fatalf("put %s: %d %s", path, res.StatusCode, body)
+		}
+	}
+	paths := func(id string) string {
+		t.Helper()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+id+"/sql", `{"query":"SELECT path FROM documents ORDER BY path"}`)
+		if code != 200 {
+			t.Fatalf("paths of %s: %d %s", id, code, body)
+		}
+
+		return body
+	}
+	run := func(path, key string, body any) map[string]any {
+		t.Helper()
+		code, op := callKey(t, a, "POST", path, tok, key, body)
+
+		if code != 202 {
+			t.Fatalf("%s: %d %v", path, code, op)
+		}
+
+		return waitOp(t, a, tok, op)
+	}
+
+	put(src, "base.md", "# Base\n\ntext\n")
+	put(src, "shared.md", "# Shared\n\nas it was\n")
+
+	// A backup of the source before anything: a restore of it to a point after the merge is what
+	// shows the merge went through the source's write-ahead log.
+	code, bk := callKey(t, a, "POST", "/databases/"+src+"/backups", tok, "k-backup-0001", nil)
+	if code != 202 || waitOp(t, a, tok, bk)["state"] != "succeeded" {
+		t.Fatalf("backup: %d %v", code, bk)
+	}
+	_, list := callKey(t, a, "GET", "/databases/"+src+"/backups", tok, "", nil)
+	bid := fmt.Sprint(list["items"].([]any)[0].(map[string]any)["id"])
+	archive := filepath.Join(dir, "agent", "backups", src, bid)
+	commits := func() int {
+		out, _ := exec.Command(bin, "backups", "--from", archive).Output()
+		var info struct {
+			Logs []struct {
+				Commits int `json:"commits"`
+			} `json:"logs"`
+		}
+		_ = json.Unmarshal(out, &info)
+
+		n := 0
+		for _, l := range info.Logs {
+			n += l.Commits
+		}
+
+		return n
+	}
+
+	code, bop := callKey(t, a, "POST", "/databases/"+src+"/branches", tok, "k-branch-0001", map[string]any{"name": "pr-1"})
+	if code != 202 || waitOp(t, a, tok, bop)["state"] != "succeeded" {
+		t.Fatalf("branch: %d %v", code, bop)
+	}
+	br := strings.TrimPrefix(fmt.Sprint(bop["resource"]), "databases/")
+
+	// Both sides move on: the branch adds and changes a document, the source adds another.
+	put(br, "from-branch.md", "# From the branch\n")
+	put(br, "shared.md", "# Shared\n\nthe branch's edit\n")
+	put(src, "from-source.md", "# From the source\n")
+
+	// Merged by path: each side's addition is there, the branch's edit is applied.
+	if res := run("/databases/"+br+"/merge", "k-merge-0001", nil); res["state"] != "succeeded" {
+		t.Fatalf("merge: %v", res)
+	}
+
+	if b := paths(src); !strings.Contains(b, "from-branch.md") || !strings.Contains(b, "from-source.md") || !strings.Contains(b, "base.md") {
+		t.Fatalf("the source after the merge: %s", b)
+	}
+
+	if code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+src+"/sql", `{"query":"SELECT b.content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.path = 'shared.md' AND b.block_type = 'paragraph'"}`); code != 200 || !strings.Contains(body, "the branch's edit") {
+		t.Fatalf("the edit did not reach the source: %d %s", code, body)
+	}
+
+	// The merge is a commit in the source's log like any write: the backup taken before it, rolled
+	// forward to a time after it, has the merged documents. Wait until archiving has caught up.
+	put(src, "after-merge.md", "# After\n")
+	pointInTime := time.Now().UTC()
+	put(src, "later.md", "# Later\n")
+
+	for stable, last, deadline := 0, -1, time.Now().Add(15*time.Second); stable < 4; {
+		if n := commits(); n == last && n > 0 {
+			stable++
+		} else {
+			stable, last = 0, n
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("the log was never archived (%d commits)", last)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	code, rop := callKey(t, a, "POST", "/databases/"+src+"/restore", tok, "k-restore-0001", map[string]any{"backup_id": bid, "name": "then", "to_time": pointInTime.Format(time.RFC3339Nano)})
+	if code != 202 || waitOp(t, a, tok, rop)["state"] != "succeeded" {
+		t.Fatalf("restore: %d %v", code, rop)
+	}
+
+	if b := paths(strings.TrimPrefix(fmt.Sprint(rop["resource"]), "databases/")); !strings.Contains(b, "from-branch.md") || !strings.Contains(b, "after-merge.md") || strings.Contains(b, "later.md") {
+		t.Fatalf("the source restored to a time after the merge: %s (want the merged documents, and not what came after)", b)
+	}
+
+	// The branch keeps what it had, and the source answers again (it was held stopped meanwhile).
+	if b := paths(br); !strings.Contains(b, "from-branch.md") {
+		t.Fatalf("the branch lost its documents: %s", b)
+	}
+
+	// The same document changed differently on both sides conflicts, and nothing is merged.
+	put(br, "clash.md", "# Clash\n\nbranch\n")
+	put(src, "clash.md", "# Clash\n\nsource\n")
+	put(br, "only-branch.md", "# Only the branch's\n")
+
+	res := run("/databases/"+br+"/merge", "k-merge-0002", nil)
+	if res["state"] != "failed" || !strings.Contains(fmt.Sprint(res["error"]), "clash.md") {
+		t.Fatalf("a conflict should fail naming the path: %v", res)
+	}
+
+	if b := paths(src); strings.Contains(b, "only-branch.md") {
+		t.Fatalf("a conflicting merge applied something: %s", b)
+	}
+
+	// Reset takes the branch back to the source: its own documents are gone, the source's are there.
+	if res := run("/databases/"+br+"/reset", "k-reset-0001", map[string]any{}); res["state"] != "succeeded" {
+		t.Fatalf("reset: %v", res)
+	}
+
+	if b := paths(br); strings.Contains(b, "only-branch.md") || !strings.Contains(b, "from-source.md") || !strings.Contains(b, "clash.md") {
+		t.Fatalf("the branch after a reset: %s", b)
+	}
+
+	// The reset cut the branch afresh from the source, and that is its fork point now. The source
+	// moves on and the branch is written again: back to the fork loses the branch's write and does
+	// not see the source's new document, which a reset to the source as it is does.
+	put(src, "late.md", "# Late\n")
+	put(br, "again.md", "# Again\n")
+
+	if res := run("/databases/"+br+"/reset", "k-reset-0002", map[string]any{"to_fork": true}); res["state"] != "succeeded" {
+		t.Fatalf("reset to the fork: %v", res)
+	}
+
+	if b := paths(br); strings.Contains(b, "again.md") || strings.Contains(b, "late.md") || !strings.Contains(b, "from-source.md") {
+		t.Fatalf("the branch after a reset to its fork: %s", b)
+	}
+
+	if res := run("/databases/"+br+"/reset", "k-reset-0003", map[string]any{}); res["state"] != "succeeded" {
+		t.Fatalf("reset to the source: %v", res)
+	}
+
+	if b := paths(br); !strings.Contains(b, "late.md") {
+		t.Fatalf("the branch after a reset to its source: %s", b)
+	}
+
+	// The source took none of that, and was never left held.
+	if in, _ := a.Store.GetInstance(context.Background(), ids.DatabaseID(src)); in.Hold != "" {
+		t.Fatalf("the source is still held: %+v", in)
+	}
+
+	if in, _ := a.Store.GetInstance(context.Background(), ids.DatabaseID(br)); in.Hold != "" {
+		t.Fatalf("the branch is still held: %+v", in)
+	}
+}

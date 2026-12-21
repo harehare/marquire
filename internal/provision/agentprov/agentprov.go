@@ -303,6 +303,89 @@ func (p *Provisioner) rewrite(ctx context.Context, dbID ids.DatabaseID, backupID
 	return n, op.Message, err
 }
 
+// holdMerge is the Instance.Hold of a branch and its source while one is published on the other,
+// and of a branch being reset.
+const holdMerge = "merge"
+
+// holdStopped holds an instance stopped and waits for its agent to say it has stopped.
+func (p *Provisioner) holdStopped(ctx context.Context, id ids.DatabaseID, why string) error {
+	switch err := p.Store.HoldInstance(ctx, id, why, p.Now()); {
+	case errors.Is(err, store.ErrHeld):
+		return fmt.Errorf("database %s is held for another reason (a compaction, say): %w", id, provision.ErrPermanent)
+	case errors.Is(err, store.ErrConflict):
+		return fmt.Errorf("database %s is being removed: %w", id, provision.ErrPermanent)
+	case err != nil:
+		return err
+	}
+
+	if err := p.wait(ctx, func() (bool, error) {
+		cur, err := p.Store.GetInstance(ctx, id)
+		return err == nil && cur.Phase == store.PhaseStopped && cur.Run == store.RunStopped, err
+	}); err != nil {
+		return fmt.Errorf("database %s has not stopped: %w", id, err)
+	}
+
+	return nil
+}
+
+// cowBranch is the instance of a copy-on-write branch, which is on the host that holds its source.
+func (p *Provisioner) cowBranch(ctx context.Context, id ids.DatabaseID) (store.Instance, error) {
+	in, err := p.Store.GetInstance(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return in, fmt.Errorf("database %s has no instance: %w", id, provision.ErrPermanent)
+	case err != nil:
+		return in, err
+	case in.AgentID == "":
+		return in, errors.New("no agent has picked up the instance yet")
+	case in.CowOf == "":
+		return in, fmt.Errorf("database %s is not a branch that shares pages with its source, which is the only kind that can be merged or reset: %w", id, provision.ErrPermanent)
+	}
+
+	return in, nil
+}
+
+// MergeBranch holds the branch and its source stopped (mq-db takes the source's lock, and a
+// served branch cannot be merged), has the agent publish the branch on it, and leaves both held:
+// Release lifts the holds. A conflict is the agent rejecting the op, with the paths in its message.
+func (p *Provisioner) MergeBranch(ctx context.Context, branchID ids.DatabaseID, key string) (string, error) {
+	in, err := p.cowBranch(ctx, branchID)
+	if err != nil {
+		return "", err
+	}
+
+	for _, id := range []ids.DatabaseID{in.CowOf, branchID} {
+		if err := p.holdStopped(ctx, id, holdMerge); err != nil {
+			return "", err
+		}
+	}
+
+	op, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceMerge, AgentID: in.AgentID, DatabaseID: branchID, SourceDatabaseID: in.CowOf, BackupID: key, MqdbVersion: in.MqdbVersion})
+
+	return op.Message, err
+}
+
+// ResetBranch holds the branch stopped and has the agent discard its commits. Its source may
+// keep running: mq-db reads it, and does not change it.
+func (p *Provisioner) ResetBranch(ctx context.Context, branchID ids.DatabaseID, key string, toFork bool) error {
+	in, err := p.cowBranch(ctx, branchID)
+	if err != nil {
+		return err
+	}
+
+	if err := p.holdStopped(ctx, branchID, holdMerge); err != nil {
+		return err
+	}
+	kind := store.InstanceReset
+	if toFork {
+		kind = store.InstanceResetFork
+	}
+
+	_, err = p.runOp(ctx, store.InstanceOp{Kind: kind, AgentID: in.AgentID, DatabaseID: branchID, SourceDatabaseID: in.CowOf, BackupID: key, MqdbVersion: in.MqdbVersion})
+
+	return err
+}
+
 func (p *Provisioner) Release(ctx context.Context, dbID ids.DatabaseID) error {
 	return p.Store.ReleaseInstance(ctx, dbID, p.Now())
 }

@@ -220,6 +220,40 @@ func failedRewrite(kind store.InstanceOpKind) func(ctx context.Context, e *stepE
 	}
 }
 
+// releaseBranchAndBase lifts the holds a merge or a reset put on a branch and, if it has one, on
+// the database it reads. It is for the step that ends them and for undoing and failing them, so
+// it must succeed whatever state the instances are in: neither being held nor being gone is an error.
+func releaseBranchAndBase(ctx context.Context, e *stepEnv) error {
+	id := dbID(e.Op)
+
+	if in, err := e.Store.GetInstance(ctx, id); err == nil && in.CowOf != "" {
+		if err := e.Prov.Release(ctx, in.CowOf); err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+
+	return e.Prov.Release(ctx, id)
+}
+
+// resetPlan discards a branch's changes, with the branch held stopped. Its source is only read.
+func resetPlan(toFork bool) opPlan {
+	release := func(ctx context.Context, e *stepEnv) error { return e.Prov.Release(ctx, dbID(e.Op)) }
+
+	return opPlan{
+		Steps: []opStep{
+			{Name: "reset",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					return e.Prov.ResetBranch(ctx, dbID(e.Op), e.Op.ID, toFork)
+				},
+				Undo: release},
+			{Name: "release", Do: release},
+		},
+		OnFail: release,
+	}
+}
+
 // workerOperationPlans holds the steps for each type of operation. Worker.run looks one up by op.Type;
 // whoever creates an operation (the API, the reconciler, the scheduler) need not know them.
 var workerOperationPlans = map[store.OperationType]opPlan{
@@ -382,6 +416,23 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 		},
 		OnFail: failedRewrite(store.InstanceDetach),
 	},
+	// Merging publishes a copy-on-write branch's changes on its source, with both held stopped
+	// meanwhile (mq-db locks the source, and cannot merge a branch that is being served). A conflict
+	// merges nothing and fails the operation with the paths. The branch stays, as it was.
+	store.OpMergeBranch: {
+		Steps: []opStep{
+			{Name: "merge",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					_, err := e.Prov.MergeBranch(ctx, dbID(e.Op), e.Op.ID)
+					return err
+				},
+				Undo: releaseBranchAndBase},
+			{Name: "release", Do: releaseBranchAndBase},
+		},
+		OnFail: releaseBranchAndBase,
+	},
+	store.OpResetBranch:       resetPlan(false),
+	store.OpResetBranchToFork: resetPlan(true),
 	store.OpCreateBackup: {
 		Steps: []opStep{
 			{Name: "snapshot",

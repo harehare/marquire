@@ -92,6 +92,17 @@ class ClientTest(unittest.TestCase):
         self.c.branch("d", "then", from_time="2026-01-02T03:04:05Z")
         self.assertEqual(Fake.calls[0][2], {"name": "then", "from_time": "2026-01-02T03:04:05Z"})
 
+    def test_merge_and_reset_a_branch_wait_for_the_operation(self):
+        Fake.script = {
+            ("POST", "/v1/databases/b/merge"): [(202, {"id": "m1", "state": "pending"}, {})],
+            ("GET", "/v1/operations/m1"): [(200, {"id": "m1", "state": "succeeded"}, {})],
+            ("POST", "/v1/databases/b/reset"): [(202, {"id": "r1", "state": "pending"}, {})],
+            ("GET", "/v1/operations/r1"): [(200, {"id": "r1", "state": "succeeded"}, {})],
+        }
+        self.c.merge_branch("b")
+        self.c.reset_branch("b", to_fork=True)
+        self.assertEqual(Fake.calls[2][2], {"to_fork": True})
+
     def test_insights_passes_the_options_and_returns_the_items(self):
         Fake.script = {("GET", "/v1/databases/d/insights?sort=count&limit=5"): [(200, {"items": [{"shape": "select ?", "queries": 3}]}, {})]}
         self.assertEqual(self.c.insights("d", sort="count", limit=5)[0]["queries"], 3)

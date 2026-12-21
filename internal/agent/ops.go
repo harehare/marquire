@@ -148,6 +148,12 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 		return a.branch(ctx, bin, op)
 	case store.InstanceDetach:
 		return a.detach(ctx, bin, op)
+	case store.InstanceMerge:
+		return a.merge(ctx, bin, op)
+	case store.InstanceReset:
+		return a.reset(ctx, bin, op, false)
+	case store.InstanceResetFork:
+		return a.reset(ctx, bin, op, true)
 	case store.InstanceBackup:
 		return a.backup(ctx, bin, op)
 	case store.InstanceRestore:

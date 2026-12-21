@@ -156,6 +156,18 @@ class Marquire:
         stopped meanwhile (queries get 503 with Retry-After) and no longer expires. Needs db:admin."""
         self.wait(self._request("POST", f"/v1/databases/{db_id}/detach", None, {"Idempotency-Key": _key()})[0]["id"])
 
+    def merge_branch(self, db_id: str) -> None:
+        """Publishes a branch made at once (one that shares its source's pages) on the database it was cut
+        from, by document path, and waits. Both are stopped meanwhile. A document changed differently on both
+        sides is a conflict: this raises, the message lists the paths, and nothing is merged. The branch keeps
+        its changes; reset_branch takes it back to the source. Needs db:write on both."""
+        self.wait(self._request("POST", f"/v1/databases/{db_id}/merge", None, {"Idempotency-Key": _key()})[0]["id"])
+
+    def reset_branch(self, db_id: str, *, to_fork: bool = False) -> None:
+        """Throws a branch's changes away and waits: back to its source as it is now, or with to_fork to where
+        it was cut. The branch is stopped meanwhile."""
+        self.wait(self._request("POST", f"/v1/databases/{db_id}/reset", {"to_fork": to_fork}, {"Idempotency-Key": _key()})[0]["id"])
+
     def wake(self, db_id: str) -> str:
         """Starts a database that is scaled to zero, so the next query does not wait. Returns "running" or "starting"."""
         return self._request("POST", f"/v1/databases/{db_id}/wake")[0]["state"]

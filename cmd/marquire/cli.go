@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> | reset <branch> [-to-fork] | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -329,6 +329,40 @@ func dbCmd(args []string) error {
 		fmt.Println(nd.ID)
 
 		return nil
+	case "merge":
+		if len(args) != 2 {
+			return errors.New("usage: marquire db merge <branch>  (a branch made with --branch-cow; it is published on the database it was made from)")
+		}
+
+		d, err := c.FindDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		fmt.Fprintln(os.Stderr, "merging; the branch and the database it was made from are stopped until it is done")
+
+		if err := c.Merge(ctx, d.ID); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "merged. The branch is as it was: db reset it to take what the source now holds")
+
+		return nil
+	case "reset":
+		fs := newFlags("db reset")
+
+		toFork := fs.Bool("to-fork", false, "go back to the commit the branch was cut from, not to its source as it is now")
+		if err := fs.Parse(reorder(args[1:], "")); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: marquire db reset <branch> [-to-fork]")
+		}
+
+		d, err := c.FindDatabase(ctx, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+
+		fmt.Fprintln(os.Stderr, "resetting; the branch is stopped until it is done, and loses its changes")
+
+		return c.Reset(ctx, d.ID, *toFork)
 	case "compact":
 		if len(args) != 2 {
 			return errors.New("usage: marquire db compact <db>")

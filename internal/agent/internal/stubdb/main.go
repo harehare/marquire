@@ -68,6 +68,10 @@ func main() {
 		}
 		_ = os.WriteFile(flags["--db"]+".wal", []byte("wal"), 0o600)
 	case "branch":
+		if len(args) > 1 && (args[1] == "merge" || args[1] == "reset") {
+			branchCommand(args)
+			return
+		}
 		// Like mq-db: a new file that holds its own pages and names its base.
 		if _, err := os.Stat(flags["--db"]); err != nil {
 			fmt.Fprintln(os.Stderr, "Error: Store file not found")
@@ -269,4 +273,68 @@ func (k *keyFile) allows(secret, scope string) bool {
 	}
 
 	return false
+}
+
+// branchCommand is mq-db branch merge and branch reset, with --json. The files beside the branch
+// steer it: "old-mqdb" makes it refuse --json as an older mq-db would, "merge-conflict" makes a
+// merge conflict, and "branch-merge-fails" makes it fail for another reason.
+func branchCommand(args []string) {
+	path, jsonOut := "", false
+
+	for _, a := range args[2:] {
+		switch {
+		case a == "--json":
+			jsonOut = true
+		case !strings.HasPrefix(a, "-") && path == "":
+			path = a
+		}
+	}
+	dir := filepath.Dir(path)
+
+	exists := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+
+	if exists("old-mqdb") {
+		fmt.Fprintln(os.Stderr, "error: unexpected argument '--json' found")
+		os.Exit(2)
+	}
+
+	body, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(body), "branch of ") {
+		fmt.Fprintln(os.Stderr, "Error: not a branch")
+		os.Exit(1)
+	}
+	base := strings.TrimPrefix(string(body), "branch of ")
+
+	if exists("branch-merge-fails") {
+		fmt.Fprintln(os.Stderr, "Error: Failed to merge branch: simulated failure")
+		os.Exit(1)
+	}
+
+	if !jsonOut {
+		fmt.Println("  Branch  " + path)
+		return
+	}
+
+	if args[1] == "reset" {
+		_ = os.WriteFile(filepath.Join(dir, "reset-by-stub"), []byte(strings.Join(args, " ")), 0o600)
+		fmt.Printf(`{"branch":%q,"to_fork":%v,"generation":3,"shared_pages":7}`+"\n", path, strings.Contains(strings.Join(args, " "), "--to-fork"))
+
+		return
+	}
+
+	if exists("merge-conflict") {
+		fmt.Printf(`{"branch":%q,"base":%q,"strategy":"by document path","conflicts":[{"path":"a.md","reason":"changed differently on both sides"},{"path":"b.md","reason":"deleted in the base, changed in the branch"}]}`+"\n", path, base)
+		os.Exit(2)
+	}
+	// The merge writes the base: its directory is where it is noted.
+	if f, err := os.OpenFile(filepath.Join(filepath.Dir(base), "merged-by-stub"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		fmt.Fprintln(f, path)
+		f.Close()
+	}
+
+	if exists("fast-forward") {
+		fmt.Printf(`{"branch":%q,"base":%q,"strategy":"fast-forward","generation":9,"pages_merged":12}`+"\n", path, base)
+		return
+	}
+	fmt.Printf(`{"branch":%q,"base":%q,"strategy":"by document path","added":["a.md","b.md"],"changed":["c.md"],"deleted":[],"already_applied":1}`+"\n", path, base)
 }

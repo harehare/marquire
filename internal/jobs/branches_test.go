@@ -1,6 +1,7 @@
 package jobs_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -330,6 +331,75 @@ func TestABranchFromAPointInTimeKeepsTheBackupItIsMadeFrom(t *testing.T) {
 
 		if !fail && e.prov.RestoredTo(d.ID) != at {
 			t.Fatalf("restored to %q, want %q", e.prov.RestoredTo(d.ID), at)
+		}
+	}
+}
+
+func TestABranchIsMergedOnItsSource(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+	br := e.cowBranch(src, "preview", time.Hour)
+
+	op := e.op("merge_branch", br.ID, br.ID.Resource())
+	e.drain(e.worker("w1"))
+
+	if got := e.get(op); got.State != "succeeded" {
+		t.Fatalf("operation: %+v", got)
+	}
+
+	if m := e.prov.Merged(src.ID); len(m) != 2 || m[0] != string(br.ID) || m[1] != op.ID {
+		t.Fatalf("merged on the source: %v", m)
+	}
+	// The branch is still there, still a branch.
+	if got := e.db(br); got.State != "active" || got.BranchedFrom != src.ID {
+		t.Fatalf("branch: %+v", got)
+	}
+}
+
+func TestAMergeThatConflictsFailsAndLeavesBothAsTheyWere(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+	br := e.cowBranch(src, "preview", time.Hour)
+	must(t, e.prov.ConflictOnMerge(br.ID))
+
+	op := e.op("merge_branch", br.ID, br.ID.Resource())
+	e.drain(e.worker("w1"))
+
+	got := e.get(op)
+	if got.State != "failed" || !strings.Contains(string(got.Error), "a.md: changed differently on both sides") {
+		t.Fatalf("a conflict names its paths: %+v / %s", got, got.Error)
+	}
+
+	if len(e.prov.Merged(src.ID)) != 0 {
+		t.Fatalf("a conflict merged %v", e.prov.Merged(src.ID))
+	}
+
+	if s, b := e.db(src), e.db(br); s.State != "active" || b.State != "active" {
+		t.Fatalf("source %+v, branch %+v", s, b)
+	}
+}
+
+func TestABranchIsReset(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.database("docs")
+	e.drain(e.worker("w1"))
+	br := e.cowBranch(src, "preview", time.Hour)
+
+	for _, c := range []struct {
+		typ  string
+		want string
+	}{{"reset_branch", "base"}, {"reset_branch_to_fork", "fork"}} {
+		op := e.op(c.typ, br.ID, br.ID.Resource())
+		e.drain(e.worker("w1"))
+
+		if got := e.get(op); got.State != "succeeded" {
+			t.Fatalf("%s: %+v", c.typ, got)
+		}
+
+		if got := e.prov.ResetTo(br.ID); got != c.want {
+			t.Fatalf("%s reset to %q, want %q", c.typ, got, c.want)
 		}
 	}
 }

@@ -209,8 +209,14 @@ const (
 	OpCompactDatabase OperationType = "compact_database"
 	// OpDetachDatabase makes a copy-on-write branch a database of its own that does not expire.
 	OpDetachDatabase OperationType = "detach_database"
-	OpCreateBackup   OperationType = "create_backup"
-	OpDeleteBackup   OperationType = "delete_backup"
+	// OpMergeBranch publishes a copy-on-write branch's changes on the database it was cut from.
+	OpMergeBranch OperationType = "merge_branch"
+	// OpResetBranch discards a copy-on-write branch's changes: back to its source as it is, or as it was at the fork.
+	OpResetBranch OperationType = "reset_branch"
+	// OpResetBranchToFork is OpResetBranch to the commit the branch was cut from.
+	OpResetBranchToFork OperationType = "reset_branch_to_fork"
+	OpCreateBackup      OperationType = "create_backup"
+	OpDeleteBackup      OperationType = "delete_backup"
 )
 
 // SagaPhase is whether an operation is running its steps or undoing them.
@@ -279,6 +285,13 @@ const (
 	// InstanceDetach makes a copy-on-write branch standalone: its store is rewritten with every page
 	// of its own, and given a write-ahead log.
 	InstanceDetach InstanceOpKind = "detach"
+	// InstanceMerge publishes the branch DatabaseID on its base SourceDatabaseID (mq-db branch
+	// merge). Both are stopped. BackupID names the operation, not a backup.
+	InstanceMerge InstanceOpKind = "merge"
+	// InstanceReset discards the branch's commits: back to its base's newest commit. The base may be running.
+	InstanceReset InstanceOpKind = "reset"
+	// InstanceResetFork is InstanceReset to the commit the branch was cut from.
+	InstanceResetFork InstanceOpKind = "reset_fork"
 )
 
 // InstanceOpState is where an agent's task stands; rejected means it cannot succeed.

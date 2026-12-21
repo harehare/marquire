@@ -12,6 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { BackupsPanel } from "./backups-panel";
 import { ConnectPanel } from "./connect-panel";
 import { DocumentsPanel } from "./documents-panel";
+import { MergePanel } from "./merge-panel";
 import { InsightsPanel } from "./insights-panel";
 import { OverviewPanel } from "./overview-panel";
 import { QueryPanel } from "./query-panel";
@@ -277,7 +278,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "insights" && <InsightsPanel d={d} active={tab === k} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
-            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} />{d.branch?.shares_pages ? <Detach d={d} /> : <Compact d={d} />}<BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
+            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} />{d.branch?.shares_pages ? <><MergePanel d={d} /><Detach d={d} /></> : <Compact d={d} />}<BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
           </div>
         ))}
       </div>

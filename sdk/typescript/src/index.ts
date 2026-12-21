@@ -393,6 +393,23 @@ export class Marquire {
     await this.wait(op.id);
   }
 
+  /**
+   * Publishes a branch made at once (one that shares its source's pages) on the database it was cut
+   * from, by document path, and waits. Both are stopped meanwhile. If a document was changed
+   * differently on both sides this rejects, and the message lists the paths; nothing is merged.
+   * The branch keeps its changes (`resetBranch` takes it back to the source). Needs db:write on both.
+   */
+  async mergeBranch(dbId: string): Promise<void> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/merge`, undefined, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
+  /** Throws a branch's changes away and waits: back to its source as it is now, or with `toFork` to where it was cut. The branch is stopped meanwhile. */
+  async resetBranch(dbId: string, toFork = false): Promise<void> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/reset`, { to_fork: toFork }, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
   /** Starts a database that is scaled to zero, so the next query does not wait for it. It is not a query. */
   async wake(dbId: string): Promise<"running" | "starting"> {
     return (await this.request<{ state: "running" | "starting" }>("POST", `/v1/databases/${dbId}/wake`)).data.state;

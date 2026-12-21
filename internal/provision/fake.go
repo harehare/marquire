@@ -231,6 +231,69 @@ func (f *Fake) Detach(ctx context.Context, dbID ids.DatabaseID, backupID string)
 	return n, "fake detach", err
 }
 
+// MergeBranch stands for publishing a branch on its source: the source notes it, and a file
+// named "merge-conflict" in the branch's directory makes it conflict.
+func (f *Fake) MergeBranch(ctx context.Context, branchID ids.DatabaseID, key string) (string, error) {
+	if err := f.enter("MergeBranch"); err != nil {
+		return "", err
+	}
+
+	base := f.BranchedFrom(branchID)
+	if base == "" {
+		return "", fmt.Errorf("database %s is not a branch: %w", branchID, ErrPermanent)
+	}
+
+	if _, err := os.Stat(filepath.Join(f.root, string(branchID), "merge-conflict")); err == nil {
+		return "", fmt.Errorf("merge conflict, nothing was merged:\n  a.md: changed differently on both sides: %w", ErrPermanent)
+	}
+
+	m, err := os.OpenFile(filepath.Join(f.root, string(base), "merged"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer m.Close()
+
+	_, err = fmt.Fprintln(m, branchID, key)
+
+	return "fake merge", err
+}
+
+// ResetBranch stands for resetting a branch: it notes to what.
+func (f *Fake) ResetBranch(ctx context.Context, branchID ids.DatabaseID, key string, toFork bool) error {
+	if err := f.enter("ResetBranch"); err != nil {
+		return err
+	}
+
+	if f.BranchedFrom(branchID) == "" {
+		return fmt.Errorf("database %s is not a branch: %w", branchID, ErrPermanent)
+	}
+	to := "base"
+	if toFork {
+		to = "fork"
+	}
+
+	return writeAtomic(filepath.Join(f.root, string(branchID), "reset"), []byte(to))
+}
+
+// ConflictOnMerge makes merging the branch conflict from now on.
+func (f *Fake) ConflictOnMerge(branchID ids.DatabaseID) error {
+	return writeAtomic(filepath.Join(f.root, string(branchID), "merge-conflict"), nil)
+}
+
+// Merged lists what has been merged into a database, one "branch key" a line.
+func (f *Fake) Merged(base ids.DatabaseID) []string {
+	b, _ := os.ReadFile(filepath.Join(f.root, string(base), "merged"))
+
+	return strings.Fields(strings.ReplaceAll(string(b), "\n", " "))
+}
+
+// ResetTo says to what a branch was last reset: "base", "fork", or "" if never.
+func (f *Fake) ResetTo(id ids.DatabaseID) string {
+	b, _ := os.ReadFile(filepath.Join(f.root, string(id), "reset"))
+
+	return string(b)
+}
+
 // BranchedFrom returns the database a copy-on-write branch was made from, or "".
 func (f *Fake) BranchedFrom(id ids.DatabaseID) ids.DatabaseID {
 	b, _ := os.ReadFile(filepath.Join(f.root, string(id), "branched-from"))

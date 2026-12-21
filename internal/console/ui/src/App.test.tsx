@@ -96,6 +96,23 @@ describe("console", () => {
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("insights?sort=count"))).toBe(true));
   });
 
+  it("merges a branch, and shows the documents that conflict", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
+    mockApi({
+      "GET /v1/databases/d1": branch,
+      "GET /v1/databases/d1/backups": { items: [] },
+      "GET /v1/databases/d1/backup-policy": { enabled: false, interval_seconds: 86400, retain: 7 },
+      "POST /v1/databases/d1/merge": { id: "op1", state: "pending" },
+      "GET /v1/operations/op1": { id: "op1", state: "failed", error: { detail: "merge conflict, nothing was merged:\n  a.md: changed differently on both sides" } },
+    });
+    mount("/databases/d1");
+    await userEvent.click(await screen.findByRole("tab", { name: "Backups" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop both and merge" }));
+    expect(await screen.findByText(/a\.md: changed differently on both sides/)).toBeInTheDocument();
+  });
+
   it("branches a database as it was at a time", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({

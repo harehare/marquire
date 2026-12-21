@@ -45,6 +45,27 @@ To keep one, **detach** it: `marquire db detach <branch>` (or `POST /v1/database
 
 Writes to either stay out of the other. An expired source branch is not deleted before the branches made from it.
 
+## Merge a branch, and reset it
+
+Changes made on a copy-on-write branch can be published on the database it was made from, and the branch can be taken back to it. Together with `db diff` this is the whole pull-request loop: branch, change, look, merge.
+
+```sh
+marquire db diff myproject pr-142            # what the branch changed
+marquire db merge pr-142                     # publish it on myproject
+marquire db reset pr-142                     # the branch takes what myproject holds now
+marquire db reset pr-142 -to-fork            # or goes back to where it was cut
+```
+
+- **A merge is by document path.** If `myproject` has not changed since the branch was made, the branch's pages are published as they are. If it has, the paths the branch added, changed or deleted are applied to it in one commit, and what `myproject` changed on its own is kept. A change inside a document counts as a change to the whole document.
+- **A conflict merges nothing.** A path changed to different results on both sides, or deleted on one side and changed on the other, fails the operation, and its error lists the paths (the console shows them). Edit one side, or `reset` the branch and make the change again, and merge again. A path changed to the same result on both sides is not a conflict.
+- **Only documents are merged.** Custom tables, views and vector indexes are not. A change made with SQL to a table of your own stays in the branch.
+- **Both databases are stopped while a merge runs**, seconds for a branch of documents, and answer `503` with `Retry-After`, as during a compaction. A reset stops only the branch. The source keeps running.
+- **The branch stays after a merge**, as it was. Reset it to bring it up to date, or delete it.
+- **The merge is a commit to the source** like any write, so its backups and replica stay valid, and a [point in time](#as-of-a-time) after it can be restored.
+- **Only a branch that shares its source's pages** can be merged or reset (one made with `--branch-cow`, see above). A branch made from a copy (a replicated source, or `--branch-cow` off) has nothing to merge by: change the source through the API instead. A branch that has branches of its own cannot be reset.
+- **A token** needs `db:write` for the branch and for its source. They need mq-db with `branch merge --json` (0.5.0).
+- The API is `POST /v1/databases/{id}/merge` and `POST /v1/databases/{id}/reset` (`{"to_fork": true}`), each `202` and an operation (`merge_branch`, `reset_branch`, `reset_branch_to_fork`). The SDKs have `mergeBranch` and `resetBranch` (`merge_branch`, `reset_branch` in Python, `Merge` and `Reset` in Go), and the Backups tab of a branch in the console has **Merge and reset**.
+
 ## In CI
 
 Make a branch per pull request, publish the changed docs to it, check them, and delete it when the pull request closes. The TTL cleans up after a workflow that never got to the last step.
@@ -53,6 +74,12 @@ Make a branch per pull request, publish the changed docs to it, check them, and 
 - run: marquire db branch docs "pr-${{ github.event.number }}" -ttl 168h
 - run: marquire upload "pr-${{ github.event.number }}" ./docs
 - run: marquire query "pr-${{ github.event.number }}" -f scripts/check-docs.sql
+```
+
+and, once the pull request is merged, publish the branch's documents on the database instead of uploading them again:
+
+```yaml
+- run: marquire db merge "pr-${{ github.event.number }}"
 ```
 
 ## API

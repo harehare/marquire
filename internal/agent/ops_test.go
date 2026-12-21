@@ -462,3 +462,135 @@ func TestADatabaseThatIsNotABranchCannotBeDetached(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 }
+
+// branchOf makes a copy-on-write branch of a stopped database on the host and returns both ids.
+func branchOf(t *testing.T, r *rig) (baseID, branchID string) {
+	t.Helper()
+
+	base := r.put("stopped", 1, store.DatabaseConfig{})
+	baseID = string(base.DatabaseID)
+	r.until(baseID, "stopped", phase("stopped"))
+
+	branchID = string(ids.New())
+	r.op("branch", branchID, baseID, "branch")
+
+	if op := r.untilOp("branch", branchID, "branch", "succeeded", "failed", "rejected"); op.State != "succeeded" {
+		t.Fatalf("branch: %+v", op)
+	}
+
+	return baseID, branchID
+}
+
+func TestABranchIsMergedOnItsBaseAndTheReportSaysWhat(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	baseID, branchID := branchOf(t, r)
+
+	r.op("merge", branchID, baseID, "m1")
+
+	op := r.untilOp("merge", branchID, "m1", "succeeded", "failed", "rejected")
+	if op.State != "succeeded" || !strings.Contains(op.Message, "2 added, 1 changed, 0 deleted, 1 already there") || !strings.Contains(op.Message, "a.md, b.md") {
+		t.Fatalf("%+v", op)
+	}
+
+	if !exists(filepath.Join(r.dir, baseID, "merged-by-stub")) {
+		t.Fatal("mq-db was not run on the base")
+	}
+	// The branch is still a branch: it keeps reading its base.
+	if b, _ := os.ReadFile(filepath.Join(r.dir, branchID, "cow-base")); strings.TrimSpace(string(b)) != baseID {
+		t.Fatalf("the branch lost its base: %q", b)
+	}
+
+	// A fast-forward is reported as such.
+	_ = os.WriteFile(filepath.Join(r.dir, branchID, "fast-forward"), nil, 0o600)
+	r.op("merge", branchID, baseID, "m2")
+
+	if op := r.untilOp("merge", branchID, "m2", "succeeded", "failed", "rejected"); op.State != "succeeded" || !strings.Contains(op.Message, "fast-forward: 12 pages") {
+		t.Fatalf("%+v", op)
+	}
+}
+
+func TestAMergeThatConflictsMergesNothingAndNamesThePaths(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	baseID, branchID := branchOf(t, r)
+	_ = os.WriteFile(filepath.Join(r.dir, branchID, "merge-conflict"), nil, 0o600)
+
+	r.op("merge", branchID, baseID, "m1")
+
+	op := r.untilOp("merge", branchID, "m1", "succeeded", "failed", "rejected")
+	if op.State != "rejected" || !strings.Contains(op.Message, "a.md: changed differently on both sides") || !strings.Contains(op.Message, "b.md: deleted in the base") {
+		t.Fatalf("a conflict is rejected with its paths: %+v", op)
+	}
+}
+
+func TestAMergeNeedsAnMqdbThatCanDoIt(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	baseID, branchID := branchOf(t, r)
+	_ = os.WriteFile(filepath.Join(r.dir, branchID, "old-mqdb"), nil, 0o600)
+	r.op("merge", branchID, baseID, "m1")
+
+	// An mq-db that does not know --json exits 2 as a conflict does: it must not be taken for one.
+	op := r.untilOp("merge", branchID, "m1", "succeeded", "failed", "rejected")
+	if op.State != "rejected" || !strings.Contains(op.Message, "no branch merge --json") {
+		t.Fatalf("%+v", op)
+	}
+}
+
+func TestAMergeThatFailsForAnotherReasonIsRetried(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	baseID, branchID := branchOf(t, r)
+	_ = os.WriteFile(filepath.Join(r.dir, branchID, "branch-merge-fails"), nil, 0o600)
+	r.op("merge", branchID, baseID, "m1")
+
+	if op := r.untilOp("merge", branchID, "m1", "succeeded", "failed", "rejected"); op.State != "failed" || !strings.Contains(op.Message, "simulated failure") {
+		t.Fatalf("%+v", op)
+	}
+}
+
+func TestOnlyABranchOfThatBaseCanBeMergedOrReset(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	baseID, branchID := branchOf(t, r)
+
+	other := r.put("stopped", 1, store.DatabaseConfig{})
+	otherID := string(other.DatabaseID)
+	r.until(otherID, "stopped", phase("stopped"))
+
+	r.op("merge", branchID, otherID, "wrong-base")
+	r.op("merge", baseID, otherID, "not-a-branch")
+	r.op("reset", baseID, "", "not-a-branch")
+
+	for _, c := range []struct {
+		kind store.InstanceOpKind
+		db   string
+		key  string
+	}{{"merge", branchID, "wrong-base"}, {"merge", baseID, "not-a-branch"}, {"reset", baseID, "not-a-branch"}} {
+		if op := r.untilOp(c.kind, c.db, c.key, "succeeded", "failed", "rejected"); op.State != "rejected" {
+			t.Fatalf("%s of %s: %+v", c.kind, c.db, op)
+		}
+	}
+}
+
+func TestABranchIsResetToItsBaseOrItsFork(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	_, branchID := branchOf(t, r)
+	marker := filepath.Join(r.dir, branchID, "reset-by-stub")
+
+	r.op("reset", branchID, "", "r1")
+
+	if op := r.untilOp("reset", branchID, "r1", "succeeded", "failed", "rejected"); op.State != "succeeded" || !strings.Contains(op.Message, "base's newest commit") {
+		t.Fatalf("%+v", op)
+	}
+
+	if b, _ := os.ReadFile(marker); strings.Contains(string(b), "--to-fork") {
+		t.Fatalf("a plain reset went to the fork: %s", b)
+	}
+
+	r.op("reset_fork", branchID, "", "r2")
+
+	if op := r.untilOp("reset_fork", branchID, "r2", "succeeded", "failed", "rejected"); op.State != "succeeded" || !strings.Contains(op.Message, "cut from") {
+		t.Fatalf("%+v", op)
+	}
+
+	if b, _ := os.ReadFile(marker); !strings.Contains(string(b), "--to-fork") {
+		t.Fatalf("a reset to the fork did not say so: %s", b)
+	}
+}

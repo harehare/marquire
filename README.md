@@ -36,6 +36,7 @@ Your Markdown stays in git; Marquire is where it is searched and queried. [Set i
 - **Query gateway**: `POST /v1/databases/{id}/sql` is relayed to the database with per-organization isolation, concurrency limits and a circuit breaker
 - **Web console**: a dashboard of databases, usage and recent activity; per-database overview, SQL editor with completion and highlighting, document list with tag filter and preview, connection snippets and backups; tokens, MFA (QR code) and organization settings
 - **Usage and quotas**: monthly query counts, data returned, database size, per-plan limits; owners and admins get an email at 80% and 100% of the monthly query limit
+- **Merge and reset a branch**: publish a branch's documents on the database it was made from, by document path (a conflict merges nothing and names the paths), and take the branch back to it: `marquire db merge`, `marquire db reset`, the API, the SDKs and the console ([guide](docs/books/src/guides/branches.md#merge-a-branch-and-reset-it))
 - **Query insights**: what each database was asked, grouped by the shape of the statement (values removed): runs, errors, total and slowest time, in the console, `marquire db insights`, the API and the SDKs; also exported to OpenTelemetry ([guide](docs/books/src/guides/insights.md))
 - **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](docs/runbooks/load-test.md))
 - **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs
@@ -97,6 +98,7 @@ marquire session ls                           # where you are signed in; rm <id>
 marquire backup create docs
 marquire db branch docs pr-142 -ttl 72h     # a copy that deletes itself; db detach <branch> keeps it
 marquire db branch docs before-upload -at 90m  # a copy of how it was 90 minutes ago
+marquire db merge pr-142                     # publish a --branch-cow branch on its source; db reset takes it back
 marquire db diff docs pr-142                 # which documents the branch changed
 marquire db compact docs                     # reclaim dead space (stops the database while it runs)
 marquire backup download docs <backup-id>   # a gzipped copy that mq-db restore reads

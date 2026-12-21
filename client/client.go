@@ -1209,6 +1209,30 @@ func (c *Client) Detach(ctx context.Context, dbID string) error {
 	return c.Wait(ctx, op.ID)
 }
 
+// Merge publishes a branch made at once (one that shares its source's pages) on the database it
+// was made from, by document path, and waits for it. Both are stopped while it runs. If the same
+// document was changed differently on both sides the error lists the paths and nothing is merged.
+// The branch keeps its changes; Reset takes it back to its source.
+func (c *Client) Merge(ctx context.Context, branchID string) error {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+branchID+"/merge", nil, idem(), &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
+// Reset throws away a branch's changes and waits: it goes back to its source as it is now, or with
+// toFork to the commit it was cut from. The branch is stopped while it runs; its source is not.
+func (c *Client) Reset(ctx context.Context, branchID string, toFork bool) error {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+branchID+"/reset", map[string]any{"to_fork": toFork}, idem(), &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
 // Wake starts a database that is scaled to zero, so that the next query does not wait for it. It
 // returns "running" or "starting".
 func (c *Client) Wake(ctx context.Context, dbID string) (string, error) {

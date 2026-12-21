@@ -65,6 +65,17 @@ type Provisioner interface {
 	// held, its store rewritten to own every page and given a log, then a base backup of it as
 	// backupID. Call Release when done, whatever the outcome.
 	Detach(ctx context.Context, dbID ids.DatabaseID, backupID string) (bytes int64, note string, err error)
+	// MergeBranch publishes the copy-on-write branch branchID on the database it was cut from, by
+	// document path: both are stopped and held while it runs, and what the branch changed is
+	// applied to the source in one commit. A path changed differently on both sides is a conflict:
+	// nothing is merged and the error is permanent, its text listing the paths. key names the
+	// attempt, so a retry is the same one. The branch stays and keeps its changes. Call Release for
+	// branchID and its source when done, whatever the outcome. It returns what was merged.
+	MergeBranch(ctx context.Context, branchID ids.DatabaseID, key string) (note string, err error)
+	// ResetBranch discards the copy-on-write branch's own commits: back to its source's newest
+	// commit, or with toFork to the commit it was cut from. The branch is stopped and held while
+	// it runs (its source is not touched, and may keep running). Call Release when done.
+	ResetBranch(ctx context.Context, branchID ids.DatabaseID, key string, toFork bool) error
 	// Release lets a database stopped by Compact be woken again. It stays stopped until the
 	// next query. Releasing one that is not held succeeds.
 	Release(ctx context.Context, dbID ids.DatabaseID) error
