@@ -365,3 +365,17 @@ func TestRealWakeCompactAndInsights(t *testing.T) {
 		t.Fatalf("insights: %q", out)
 	}
 }
+
+func TestRealMetricsAnswersBeforeAnyReading(t *testing.T) {
+	startReal(t)
+	mustDB(t, "create", "docs")
+
+	// A database that has not run for a minute has no readings: that is an answer, not an error.
+	if out := mustDB(t, "metrics", "docs", "-range", "1h"); !strings.Contains(out, "no readings") && !strings.Contains(out, "TIME") {
+		t.Fatalf("metrics: %q", out)
+	}
+
+	if _, _, err := db(t, "metrics", "docs", "-range", "3d"); err == nil {
+		t.Fatal("a range the service does not know must be refused")
+	}
+}

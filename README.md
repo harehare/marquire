@@ -101,6 +101,7 @@ marquire db branch docs pr-142 -ttl 72h     # a copy that deletes itself; db det
 marquire db branch docs before-upload -at 90m  # a copy of how it was 90 minutes ago
 marquire db merge pr-142                     # publish a --branch-cow branch on its source; db reset takes it back
 marquire db diff docs pr-142                 # which documents the branch changed
+marquire db metrics docs -range 24h          # CPU, memory and store size over time
 marquire db compact docs                     # reclaim dead space (stops the database while it runs)
 marquire backup download docs <backup-id>   # a gzipped copy that mq-db restore reads
 marquire invite create teammate@example.com -role member   # they accept with: marquire invite accept <token>

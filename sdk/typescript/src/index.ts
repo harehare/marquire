@@ -66,6 +66,14 @@ export interface InsightOptions {
   /** At most 200. Default 50. */
   limit?: number;
 }
+/** What a database used over one span. memory_bytes and cpu_cores are absent where the host cannot measure them. */
+export interface MetricPoint { time: string; memory_bytes?: number; cpu_cores?: number; store_bytes: number; documents: number }
+export interface Metrics {
+  range: "1h" | "24h" | "7d"; step_seconds: number;
+  /** What the plan lets the database use; absent when it is left to the host. */
+  memory_limit_bytes?: number; cpu_limit?: number;
+  points: MetricPoint[];
+}
 export interface Member { user_id: string; email: string; role: string; create_time: string }
 export type Role = "owner" | "admin" | "member";
 export interface Invitation {
@@ -427,6 +435,11 @@ export class Marquire {
     for (const [k, v] of Object.entries(o)) if (v !== undefined) q.set(k, String(v));
     const qs = q.size > 0 ? `?${q}` : "";
     return (await this.request<{ items: Insight[] }>("GET", `/v1/databases/${dbId}/insights${qs}`)).data.items;
+  }
+
+  /** How much memory and CPU a database used, and how big its store was, over the last hour, day (default) or week. It does not wake the database. */
+  async metrics(dbId: string, range: "1h" | "24h" | "7d" = "24h"): Promise<Metrics> {
+    return (await this.request<Metrics>("GET", `/v1/databases/${dbId}/metrics?range=${range}`)).data;
   }
 
   /** Starts a database and resolves when it serves queries; onProgress gets the instance's phase each time it is asked. */

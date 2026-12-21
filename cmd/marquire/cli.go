@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> | reset <branch> [-to-fork] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> | reset <branch> [-to-fork] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -255,7 +255,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | merge <branch> | reset <branch> [-to-fork] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | merge <branch> | reset <branch> [-to-fork] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>")
 	}
 
 	c, err := api()
@@ -504,6 +504,53 @@ func dbCmd(args []string) error {
 		}
 
 		return w.Flush()
+	case "metrics":
+		fs := newFlags("db metrics")
+		rng := fs.String("range", "24h", "1h, 24h or 7d")
+
+		if err := fs.Parse(reorder(args[1:], "range")); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: marquire db metrics <db> [-range 1h|24h|7d]")
+		}
+
+		d, err := c.FindDatabase(ctx, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+
+		m, err := c.Metrics(ctx, d.ID, *rng)
+		if err != nil {
+			return err
+		}
+
+		if len(m.Points) == 0 {
+			fmt.Println("no readings in this range (the database was stopped, or has not been running for a minute)")
+			return nil
+		}
+
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "TIME\tCPU\tMEMORY\tSTORE\tDOCUMENTS")
+
+		for _, p := range m.Points {
+			cpu, mem := "-", "-"
+			if p.CPUCores != nil {
+				cpu = fmt.Sprintf("%.2f", *p.CPUCores)
+			}
+
+			if p.MemoryBytes != nil {
+				mem = humanBytes(*p.MemoryBytes)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n", p.Time.Local().Format("01-02 15:04"), cpu, mem, humanBytes(p.StoreBytes), p.Documents)
+		}
+
+		if err := w.Flush(); err != nil {
+			return err
+		}
+
+		if m.MemoryLimitBytes > 0 || m.CPULimit > 0 {
+			fmt.Printf("limits: %.2f cores, %s memory\n", m.CPULimit, humanBytes(m.MemoryLimitBytes))
+		}
+
+		return nil
 	case "rm":
 		if len(args) != 2 {
 			return errors.New("usage: marquire db rm <db>")
@@ -1583,4 +1630,20 @@ func parseAt(v string, now time.Time) (time.Time, error) {
 	}
 
 	return t, nil
+}
+
+// humanBytes writes a size the way people read it: 1.5 MiB.
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGT"[exp])
 }

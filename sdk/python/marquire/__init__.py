@@ -204,6 +204,11 @@ class Marquire:
         path = f"/v1/databases/{db_id}/insights" + (("?" + urllib.parse.urlencode(q)) if q else "")
         return self._request("GET", path)[0]["items"]
 
+    def metrics(self, db_id: str, range: str = "24h") -> dict:
+        """How much memory and CPU a database used, and how big its store was, over the last "1h", "24h" or "7d".
+        Points are absent for spans when it was stopped; memory_bytes and cpu_cores are absent where the host cannot measure them. It does not wake the database."""
+        return self._request("GET", f"/v1/databases/{db_id}/metrics?range={urllib.parse.quote(range)}")[0]
+
     def wake_and_wait(self, db_id: str, on_progress=None) -> None:
         """Starts a database and returns when it serves queries. on_progress(phase) is called each time it is asked."""
         deadline = time.monotonic() + self.timeout

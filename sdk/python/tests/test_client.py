@@ -103,6 +103,10 @@ class ClientTest(unittest.TestCase):
         self.c.reset_branch("b", to_fork=True)
         self.assertEqual(Fake.calls[2][2], {"to_fork": True})
 
+    def test_metrics_asks_for_the_range(self):
+        Fake.script = {("GET", "/v1/databases/d/metrics?range=7d"): [(200, {"range": "7d", "step_seconds": 3060, "points": [{"store_bytes": 5}]}, {})]}
+        self.assertEqual(self.c.metrics("d", "7d")["points"][0]["store_bytes"], 5)
+
     def test_insights_passes_the_options_and_returns_the_items(self):
         Fake.script = {("GET", "/v1/databases/d/insights?sort=count&limit=5"): [(200, {"items": [{"shape": "select ?", "queries": 3}]}, {})]}
         self.assertEqual(self.c.insights("d", sort="count", limit=5)[0]["queries"], 3)

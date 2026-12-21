@@ -1359,6 +1359,43 @@ func (c *Client) Insights(ctx context.Context, dbID string, o InsightOptions) ([
 	return out.Items, nil
 }
 
+// MetricPoint is what a database used over one span. MemoryBytes and CPUCores are nil where the
+// host cannot measure them.
+type MetricPoint struct {
+	Time        time.Time `json:"time"`
+	MemoryBytes *int64    `json:"memory_bytes,omitempty"`
+	CPUCores    *float64  `json:"cpu_cores,omitempty"`
+	StoreBytes  int64     `json:"store_bytes"`
+	Documents   int64     `json:"documents"`
+}
+
+// Metrics is a database's usage over a range, with what its plan lets it use (zero when it is left
+// to the host).
+type Metrics struct {
+	Range            string        `json:"range"`
+	StepSeconds      int           `json:"step_seconds"`
+	MemoryLimitBytes int64         `json:"memory_limit_bytes"`
+	CPULimit         float64       `json:"cpu_limit"`
+	Points           []MetricPoint `json:"points"`
+}
+
+// Metrics reports how much memory and CPU a database used, and how big its store was, over the
+// last "1h", "24h" (the default when empty) or "7d". Spans when it was stopped have no points. It
+// does not wake the database.
+func (c *Client) Metrics(ctx context.Context, dbID, rng string) (*Metrics, error) {
+	path := "/v1/databases/" + dbID + "/metrics"
+	if rng != "" {
+		path += "?range=" + url.QueryEscape(rng)
+	}
+
+	var out Metrics
+	if _, err := c.do(ctx, "GET", path, nil, nil, &out); err != nil {
+		return nil, err
+	}
+
+	return &out, nil
+}
+
 // WakeAndWait starts a database that is scaled to zero and returns when it serves queries. progress,
 // if not nil, is called with the instance's phase each time it is asked.
 func (c *Client) WakeAndWait(ctx context.Context, dbID string, progress func(phase string)) error {
