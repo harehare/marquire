@@ -254,7 +254,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | merge <branch> | reset <branch> [-to-fork] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>")
 	}
 
 	c, err := api()

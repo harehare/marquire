@@ -123,6 +123,31 @@ class Marquire:
             body["config"] = cfg
         return self._finish(self._request("POST", "/v1/databases", body, {"Idempotency-Key": _key()})[0])
 
+    def update_database(self, db_id: str, *, name: Optional[str] = None, config: Optional[dict] = None) -> dict:
+        """Renames a database and/or changes its settings, waits, and returns it. A setting left out stays
+        as it is. Changing protected needs db:admin."""
+        body: dict[str, Any] = {}
+        if name is not None:
+            body["name"] = name
+        if config:
+            body["config"] = config
+        if not body:
+            raise ValueError("give a name or a config")
+        _, headers = self._request("GET", f"/v1/databases/{db_id}")
+        etag = next((v for k, v in headers.items() if k.lower() == "etag"), "")
+        op = self._request("PATCH", f"/v1/databases/{db_id}", body, {"If-Match": etag, "Idempotency-Key": _key()})[0]
+        self.wait(op["id"])
+        return self.get_database(db_id)
+
+    def protect_database(self, db_id: str) -> dict:
+        """Refuses every write made directly to a database (documents, imports, SQL that changes anything) and
+        its deletion, for every token. It changes by merging a branch into it (merge_branch). Needs db:admin."""
+        return self.update_database(db_id, config={"protected": True})
+
+    def unprotect_database(self, db_id: str) -> dict:
+        """Allows writes to a protected database again. Needs db:admin."""
+        return self.update_database(db_id, config={"protected": False})
+
     def delete_database(self, db_id: str) -> None:
         _, headers = self._request("GET", f"/v1/databases/{db_id}")
         etag = next((v for k, v in headers.items() if k.lower() == "etag"), "")

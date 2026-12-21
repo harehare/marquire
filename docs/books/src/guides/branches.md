@@ -79,7 +79,7 @@ marquire db protect myproject      # unprotect to undo
 - **Not refused**: merging a branch into it, and everything the service does itself (backups, compaction, a restore into a new database).
 - **A branch, or a restore, made from it is not protected**, so it can be written to.
 - **Who**: turning protection on or off needs `db:admin`. A token that can write cannot lift it.
-- It is the `protected` field of the database's config (`PATCH /v1/databases/{id}`), and a switch on the Backups tab in the console.
+- It is the `protected` field of the database's config (`PATCH /v1/databases/{id}`, or at creation), `protect` and `unprotect` in the TypeScript SDK (`protect_database`, `unprotect_database` in Python), and a switch on the Backups tab in the console.
 
 ## In CI
 

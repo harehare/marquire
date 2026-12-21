@@ -30,7 +30,7 @@ class Fake(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    do_GET = do_POST = do_PUT = do_DELETE = _serve
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _serve
 
 
 class ClientTest(unittest.TestCase):
@@ -150,6 +150,78 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(MarquireError) as cm:
             self.c.sql("d", "SELECT 1")
         self.assertEqual((cm.exception.status, cm.exception.code), (403, "quota-exceeded"))
+
+    def _updating(self, final):
+        Fake.script = {
+            ("GET", "/v1/databases/d"): [(200, final, {"ETag": '"v3"'})],
+            ("PATCH", "/v1/databases/d"): [(202, {"id": "op1"}, {})],
+            ("GET", "/v1/operations/op1"): [(200, {"id": "op1", "state": "running"}, {}), (200, {"id": "op1", "state": "succeeded"}, {})],
+        }
+
+    def test_protect_sends_the_setting_with_the_etag_and_waits(self):
+        self._updating({"id": "d", "name": "prod", "config": {"protected": True}})
+        db = self.c.protect_database("d")
+        self.assertTrue(db["config"]["protected"])
+        patch = next(c for c in Fake.calls if c[0] == "PATCH")
+        self.assertEqual(patch[2], {"config": {"protected": True}})
+        self.assertEqual(patch[3]["If-Match"], '"v3"')
+        self.assertTrue(patch[3]["Idempotency-Key"])
+        self.assertEqual(Fake.calls[-1][1], "/v1/databases/d")  # and it is read again once done
+
+    def test_unprotect_sends_false_not_nothing(self):
+        self._updating({"id": "d", "name": "prod", "config": {"protected": False}})
+        self.c.unprotect_database("d")
+        self.assertEqual(next(c for c in Fake.calls if c[0] == "PATCH")[2], {"config": {"protected": False}})
+
+    def test_update_database_sends_only_what_it_is_given(self):
+        self._updating({"id": "d", "name": "renamed"})
+        self.c.update_database("d", name="renamed")
+        self.assertEqual(next(c for c in Fake.calls if c[0] == "PATCH")[2], {"name": "renamed"})
+        with self.assertRaises(ValueError):
+            self.c.update_database("d")
+
+    def test_a_token_that_may_not_change_protection_gets_the_problem(self):
+        Fake.script = {
+            ("GET", "/v1/databases/d"): [(200, {"id": "d"}, {"ETag": '"v1"'})],
+            ("PATCH", "/v1/databases/d"): [(403, {"title": "Forbidden", "detail": "token lacks scope db:admin", "type": "urn:marquire:problem:forbidden"}, {})],
+        }
+        with self.assertRaises(MarquireError) as cm:
+            self.c.protect_database("d")
+        self.assertEqual((cm.exception.status, cm.exception.code), (403, "forbidden"))
+
+    def test_a_protected_database_is_not_deleted(self):
+        Fake.script = {
+            ("GET", "/v1/databases/d"): [(200, {"id": "d"}, {"ETag": '"v1"'})],
+            ("DELETE", "/v1/databases/d"): [(409, {"title": "Conflict", "detail": "the database is protected", "type": "urn:marquire:problem:conflict"}, {})],
+        }
+        with self.assertRaises(MarquireError) as cm:
+            self.c.delete_database("d")
+        self.assertEqual(cm.exception.status, 409)
+        self.assertIn("protected", str(cm.exception))
+
+    def test_a_database_can_be_created_protected(self):
+        Fake.script = {
+            ("POST", "/v1/databases"): [(202, {"id": "op1", "resource": "databases/d"}, {})],
+            ("GET", "/v1/operations/op1"): [(200, {"id": "op1", "state": "succeeded"}, {})],
+            ("GET", "/v1/databases/d"): [(200, {"id": "d"}, {})],
+        }
+        self.c.create_database("prod", config={"protected": True}, idle_after_s=600)
+        self.assertEqual(Fake.calls[0][2], {"name": "prod", "config": {"protected": True, "idle_after_s": 600}})
+
+    def test_merge_and_reset_send_the_right_requests(self):
+        Fake.script = {
+            ("POST", "/v1/databases/b/merge"): [(202, {"id": "m"}, {})],
+            ("POST", "/v1/databases/b/reset"): [(202, {"id": "r"}, {})],
+            ("GET", "/v1/operations/m"): [(200, {"id": "m", "state": "failed", "error": {"detail": "merge conflict: a.md"}}, {})],
+            ("GET", "/v1/operations/r"): [(200, {"id": "r", "state": "succeeded"}, {})],
+        }
+        with self.assertRaises(Exception) as cm:
+            self.c.merge_branch("b")
+        self.assertIn("a.md", str(cm.exception))
+        self.c.reset_branch("b")
+        self.c.reset_branch("b", to_fork=True)
+        resets = [c[2] for c in Fake.calls if c[1] == "/v1/databases/b/reset"]
+        self.assertEqual(resets, [{"to_fork": False}, {"to_fork": True}])
 
 
 if __name__ == "__main__":

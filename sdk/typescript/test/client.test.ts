@@ -223,3 +223,47 @@ test("insights of a database that has been asked nothing is empty, and a bad sor
   // @ts-expect-error not one of the allowed orders
   await assert.rejects(c.insights(db.id, { sort: "nope" }), MarquireError);
 });
+
+test("a database is protected, unprotected and renamed; a protected one is not deleted; a copy is not merged or reset", async () => {
+  const c = new Marquire({ baseUrl: base, pollIntervalMs: 20 });
+  await c.signup("protect@example.com", "a long enough pass");
+  await c.verifyEmail(mailToken("protect@example.com", "Confirm"));
+
+  const prod = await c.createDatabase("prod", { protected: true });
+  assert.equal(prod.config?.protected, true);
+  assert.equal((await c.createDatabase("open")).config?.protected, undefined);
+
+  // Another change leaves protection as it is.
+  const renamed = await c.updateDatabase(prod.id, { name: "prod2" });
+  assert.equal(renamed.name, "prod2");
+  assert.equal(renamed.config?.protected, true);
+
+  await assert.rejects(c.deleteDatabase(prod.id), (e: MarquireError) => e.status === 409 && /protected/.test(e.message));
+  assert.equal((await c.unprotect(prod.id)).config?.protected, false);
+  assert.equal((await c.protect(prod.id)).config?.protected, true);
+  await c.unprotect(prod.id);
+  await c.deleteDatabase(prod.id);
+  await assert.rejects(c.getDatabase(prod.id), (e: MarquireError) => e.status === 404);
+
+  // A branch that shares no pages with its source (this one is a copy) is neither merged nor reset.
+  const src = await c.createDatabase("src");
+  const br = await c.branch(src.id, "pr-1");
+  await assert.rejects(c.mergeBranch(br.id), MarquireError);
+  await assert.rejects(c.resetBranch(br.id), MarquireError);
+  await assert.rejects(c.resetBranch(br.id, true), MarquireError);
+  await assert.rejects(c.mergeBranch(src.id), MarquireError); // no branch at all
+});
+
+test("a token that may only write cannot change protection", async () => {
+  const c = new Marquire({ baseUrl: base, pollIntervalMs: 20 });
+  await c.signup("protect-scope@example.com", "a long enough pass");
+  await c.verifyEmail(mailToken("protect-scope@example.com", "Confirm"));
+  const db = await c.createDatabase("guarded");
+  const writer = new Marquire({ baseUrl: base, token: (await c.createToken({ name: "ci", scopes: ["db:read", "db:write"] })).secret, pollIntervalMs: 20 });
+  await assert.rejects(writer.protect(db.id), (e: MarquireError) => e.status === 403);
+  await c.protect(db.id);
+  await assert.rejects(writer.unprotect(db.id), (e: MarquireError) => e.status === 403);
+  assert.equal((await writer.getDatabase(db.id)).config?.protected, true);
+  // It still renames, which is a write like any other.
+  assert.equal((await writer.updateDatabase(db.id, { name: "guarded2" })).name, "guarded2");
+});

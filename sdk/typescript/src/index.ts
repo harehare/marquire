@@ -357,9 +357,9 @@ export class Marquire {
     return found;
   }
 
-  /** Creates a database and waits until it is active. */
-  async createDatabase(name: string): Promise<Database> {
-    const { data: op } = await this.request<Operation>("POST", "/v1/databases", { name }, { "Idempotency-Key": newKey() });
+  /** Creates a database and waits until it is active. `config` sets what it should start with, such as `protected`. */
+  async createDatabase(name: string, config?: DatabaseConfig): Promise<Database> {
+    const { data: op } = await this.request<Operation>("POST", "/v1/databases", { name, ...(config ? { config } : {}) }, { "Idempotency-Key": newKey() });
     await this.wait(op.id);
     return this.getDatabase((op.resource ?? "").replace(/^databases\//, ""));
   }
@@ -433,7 +433,29 @@ export class Marquire {
     }
   }
 
-  /** Deletes a database and waits until it is gone. */
+  /**
+   * Renames a database and/or changes its settings, waits, and returns it. A setting left out stays
+   * as it is. Changing `protected` needs db:admin.
+   */
+  async updateDatabase(dbId: string, patch: { name?: string; config?: DatabaseConfig }): Promise<Database> {
+    const { headers } = await this.request("GET", `/v1/databases/${dbId}`);
+    const { data: op } = await this.request<Operation>("PATCH", `/v1/databases/${dbId}`, patch,
+      { "If-Match": headers.get("ETag") ?? "", "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+    return this.getDatabase(dbId);
+  }
+
+  /**
+   * Refuses every write made directly to a database (documents, imports, SQL that changes anything)
+   * and its deletion, for every token. It changes by merging a branch into it (`mergeBranch`).
+   * Needs db:admin.
+   */
+  protect(dbId: string): Promise<Database> { return this.updateDatabase(dbId, { config: { protected: true } }); }
+
+  /** Allows writes to a protected database again. Needs db:admin. */
+  unprotect(dbId: string): Promise<Database> { return this.updateDatabase(dbId, { config: { protected: false } }); }
+
+  /** Deletes a database and waits until it is gone. A protected database is refused (409): unprotect it first. */
   async deleteDatabase(id: string): Promise<void> {
     const { headers } = await this.request("GET", `/v1/databases/${id}`);
     const { data: op } = await this.request<Operation>("DELETE", `/v1/databases/${id}`, undefined,
