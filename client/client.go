@@ -1108,6 +1108,57 @@ func (c *Client) UnlinkOAuthProvider(ctx context.Context, provider string) error
 	return err
 }
 
+// OrgSSO is an organization's own sign-in provider. The client secret is never returned.
+type OrgSSO struct {
+	Configured  bool   `json:"configured"`
+	Required    bool   `json:"required"`
+	Issuer      string `json:"issuer"`
+	ClientID    string `json:"client_id"`
+	CallbackURL string `json:"callback_url"` // register this at the provider; empty if the service has no public address
+	LoginURL    string `json:"login_url"`
+	UpdateTime  string `json:"update_time"`
+}
+
+func (c *Client) GetOrgSSO(ctx context.Context, orgID string) (OrgSSO, error) {
+	var s OrgSSO
+	_, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/sso", nil, nil, &s)
+
+	return s, err
+}
+
+// SetOrgSSO connects the organization's OpenID Connect provider. The service checks the issuer's
+// discovery document first. clientSecret may be empty to keep the one already stored, unless the
+// issuer changes. Needs an admin.
+func (c *Client) SetOrgSSO(ctx context.Context, orgID, issuer, clientID, clientSecret string) (OrgSSO, error) {
+	body := map[string]string{"issuer": issuer, "client_id": clientID}
+	if clientSecret != "" {
+		body["client_secret"] = clientSecret
+	}
+	var s OrgSSO
+	_, err := c.do(ctx, "PUT", "/v1/orgs/"+orgID+"/sso", body, nil, &s)
+
+	return s, err
+}
+
+// DeleteOrgSSO removes the provider, which unlinks everyone and ends the requirement.
+func (c *Client) DeleteOrgSSO(ctx context.Context, orgID string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/orgs/"+orgID+"/sso", nil, nil, nil)
+	return err
+}
+
+// RequireSSO makes members and admins sign in with the provider (owners are exempt). The caller
+// must have linked the provider themselves, which is done in the browser, on the account page.
+func (c *Client) RequireSSO(ctx context.Context, orgID string, required bool) error {
+	_, err := c.do(ctx, "PUT", "/v1/orgs/"+orgID+"/sso/requirement", map[string]bool{"required": required}, nil, nil)
+	return err
+}
+
+// UnlinkSSO unlinks the caller's account from the organization's provider.
+func (c *Client) UnlinkSSO(ctx context.Context, orgID string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/sso/"+orgID+"/link", nil, nil, nil)
+	return err
+}
+
 func cmpOr(v, def string) string {
 	if v == "" {
 		return def

@@ -32,7 +32,13 @@ export interface Session {
 export type OAuthProviderId = "github" | "google";
 export interface OAuthProvider { id: OAuthProviderId; name: string }
 /** A provider account linked to the signed-in user. */
-export interface Identity { provider: OAuthProviderId; email: string; create_time: string }
+export interface Identity { provider: string; email: string; create_time: string; org_id?: string }
+/** An organization's own OpenID Connect provider. The client secret is never returned. */
+export interface OrgSso {
+  configured: boolean; required: boolean; issuer?: string; client_id?: string;
+  /** Register this at the provider. Empty if the service has no public address. */
+  callback_url: string; login_url: string; update_time?: string;
+}
 /** Returned once, when a token is created: `secret` is never shown again. */
 export interface TokenCreated { token: Token; secret: string }
 export interface AuthResult { user: User; org: Org; token: TokenCreated }
@@ -609,7 +615,7 @@ export class Marquire {
 
   /**
    * Trades the one-time code from a provider sign-in (`sso=` in the address the browser comes
-   * back to) for a session, and uses it from now on. With multi-factor authentication on, the
+   * back to; for an organization's provider it reads `ORG.CODE`) for a session, and uses it from now on. With multi-factor authentication on, the
    * first try fails with `mfa-required` and leaves the code usable: repeat with `mfaCode`.
    */
   async exchangeOAuthCode(code: string, mfaCode?: string): Promise<AuthResult> {
@@ -631,6 +637,39 @@ export class Marquire {
   /** Unlinks a provider. Fails with 409 if it is the only way to sign in. */
   async unlinkOAuthProvider(provider: OAuthProviderId): Promise<void> {
     await this.request("DELETE", `/v1/oauth/${provider}/link`);
+  }
+
+  // ---- single sign-on of an organization
+
+  async getOrgSso(orgId: string): Promise<OrgSso> {
+    return (await this.request<OrgSso>("GET", `/v1/orgs/${orgId}/sso`)).data;
+  }
+
+  /**
+   * Connects the organization's OpenID Connect provider; the service checks the issuer's discovery
+   * document first. Leave `clientSecret` out to keep the stored one (the issuer must not change).
+   * Needs an admin.
+   */
+  async setOrgSso(orgId: string, issuer: string, clientId: string, clientSecret?: string): Promise<OrgSso> {
+    return (await this.request<OrgSso>("PUT", `/v1/orgs/${orgId}/sso`, { issuer, client_id: clientId, ...(clientSecret ? { client_secret: clientSecret } : {}) })).data;
+  }
+
+  /** Removes the provider. Everyone is unlinked from it and it stops being required. */
+  async deleteOrgSso(orgId: string): Promise<void> {
+    await this.request("DELETE", `/v1/orgs/${orgId}/sso`);
+  }
+
+  /**
+   * Makes members and admins sign in with the provider; owners are exempt and API tokens are
+   * unaffected. The caller must have linked the provider themselves in the browser first.
+   */
+  async requireSso(orgId: string, required: boolean): Promise<void> {
+    await this.request("PUT", `/v1/orgs/${orgId}/sso/requirement`, { required });
+  }
+
+  /** Unlinks the caller's account from the organization's provider. */
+  async unlinkSso(orgId: string): Promise<void> {
+    await this.request("DELETE", `/v1/sso/${orgId}/link`);
   }
 
   // ---- sessions

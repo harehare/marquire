@@ -261,6 +261,35 @@ class Marquire:
         """Monthly usage: queries, data, running seconds and cold starts. month is "YYYY-MM"."""
         return self._request("GET", "/v1/usage" + (f"?month={urllib.parse.quote(month)}" if month else ""))[0]
 
+    def get_org_sso(self, org_id: str) -> dict:
+        """The organization's own sign-in provider (OpenID Connect). The client secret is never returned."""
+        return self._data("GET", f"/v1/orgs/{org_id}/sso")
+
+    def set_org_sso(self, org_id: str, issuer: str, client_id: str, client_secret: Optional[str] = None) -> dict:
+        """Connects the provider; the service checks the issuer's discovery document first.
+
+        Leave client_secret out to keep the stored one (the issuer must not change). Needs an admin.
+        """
+        body = {"issuer": issuer, "client_id": client_id}
+        if client_secret:
+            body["client_secret"] = client_secret
+        return self._data("PUT", f"/v1/orgs/{org_id}/sso", body)
+
+    def delete_org_sso(self, org_id: str) -> None:
+        """Removes the provider: everyone is unlinked from it and it stops being required."""
+        self._data("DELETE", f"/v1/orgs/{org_id}/sso")
+
+    def require_sso(self, org_id: str, required: bool = True) -> None:
+        """Members and admins must sign in with the provider; owners are exempt, API tokens unaffected.
+
+        The caller must have linked the provider themselves in the browser first.
+        """
+        self._data("PUT", f"/v1/orgs/{org_id}/sso/requirement", {"required": required})
+
+    def unlink_sso(self, org_id: str) -> None:
+        """Unlinks the caller's account from the organization's provider."""
+        self._data("DELETE", f"/v1/sso/{org_id}/link")
+
 
 def _key() -> str:
     return secrets.token_hex(12)

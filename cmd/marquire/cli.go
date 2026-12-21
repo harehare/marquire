@@ -44,6 +44,7 @@ user commands:
   activity   the organization's audit log, newest first: marquire activity [-action token.] [-n 50]
   webhook    ls | create <url> [-events a,b] | test <id> | log <id> | pause <id> | resume <id> | rm <id>
   password   reset (forgot it) | change
+  sso        show | set <issuer> -client-id <id> | require | unrequire | unlink | rm   (the organization's own OpenID Connect provider)
   member     ls | rm <user-id>
   invite     create <email> [-role member|admin|owner] | ls | rm <id> | accept <token>
 
@@ -1470,6 +1471,92 @@ func webhookCmd(args []string) error {
 	}
 
 	return fmt.Errorf("unknown webhook command %q", args[0])
+}
+
+// ssoCmd manages the organization's own sign-in provider. Linking an account to it needs a browser,
+// so it is done on the console's Account page.
+func ssoCmd(args []string) error {
+	const usageText = "usage: marquire sso show | set <issuer> -client-id <id> [-keep-secret] | require | unrequire | unlink | rm"
+
+	if len(args) == 0 {
+		return errors.New(usageText)
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(time.Minute)
+	defer cancel()
+
+	org, err := orgID(ctx, c)
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "show":
+		s, err := c.GetOrgSSO(ctx, org)
+		if err != nil {
+			return err
+		}
+
+		if !s.Configured {
+			fmt.Println("not configured")
+		} else {
+			fmt.Printf("issuer    %s\nclient    %s\nrequired  %v\n", s.Issuer, s.ClientID, s.Required)
+		}
+
+		if s.CallbackURL != "" {
+			fmt.Printf("redirect  %s\nlogin     %s\n", s.CallbackURL, s.LoginURL)
+		}
+
+		return nil
+	case "set":
+		fs := newFlags("sso set")
+		clientID := fs.String("client-id", "", "the client ID registered at the provider")
+		keep := fs.Bool("keep-secret", false, "keep the stored client secret (the issuer must not change)")
+
+		if err := fs.Parse(reorder(args[1:], "client-id")); err != nil {
+			return err
+		}
+
+		if fs.NArg() != 1 || *clientID == "" {
+			return errors.New("usage: marquire sso set <issuer> -client-id <id> [-keep-secret]; the secret is read from MARQUIRE_SSO_CLIENT_SECRET, a prompt, or stdin")
+		}
+
+		secret := ""
+		if !*keep {
+			if secret, err = readSecret("client secret: ", "MARQUIRE_SSO_CLIENT_SECRET"); err != nil {
+				return err
+			}
+		}
+
+		s, err := c.SetOrgSSO(ctx, org, fs.Arg(0), *clientID, secret)
+		if err != nil {
+			return err
+		}
+
+		if s.CallbackURL != "" {
+			fmt.Fprintf(os.Stderr, "register this redirect URI at the provider: %s\n", s.CallbackURL)
+		}
+
+		return nil
+	case "require", "unrequire":
+		err := c.RequireSSO(ctx, org, args[0] == "require")
+		if err == nil && args[0] == "require" {
+			fmt.Fprintln(os.Stderr, "members and admins must now sign in with it; owners can still use a password")
+		}
+
+		return err
+	case "unlink":
+		return c.UnlinkSSO(ctx, org)
+	case "rm":
+		return c.DeleteOrgSSO(ctx, org)
+	}
+
+	return fmt.Errorf("unknown sso command %q; %s", args[0], usageText)
 }
 
 // ms writes a duration given in milliseconds.

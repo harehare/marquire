@@ -252,6 +252,22 @@ test("a database is protected, unprotected and renamed; a protected one is not d
   await assert.rejects(c.resetBranch(br.id), MarquireError);
   await assert.rejects(c.resetBranch(br.id, true), MarquireError);
   await assert.rejects(c.mergeBranch(src.id), MarquireError); // no branch at all
+
+  // An organization's sign-in provider is read, refused when unreachable, and cannot be required without one.
+  const org = (await c.me()).org.id;
+
+  const none = await c.getOrgSso(org);
+  assert.equal(none.configured, false);
+  assert.equal(none.required, false);
+
+  // The service reaches the issuer's discovery document before it keeps anything, and does not reach private addresses.
+  await assert.rejects(c.setOrgSso(org, "http://127.0.0.1:1", "marquire", "s"), (e: unknown) => e instanceof MarquireError && e.status === 422);
+  await assert.rejects(c.setOrgSso(org, "https://idp.example.com", "marquire"), (e: unknown) => e instanceof MarquireError && (e.status === 422 || e.status === 400));
+  assert.equal((await c.getOrgSso(org)).configured, false);
+
+  await assert.rejects(c.requireSso(org, true), (e: unknown) => e instanceof MarquireError && e.status === 409);
+  await assert.rejects(c.deleteOrgSso(org), (e: unknown) => e instanceof MarquireError && e.status === 404);
+  await assert.rejects(c.unlinkSso(org), (e: unknown) => e instanceof MarquireError && e.status === 404);
 });
 
 test("a token that may only write cannot change protection", async () => {

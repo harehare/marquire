@@ -223,6 +223,29 @@ class ClientTest(unittest.TestCase):
         resets = [c[2] for c in Fake.calls if c[1] == "/v1/databases/b/reset"]
         self.assertEqual(resets, [{"to_fork": False}, {"to_fork": True}])
 
+    def test_single_sign_on_requests(self):
+        Fake.script = {
+            ("GET", "/v1/orgs/o1/sso"): [(200, {"configured": False, "required": False, "callback_url": ""}, {})],
+            ("PUT", "/v1/orgs/o1/sso"): [(200, {"configured": True, "issuer": "https://idp.example.com"}, {})],
+            ("PUT", "/v1/orgs/o1/sso/requirement"): [(200, {"required": True}, {})],
+            ("DELETE", "/v1/sso/o1/link"): [(204, {}, {})],
+            ("DELETE", "/v1/orgs/o1/sso"): [(204, {}, {})],
+        }
+        self.assertFalse(self.c.get_org_sso("o1")["configured"])
+        self.c.set_org_sso("o1", "https://idp.example.com", "marquire", "s3cret")
+        self.c.set_org_sso("o1", "https://idp.example.com", "marquire")  # keeps the stored secret
+        self.c.require_sso("o1")
+        self.c.require_sso("o1", False)
+        self.c.unlink_sso("o1")
+        self.c.delete_org_sso("o1")
+        bodies = [c[2] for c in Fake.calls if c[0] == "PUT"]
+        self.assertEqual(bodies, [
+            {"issuer": "https://idp.example.com", "client_id": "marquire", "client_secret": "s3cret"},
+            {"issuer": "https://idp.example.com", "client_id": "marquire"},
+            {"required": True},
+            {"required": False},
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
