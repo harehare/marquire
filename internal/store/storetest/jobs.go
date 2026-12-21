@@ -437,6 +437,15 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 			if got, _ = s.ListMetrics(ctx, in.DatabaseID, base, base.Add(3*time.Hour)); len(got) != 1 {
 				t.Fatalf("after expiry = %+v", got)
 			}
+
+			// Deleting the database takes its readings with it.
+			if err := s.DeleteInstance(ctx, in.DatabaseID); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ = s.ListMetrics(ctx, in.DatabaseID, base, base.Add(3*time.Hour)); len(got) != 0 {
+				t.Fatalf("after the instance was deleted = %+v", got)
+			}
 		},
 		"instance: key rotation moves only when the agent has applied each step": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "aaa")

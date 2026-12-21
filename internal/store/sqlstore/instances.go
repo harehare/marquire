@@ -322,7 +322,13 @@ func (s *Store) ListAlwaysOnStopped(ctx context.Context, limit int) ([]store.Ins
 }
 
 func (s *Store) DeleteInstance(ctx context.Context, id ids.DatabaseID) error {
+	// A branch made for a pull request is gone in days: its readings go with it, not seven days later.
+	if _, err := s.exec(ctx, `DELETE FROM db_metrics WHERE database_id = ?`, id); err != nil {
+		return err
+	}
+
 	_, err := s.execChange(ctx, `DELETE FROM instances WHERE database_id = ?`, id)
+
 	return err
 }
 
