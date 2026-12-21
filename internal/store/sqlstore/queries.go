@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/harehare/marquire/internal/ids"
 	"strconv"
@@ -253,7 +254,7 @@ func (s *Store) GetOrg(ctx context.Context, id ids.OrgID) (store.Org, error) {
 	var o store.Org
 	var created int64
 	var cidrs, overrides string
-	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa, suspended, limit_overrides FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA, &o.Suspended, &overrides)
+	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa, require_sso, suspended, limit_overrides FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA, &o.RequireSSO, &o.Suspended, &overrides)
 	o.CreatedAt = fromMicros(created)
 	o.LimitOverrides = decodeOverrides(overrides)
 	if cidrs != "" {
@@ -269,6 +270,47 @@ func (s *Store) SetOrgAllowedCIDRs(ctx context.Context, orgID ids.OrgID, cidrs [
 
 func (s *Store) SetOrgRequireMFA(ctx context.Context, orgID ids.OrgID, require bool) error {
 	return s.one(ctx, `UPDATE orgs SET require_mfa = ? WHERE id = ?`, require, orgID)
+}
+
+func (s *Store) SetOrgRequireSSO(ctx context.Context, orgID ids.OrgID, require bool) error {
+	return s.one(ctx, `UPDATE orgs SET require_sso = ? WHERE id = ?`, require, orgID)
+}
+
+func (s *Store) PutOrgSSO(ctx context.Context, o store.OrgSSO) error {
+	if err := s.one(ctx, `UPDATE org_sso SET issuer = ?, client_id = ?, client_secret = ?, auth_endpoint = ?, token_endpoint = ?, userinfo_endpoint = ?, updated_at = ? WHERE org_id = ?`,
+		o.Issuer, o.ClientID, o.ClientSecret, o.AuthEndpoint, o.TokenEndpoint, o.UserinfoEndpoint, micros(o.UpdatedAt), o.OrgID); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+
+	_, err := s.exec(ctx, `INSERT INTO org_sso (org_id, issuer, client_id, client_secret, auth_endpoint, token_endpoint, userinfo_endpoint, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		o.OrgID, o.Issuer, o.ClientID, o.ClientSecret, o.AuthEndpoint, o.TokenEndpoint, o.UserinfoEndpoint, micros(o.CreatedAt), micros(o.UpdatedAt))
+
+	return err
+}
+
+func (s *Store) GetOrgSSO(ctx context.Context, orgID ids.OrgID) (store.OrgSSO, error) {
+	var o store.OrgSSO
+	var created, updated int64
+	err := s.queryRow(ctx, `SELECT org_id, issuer, client_id, client_secret, auth_endpoint, token_endpoint, userinfo_endpoint, created_at, updated_at FROM org_sso WHERE org_id = ?`, orgID).
+		Scan(&o.OrgID, &o.Issuer, &o.ClientID, &o.ClientSecret, &o.AuthEndpoint, &o.TokenEndpoint, &o.UserinfoEndpoint, &created, &updated)
+	o.CreatedAt, o.UpdatedAt = fromMicros(created), fromMicros(updated)
+
+	return o, notFound(err)
+}
+
+func (s *Store) DeleteOrgSSO(ctx context.Context, orgID ids.OrgID) error {
+	if _, err := s.exec(ctx, `DELETE FROM identities WHERE provider = ?`, "oidc:"+string(orgID)); err != nil {
+		return err
+	}
+
+	if _, err := s.exec(ctx, `UPDATE orgs SET require_sso = ? WHERE id = ?`, false, orgID); err != nil {
+		return err
+	}
+	_, err := s.exec(ctx, `DELETE FROM org_sso WHERE org_id = ?`, orgID)
+
+	return err
 }
 
 func (s *Store) SessionAddresses(ctx context.Context, userID string) ([]string, error) {
@@ -319,14 +361,14 @@ func (s *Store) LockOrg(ctx context.Context, id ids.OrgID) error {
 }
 
 func (s *Store) ListOrgsForUser(ctx context.Context, userID string, p store.Page) ([]store.OrgMembership, *store.Cursor, error) {
-	q, args := keyset(`SELECT o.id, o.name, o.plan, o.created_at, m.role, m.created_at
+	q, args := keyset(`SELECT o.id, o.name, o.plan, o.created_at, o.require_sso, m.role, m.created_at
 		FROM memberships m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = ?`, []any{userID}, p, "m.created_at", "o.id")
 
 	return list(s, ctx, q, args, p.Size, func(r scanner) (store.OrgMembership, error) {
 		var o store.OrgMembership
 
 		var created, joined int64
-		if err := r.Scan(&o.ID, &o.Name, &o.Plan, &created, &o.Role, &joined); err != nil {
+		if err := r.Scan(&o.ID, &o.Name, &o.Plan, &created, &o.RequireSSO, &o.Role, &joined); err != nil {
 			return o, err
 		}
 		o.CreatedAt, o.JoinedAt = fromMicros(created), fromMicros(joined)
@@ -439,7 +481,7 @@ func (s *Store) ConsumeInvitation(ctx context.Context, hash string, now time.Tim
 
 // Tokens
 
-const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip, grant_id`
+const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip, grant_id, sso`
 
 func scanToken(r scanner) (store.Token, error) {
 	var t store.Token
@@ -447,7 +489,7 @@ func scanToken(r scanner) (store.Token, error) {
 	var created int64
 
 	var exp, rev, used sql.NullInt64
-	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP, &t.GrantID); err != nil {
+	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP, &t.GrantID, &t.SSO); err != nil {
 		return t, notFound(err)
 	}
 
@@ -466,9 +508,9 @@ func (s *Store) CreateToken(ctx context.Context, t store.Token) error {
 	if kind == "" {
 		kind = store.TokenAPI
 	}
-	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.UserID, t.OrgID, t.Name, t.Prefix, t.Hash, strings.Join(t.Scopes, ","), strings.Join(ids.Strings(t.DatabaseIDs), ","), micros(t.CreatedAt),
-		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID)
+		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID, t.SSO)
 
 	return err
 }

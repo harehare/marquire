@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError } from "../api/client";
-import type { AuditEvent, Delivery, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSummary, Webhook } from "../api/types";
+import type { AuditEvent, Delivery, Identity, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSso, OrgSummary, Webhook } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
 import { useConfirm } from "../components/dialog";
@@ -294,6 +294,64 @@ function RequireMfa({ o }: { o: Org }) {
   );
 }
 
+// The organization's own sign-in provider (OpenID Connect), and whether members must use it.
+function SingleSignOn({ o }: { o: Org }) {
+  const me = useMe();
+  const ask = useConfirm();
+  const run = useAction();
+  const sso = useQuery({ queryKey: ["sso", o.id], queryFn: () => api<OrgSso>("GET", `/orgs/${o.id}/sso`) });
+  const mine = useQuery({ queryKey: ["identities"], queryFn: () => api<List<Identity>>("GET", "/oauth/identities") });
+  const [issuer, setIssuer] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+
+  if (sso.isError) return <><h2>Single sign-on</h2><LoadError error={sso.error} /></>;
+
+  if (!sso.data) return null;
+  const s = sso.data;
+  const linked = !!mine.data?.items.some((i) => i.provider === "oidc:" + o.id);
+  const save = (ev: FormEvent) => {
+    ev.preventDefault();
+    const body: Record<string, string> = { issuer: issuer || s.issuer || "", client_id: clientId || s.client_id || "" };
+
+    if (secret) body.client_secret = secret;
+    void run(() => api("PUT", `/orgs/${o.id}/sso`, body), "Saved.").then(() => setSecret(""));
+  };
+  return (
+    <>
+      <h2>Single sign-on</h2>
+      <div className="card">
+        <p className="muted">Let members sign in with your own OpenID Connect provider. Register this address as the redirect URI there:</p>
+        <p><code>{s.callback_url || "Set the service's public address first."}</code></p>
+        <form onSubmit={save}>
+          <label>Issuer<input name="issuer" type="url" required placeholder="https://idp.example.com" defaultValue={s.issuer} onChange={(e) => setIssuer(e.target.value)} /></label>
+          <label>Client ID<input name="client_id" required defaultValue={s.client_id} onChange={(e) => setClientId(e.target.value)} /></label>
+          <label>Client secret<input name="client_secret" type="password" autoComplete="off" required={!s.configured} placeholder={s.configured ? "Unchanged" : ""} value={secret} onChange={(e) => setSecret(e.target.value)} /></label>
+          <button className="primary" type="submit">{s.configured ? "Save" : "Connect"}</button>
+        </form>
+      </div>
+      {s.configured && (
+        <div className="card">
+          <p>{s.required
+            ? "Required of members and administrators. Their passwords and sessions without it are refused here. Owners can still sign in with a password."
+            : "Not required. Members can use it, or their password."}</p>
+          {s.login_url && <p className="muted">Sign-in page for members: <code>{s.login_url}</code></p>}
+          {!s.required && !linked && <p className="muted">Sign in with it yourself first (Account page, "Sign-in providers"). Otherwise you could not get back in.</p>}
+          <button className="secondary" type="button" disabled={!s.required && !linked}
+            onClick={() => void run(() => api("PUT", `/orgs/${o.id}/sso/requirement`, { required: !s.required }), s.required ? "No longer required." : "Now required.")}>
+            {s.required ? "Stop requiring it" : "Require it"}
+          </button>{" "}
+          <button className="danger" type="button" onClick={async () => {
+            if (!(await ask("Remove single sign-on?", "Members are unlinked from it, and it stops being required.", "Remove"))) return;
+            await run(() => api("DELETE", `/orgs/${o.id}/sso`), "Removed.");
+          }}>Remove</button>
+        </div>
+      )}
+      {!me.user.email_verified && <p className="muted">Confirm your email to link it to your account.</p>}
+    </>
+  );
+}
+
 // Where the organization's tokens may be used from: everywhere, or listed networks only.
 function AllowedAddresses({ o }: { o: Org }) {
   const list = useQuery({ queryKey: ["ip-allowlist", o.id], queryFn: () => api<IpAllowlist>("GET", `/orgs/${o.id}/ip-allowlist`) });
@@ -351,6 +409,7 @@ export function OrganizationPage() {
       <YourOrganizations current={o.id} />
       <WindowCard o={o} />
       {canAdmin && <RequireMfa o={o} />}
+      {canAdmin && <SingleSignOn o={o} />}
       {canAdmin && <AllowedAddresses o={o} />}
       {canAdmin && <Webhooks o={o} />}
       {canAdmin && <Activity o={o} />}

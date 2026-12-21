@@ -39,7 +39,7 @@ export function useMe(): Me {
   return data as Me;
 }
 
-const providerName = (list: Provider[], id: string) => list.find((p) => p.id === id)?.name || id;
+const providerName = (list: Provider[], id: string) => id.startsWith("oidc:") ? "Single sign-on" : list.find((p) => p.id === id)?.name || id;
 
 let booted = false; // the sign-in code can be used once, whatever the dev server does to effects
 
@@ -121,6 +121,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
       if (booted) return;
       booted = true; // the address said what it said once: the sign-in code is single-use
+
+      if (bootParams.ssoOrg) { location.assign(`/v1/sso/${encodeURIComponent(bootParams.ssoOrg)}/start`); return; }
 
       if (bootParams.sso) await exchangeSso(bootParams.sso);
 

@@ -69,11 +69,20 @@ func (s *Server) provider(id string) (oauth.Provider, error) {
 }
 
 func (s *Server) redirectURI(p oauth.Provider) string {
+	if org, ok := strings.CutPrefix(p.ID(), "oidc:"); ok {
+		return strings.TrimRight(s.cfg.PublicURL, "/") + "/v1/sso/" + org + "/callback"
+	}
+
 	return strings.TrimRight(s.cfg.PublicURL, "/") + "/v1/oauth/" + p.ID() + "/callback"
 }
 
 func (s *Server) cookie(value string, ttl time.Duration) string {
-	c := http.Cookie{Name: oauthCookie, Value: value, Path: "/v1/oauth", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	return s.cookieAt("/v1/oauth", value, ttl)
+}
+
+// cookieAt is the flow's cookie for the address its provider sends the browser back to.
+func (s *Server) cookieAt(path, value string, ttl time.Duration) string {
+	c := http.Cookie{Name: oauthCookie, Value: value, Path: path, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"), MaxAge: int(ttl.Seconds())}
 	if ttl < 0 {
 		c.MaxAge = -1
@@ -97,7 +106,12 @@ func (s *Server) begin(p oauth.Provider, intent, userID string) (redirect, cooki
 		return "", "", err
 	}
 
-	return p.AuthURL(s.redirectURI(p), st.State, challenge), s.cookie(sealed, oauthCookieTTL), nil
+	path := "/v1/oauth"
+	if strings.HasPrefix(p.ID(), "oidc:") {
+		path = "/v1/sso"
+	}
+
+	return p.AuthURL(s.redirectURI(p), st.State, challenge), s.cookieAt(path, sealed, oauthCookieTTL), nil
 }
 
 func (s *Server) ListOAuthProviders(context.Context, gen.ListOAuthProvidersRequestObject) (gen.ListOAuthProvidersResponseObject, error) {
@@ -168,6 +182,63 @@ func (s *Server) back(page string, kv ...string) gen.FinishOAuthResponseObject {
 	return gen.FinishOAuth302Response{Headers: gen.FinishOAuth302ResponseHeaders{Location: &loc, SetCookie: &clear}}
 }
 
+// exchanged is what a callback learned: the state its start sealed, and the person the provider
+// vouches for, or the code to send the console back with when it could not.
+type exchanged struct {
+	st      oauthState
+	profile oauth.Profile
+	failure string
+	log     []any
+}
+
+// exchange checks that a callback belongs to the browser that began it, and trades its code for the
+// provider's profile of the person.
+func (s *Server) exchange(ctx context.Context, p oauth.Provider, cookie, state, errParam, code *string) exchanged {
+	var out exchanged
+
+	if c := deref(cookie); c != "" {
+		if raw, err := s.cfg.Sealer.Open(c); err == nil {
+			_ = json.Unmarshal([]byte(raw), &out.st)
+		}
+	}
+	st := out.st
+	// The cookie must be ours, for this provider, unexpired, and its state must be the one the
+	// provider sent back: without that, anyone could make a browser finish a flow they started.
+	given := deref(state)
+	if st.State == "" || st.Provider != p.ID() || s.cfg.Now().Unix() > st.Expires || subtle.ConstantTimeCompare([]byte(st.State), []byte(given)) != 1 {
+		out.failure = "state"
+		return out
+	}
+
+	if deref(errParam) != "" {
+		out.failure = "denied"
+		return out
+	}
+
+	c := deref(code)
+	if c == "" {
+		out.failure, out.log = "failed", []any{"reason", "no code"}
+		return out
+	}
+
+	xctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	profile, err := p.Exchange(xctx, c, st.Verifier, s.redirectURI(p))
+	if err != nil {
+		out.failure, out.log = "failed", []any{"error", err}
+		return out
+	}
+
+	if profile.Subject == "" || len(profile.Email) > maxOAuthProfile {
+		out.failure, out.log = "failed", []any{"reason", "unusable profile"}
+		return out
+	}
+	out.profile = profile
+
+	return out
+}
+
 func (s *Server) FinishOAuth(ctx context.Context, req gen.FinishOAuthRequestObject) (gen.FinishOAuthResponseObject, error) {
 	p, err := s.provider(string(req.Provider))
 	if err != nil {
@@ -180,13 +251,9 @@ func (s *Server) FinishOAuth(ctx context.Context, req gen.FinishOAuthRequestObje
 	}
 	s.lim.oauthIP.Fail(ip)
 
-	var st oauthState
+	got := s.exchange(ctx, p, req.Params.MarquireOauth, req.Params.State, req.Params.Error, req.Params.Code)
+	st, profile := got.st, got.profile
 
-	if c := deref(req.Params.MarquireOauth); c != "" {
-		if raw, err := s.cfg.Sealer.Open(c); err == nil {
-			_ = json.Unmarshal([]byte(raw), &st)
-		}
-	}
 	fail := func(code string, args ...any) (gen.FinishOAuthResponseObject, error) {
 		page := "/login"
 		if st.Intent == intentLink {
@@ -204,32 +271,9 @@ func (s *Server) FinishOAuth(ctx context.Context, req gen.FinishOAuthRequestObje
 
 		return s.back(page, key, code), nil
 	}
-	// The cookie must be ours, for this provider, unexpired, and its state must be the one the
-	// provider sent back: without that, anyone could make a browser finish a flow they started.
-	given := deref(req.Params.State)
-	if st.State == "" || st.Provider != p.ID() || s.cfg.Now().Unix() > st.Expires || subtle.ConstantTimeCompare([]byte(st.State), []byte(given)) != 1 {
-		return fail("state")
-	}
 
-	if deref(req.Params.Error) != "" {
-		return fail("denied")
-	}
-
-	code := deref(req.Params.Code)
-	if code == "" {
-		return fail("failed", "reason", "no code")
-	}
-
-	xctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-
-	profile, err := p.Exchange(xctx, code, st.Verifier, s.redirectURI(p))
-	if err != nil {
-		return fail("failed", "error", err)
-	}
-
-	if profile.Subject == "" || len(profile.Email) > maxOAuthProfile {
-		return fail("failed", "reason", "unusable profile")
+	if got.failure != "" {
+		return fail(got.failure, got.log...)
 	}
 
 	if st.Intent == intentLink {
@@ -416,10 +460,17 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 	var user store.User
 	var res gen.AuthResult
 	var unfamiliar bool
+	var orgID ids.OrgID
 	err := s.cfg.Store.Tx(ctx, func(tx store.Store) error {
 		now := s.cfg.Now()
 
-		uid, err := s.consumeEmailToken(ctx, tx, strings.TrimSpace(req.Body.Code), purposeSSO, now)
+		// A code from an organization's own provider names it: "ORG.CODE".
+		secret, purpose := strings.TrimSpace(req.Body.Code), purposeSSO
+		if o, rest, ok := strings.Cut(secret, "."); ok {
+			orgID, secret, purpose = ids.OrgID(o), rest, purposeSSO+":"+o
+		}
+
+		uid, err := s.consumeEmailToken(ctx, tx, secret, purpose, now)
 		if err != nil {
 			return err
 		}
@@ -428,7 +479,7 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 			return err
 		}
 
-		if user.MFAEnabledAt != nil {
+		if user.MFAEnabledAt != nil && orgID == "" {
 			// The provider vouched for who this is; the second factor is still ours to ask for.
 			// Returning an error rolls the transaction back, so a missing or wrong code does
 			// not use up the one-time code.
@@ -444,20 +495,33 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 			}
 		}
 
-		orgs, _, err := tx.ListOrgsForUser(ctx, user.ID, store.Page{Size: 1})
-		if err != nil || len(orgs) == 0 {
-			return errForbidden("this account belongs to no organization")
+		var org store.OrgMembership
+
+		if orgID != "" {
+			// The provider of an organization says who this is; the second factor is its own to ask for.
+			m, err := tx.GetMembership(ctx, orgID, user.ID)
+			if err != nil {
+				return errForbidden("you are not a member of that organization")
+			}
+
+			o, err := tx.GetOrg(ctx, orgID)
+			if err != nil {
+				return err
+			}
+			org = store.OrgMembership{Org: o, Role: m.Role}
+		} else if org, err = s.firstOrg(ctx, tx, user.ID); err != nil {
+			return err
 		}
 
 		unfamiliar = s.newSignInSource(ctx, tx, user.ID, ip)
 
-		tok, err := s.startSession(ctx, tx, user, orgs[0])
+		tok, err := s.startSessionVia(ctx, tx, user, org, orgID != "")
 		if err != nil {
 			return err
 		}
-		res = gen.AuthResult{User: toUser(user), Org: toOrg(orgs[0].Org, orgs[0].Role), Token: tok}
+		res = gen.AuthResult{User: toUser(user), Org: toOrg(org.Org, org.Role), Token: tok}
 
-		return s.audit(ctx, tx, orgs[0].ID, user.ID, store.AuditAuthSSOLogin, "users/"+user.ID, "")
+		return s.audit(ctx, tx, org.ID, user.ID, store.AuditAuthSSOLogin, "users/"+user.ID, "")
 	})
 
 	var e *Error
@@ -492,7 +556,11 @@ func (s *Server) ListIdentities(ctx context.Context, _ gen.ListIdentitiesRequest
 
 	out := gen.IdentityList{Items: make([]gen.Identity, 0, len(items))}
 	for _, i := range items {
-		out.Items = append(out.Items, gen.Identity{Provider: gen.IdentityProvider(i.Provider), Email: i.Email, CreateTime: i.CreatedAt})
+		id := gen.Identity{Provider: i.Provider, Email: i.Email, CreateTime: i.CreatedAt}
+		if org, ok := strings.CutPrefix(i.Provider, "oidc:"); ok {
+			id.OrgId = &org
+		}
+		out.Items = append(out.Items, id)
 	}
 
 	return gen.ListIdentities200JSONResponse(out), nil

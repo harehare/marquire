@@ -11,6 +11,23 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label>{label}{children}</label>;
 }
 
+// An organization's own provider: its sign-in page is /login?sso_org=ID, and the address of it is
+// on the organization's page. This is for a person who was told the ID.
+function OrgSignIn() {
+  const [open, setOpen] = useState(false);
+  const [org, setOrg] = useState("");
+
+  if (!open) return <p className="muted"><button type="button" className="link" onClick={() => setOpen(true)}>Single sign-on…</button></p>;
+  return (
+    <form onSubmit={(ev) => { ev.preventDefault(); location.assign(`/v1/sso/${encodeURIComponent(org.trim())}/start`); }}>
+      <Field label="Organization ID">
+        <input name="sso_org" required autoFocus pattern="[0-9a-fA-F\-]{36}" placeholder="01234567-89ab-7def-8123-456789abcdef" value={org} onChange={(e) => setOrg(e.target.value)} />
+      </Field>
+      <button className="secondary" type="submit">Continue with single sign-on</button>
+    </form>
+  );
+}
+
 // Signing in and up. A provider sign-in leaves the page and comes back to /login?sso=CODE.
 export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
   const { providers, signIn, token } = useSession();
@@ -62,6 +79,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
           <div className="or">or with email</div>
         </div>
       )}
+      {mode === "login" && <OrgSignIn />}
       <form onSubmit={submit}>
         <Field label="Email"><input name="email" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         <Field label="Password">

@@ -554,6 +554,109 @@ paths:
       responses:
         '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/MfaRequirement'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/sso:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getOrgSso
+      tags: [organizations]
+      summary: The organization's single sign-on provider, and the addresses to register with it
+      description: Answers even when none is set, so that the callback address can be given to the provider first.
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/OrgSso'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setOrgSso
+      tags: [organizations]
+      summary: Set the organization's OpenID Connect provider
+      description: |
+        The service reads the provider's discovery document (`{issuer}/.well-known/openid-configuration`) now and keeps
+        the addresses it names, so a provider that cannot be reached or that names another issuer is refused (422).
+        Only https addresses of public hosts are used. Leave `client_secret` out to keep the one already set.
+        Setting a different provider ends the sign-ins linked to the old one.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/OrgSsoConfig'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/OrgSso'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteOrgSso
+      tags: [organizations]
+      summary: Remove the provider, the requirement to use it, and every sign-in linked to it
+      responses:
+        '204': {description: Removed}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/sso/requirement:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    put:
+      operationId: setSsoRequirement
+      tags: [organizations]
+      summary: Require members to sign in with the organization's provider
+      description: |
+        The caller must have linked the provider to their own account, which shows that it works. After that, a session
+        that was not made by signing in with the provider is refused in this organization: members must sign in with it.
+        Owners are not held to it, so that a provider that fails cannot lock everyone out, and API tokens are not sessions.
+        Sessions that were already open are refused from then on, since none of them came from the provider.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/MfaRequirement'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/MfaRequirement'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /sso/{id}/start:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: startSso
+      tags: [oauth]
+      security: []
+      summary: Send the browser to an organization's provider to sign in. Open this address as a page, not with fetch
+      responses:
+        '302':
+          description: To the provider. A short-lived cookie ties the answer to this browser
+          headers:
+            Location: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}}
+        default: {$ref: '#/components/responses/Problem'}
+  /sso/{id}/callback:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: finishSso
+      tags: [oauth]
+      security: []
+      summary: Where the organization's provider sends the browser back. Redirects to the console with a one-time code (/login?sso=CODE) or an error (/login?sso_error=CODE)
+      parameters:
+        - {name: code, in: query, schema: {type: string, maxLength: 2048}}
+        - {name: state, in: query, schema: {type: string, maxLength: 512}}
+        - {name: error, in: query, schema: {type: string, maxLength: 256}}
+        - {name: marquire_oauth, in: cookie, description: 'Set by /start. Ties this answer to the browser that began signing in', schema: {type: string, maxLength: 2048}}
+      responses:
+        '302':
+          description: Back to the console
+          headers:
+            Location: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}}
+        default: {$ref: '#/components/responses/Problem'}
+  /sso/{id}/link:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: linkSso
+      tags: [oauth]
+      summary: Start linking an organization's provider to the caller's account. Send the browser to the returned address
+      description: Needs membership of the organization. The first sign-in with the provider has to be this one, made while signed in, so that nobody can sign in as a member by naming their address at a provider they run.
+      responses:
+        '200':
+          description: Where to send the browser. A short-lived cookie ties the answer to this browser
+          headers:
+            Set-Cookie: {schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/OAuthRedirect'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: unlinkSso
+      tags: [oauth]
+      summary: Unlink an organization's provider from the caller's account. Refused (409) if it is the only way left to sign in
+      responses:
+        '204': {description: Unlinked}
+        default: {$ref: '#/components/responses/Problem'}
   /orgs/{id}/ip-allowlist:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1214,6 +1317,8 @@ components:
       type: object
       required: [user, org, role, mfa_enabled, mfa_required]
       properties:
+        sso_configured: {type: boolean, description: 'The current organization has its own sign-in provider, which members may link to their accounts'}
+        sso_required: {type: boolean, description: 'Members of the current organization must sign in with it (owners excepted)'}
         mfa_enabled: {type: boolean}
         mfa_required: {type: boolean, description: 'The organization requires multi-factor authentication'}
         platform_admin: {type: boolean, description: 'Whether the user operates the service and may use /admin'}
@@ -1541,11 +1646,30 @@ components:
       required: [url]
       properties:
         url: {type: string}
+    OrgSso:
+      type: object
+      required: [configured, required, callback_url, login_url]
+      properties:
+        configured: {type: boolean}
+        required: {type: boolean, description: 'Whether members must sign in with it'}
+        issuer: {type: string}
+        client_id: {type: string}
+        callback_url: {type: string, description: 'Register this as the redirect address with the provider'}
+        login_url: {type: string, description: 'Where members sign in with it. Needs the service to know its public address'}
+        update_time: {type: string, format: date-time}
+    OrgSsoConfig:
+      type: object
+      required: [issuer, client_id]
+      properties:
+        issuer: {type: string, maxLength: 500, description: 'The provider''s issuer address, such as https://login.example.com. Its discovery document is at /.well-known/openid-configuration'}
+        client_id: {type: string, minLength: 1, maxLength: 256}
+        client_secret: {type: string, minLength: 1, maxLength: 1024, description: 'Needed the first time. Left out later, it keeps the one set'}
     Identity:
       type: object
       required: [provider, email, create_time]
       properties:
-        provider: {type: string, enum: [github, google]}
+        provider: {type: string, description: 'github, google, or oidc:ORG_ID for an organization''s own provider'}
+        org_id: {type: string, description: 'Set for an organization''s own provider'}
         email: {type: string, description: 'The address the provider gave when it was linked'}
         create_time: {type: string, format: date-time}
     IdentityList:

@@ -30,6 +30,9 @@ type principal struct {
 	refusedIP string
 	// needsMFA is set when the organization requires a second factor the user has not set up.
 	needsMFA bool
+	// needsSSO is set when the organization requires its identity provider, and this session was
+	// not made by signing in with it.
+	needsSSO bool
 	// suspended is set when a platform administrator has suspended the organization.
 	suspended bool
 	// cidrs is the organization's allowlist.
@@ -275,7 +278,9 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	if !addressAllowed(org.AllowedCIDRs, ip) {
 		p.refusedIP = ip
 	}
-	p.needsMFA = org.RequireMFA && user.MFAEnabledAt == nil
+	// Signing in with the organization's provider is the provider's second factor, not ours.
+	p.needsMFA = org.RequireMFA && user.MFAEnabledAt == nil && !t.SSO
+	p.needsSSO = org.RequireSSO && t.Kind == store.TokenSession && !t.SSO && m.Role != store.RoleOwner
 	p.suspended = org.Suspended
 	for _, sc := range t.Scopes {
 		if allowed[sc] {

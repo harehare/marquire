@@ -666,7 +666,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	h, auth_, err := handler.NewWithAuth(handler.Config{
 		TrustedProxies: proxies,
 		Store:          st, Mailer: mailer, Hasher: auth.NewHasher(pepper, previous...), Sealer: sealer,
-		Logger: log, DefaultMqdbVersion: s.DefaultMqdbVersion, Telemetry: tel, AllowPrivateWebhooks: s.WebhookAllowPrivate, ExportDir: exportDir, OAuth: providers, PublicURL: s.PublicURL,
+		Logger: log, DefaultMqdbVersion: s.DefaultMqdbVersion, Telemetry: tel, AllowPrivateWebhooks: s.WebhookAllowPrivate, SSOAllowPrivate: s.WebhookAllowPrivate, ExportDir: exportDir, OAuth: providers, PublicURL: s.PublicURL,
 		// Agents elsewhere have their own destinations, which only they know.
 		NoReplication: s.BackupURL == "" && !s.NoAgent,
 		BranchCOW:     s.BranchCOW,

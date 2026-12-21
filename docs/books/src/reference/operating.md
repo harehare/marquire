@@ -89,3 +89,14 @@ Behind a reverse proxy, set `--trusted-proxies` first, or every request seems to
 An owner or admin who has multi-factor authentication can require it of every member (**Organization → Require multi-factor authentication**). A member without it can then do nothing in that organization except set it up: their sessions, API tokens and connected applications answer `403`. Before turning this on, set it up for any account whose token a script or CI server uses.
 
 People are mailed when their account is signed in to from an address it has not been used from, and when they connect an application.
+
+## Single sign-on for an organization
+
+An owner or admin can connect the organization's own OpenID Connect provider (**Organization → Single sign-on**): give its issuer address, a client ID and a client secret, and register the redirect address shown there. The issuer must answer `/.well-known/openid-configuration`, and it is checked when you save. The service needs `--public-url` set, or nobody can be sent back to it.
+
+Nobody is added to the organization by signing in, and an email address from the provider is never used to match accounts. A member links the provider once from **Account → Sign-in providers**, while signed in the usual way; from then on the provider's own account identifier decides who they are. Members then reach it from `/login?sso_org=<organization id>`.
+
+**Require it of members** refuses the password sessions of members and admins in that organization (`403 org-sso-required`, naming the sign-in address). It needs a provider, and the person turning it on must have linked it themselves. Owners are not held to it, so a provider that is down or wrong cannot lock everyone out. API tokens are not sign-ins and keep working. A session made through the provider counts as the second factor when the organization requires multi-factor authentication. Removing the provider unlinks everyone and ends the requirement.
+
+
+The same can be done from the command line (`marquire sso show | set <issuer> -client-id <id> | require | unrequire | unlink | rm`; the client secret comes from `MARQUIRE_SSO_CLIENT_SECRET`, a prompt or stdin), the Go client (`SetOrgSSO`, `RequireSSO`), `@marquire/client` (`setOrgSso`, `requireSso`) and the Python SDK (`set_org_sso`, `require_sso`). Linking an account to the provider needs a browser, so it is done on the Account page.

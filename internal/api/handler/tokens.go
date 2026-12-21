@@ -69,6 +69,10 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		return nil, errOrgMFA()
 	}
 
+	if p.needsSSO && !switching {
+		return nil, errOrgSSO(p.OrgID)
+	}
+
 	if req.Body.OrgId != nil && ids.OrgID(*req.Body.OrgId) != p.OrgID {
 		m, err := s.cfg.Store.GetMembership(ctx, ids.OrgID(*req.Body.OrgId), p.UserID)
 		if err != nil {

@@ -59,6 +59,10 @@ type Org struct {
 	// RequireMFA closes the organization to members without multi-factor authentication.
 	RequireMFA   bool
 	AllowedCIDRs []string
+	// RequireSSO closes the organization to sessions that were not made by signing in with its
+	// identity provider (see OrgSSO). Owners are not held to it, so a broken provider cannot
+	// lock everyone out; API tokens are not sessions and are not held to it either.
+	RequireSSO bool
 	// Suspended is set by a platform administrator: the organization's data is closed to it, and
 	// what is left is looking around and deleting.
 	Suspended bool
@@ -165,6 +169,20 @@ type Token struct {
 	UserAgent, IP, LastUsedIP string
 	// GrantID is the OAuth grant of a TokenOAuth.
 	GrantID string
+	// SSO marks a session made by signing in with the organization's own identity provider.
+	SSO bool
+}
+
+// OrgSSO is the OpenID Connect identity provider one organization signs in with. The endpoints
+// are those the provider's discovery document named when it was registered.
+type OrgSSO struct {
+	OrgID    ids.OrgID
+	Issuer   string
+	ClientID string
+	// ClientSecret is sealed.
+	ClientSecret                                  string
+	AuthEndpoint, TokenEndpoint, UserinfoEndpoint string
+	CreatedAt, UpdatedAt                          time.Time
 }
 
 // Role is what a member may do in an org.
@@ -687,6 +705,15 @@ type Store interface {
 	LockUser(ctx context.Context, id string) error
 	CountOwnedOrgs(ctx context.Context, userID, plan string) (int, error)
 	SetOrgRequireMFA(ctx context.Context, orgID ids.OrgID, require bool) error
+	// SetOrgRequireSSO turns the requirement that sessions come from the organization's identity
+	// provider on or off.
+	SetOrgRequireSSO(ctx context.Context, orgID ids.OrgID, require bool) error
+	// PutOrgSSO sets the organization's identity provider, replacing any.
+	PutOrgSSO(ctx context.Context, s OrgSSO) error
+	// GetOrgSSO returns it; ErrNotFound if the organization has none.
+	GetOrgSSO(ctx context.Context, orgID ids.OrgID) (OrgSSO, error)
+	// DeleteOrgSSO removes the provider, the requirement, and every identity linked through it.
+	DeleteOrgSSO(ctx context.Context, orgID ids.OrgID) error
 	// SessionAddresses lists where the user's sessions, ended ones too, were started and last used.
 	SessionAddresses(ctx context.Context, userID string) ([]string, error)
 	SetOrgAllowedCIDRs(ctx context.Context, orgID ids.OrgID, cidrs []string) error

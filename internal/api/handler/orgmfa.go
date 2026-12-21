@@ -72,3 +72,7 @@ func (s *Server) SetMfaRequirement(ctx context.Context, req gen.SetMfaRequiremen
 
 	return gen.SetMfaRequirement200JSONResponse{Required: req.Body.Required}, nil
 }
+
+func errOrgSSO(org ids.OrgID) *Error {
+	return newError(http.StatusForbidden, problem.OrgSSORequired, "Forbidden", "this organization requires single sign-on: sign in with its identity provider at /login?sso_org="+string(org)+" (the console's sign-in page, \"Single sign-on\")")
+}

@@ -16,6 +16,8 @@ export interface Me {
   role: string;
   mfa_enabled?: boolean;
   mfa_required?: boolean;
+  sso_configured?: boolean;
+  sso_required?: boolean;
   platform_admin?: boolean;
 }
 
@@ -80,7 +82,12 @@ export interface AuthorizationRequest { client_name: string; client_domain?: str
 export interface Grant { id: string; client_name: string; org_id: string; scopes: string[]; database_ids: string[]; create_time: string; last_use_time?: string }
 export interface AdminAgent { id: string; first_seen_time: string; last_seen_time: string; responding: boolean; databases: number; max_databases: number; free_bytes?: number }
 export interface IpAllowlist { cidrs: string[]; your_ip: string }
-export interface Identity { provider: string; email?: string }
+export interface Identity { provider: string; email?: string; org_id?: string }
+
+export interface OrgSso {
+  configured: boolean; required: boolean; issuer?: string; client_id?: string;
+  callback_url: string; login_url: string; update_time?: string;
+}
 export interface Provider { id: string; name: string }
 
 export interface StatusComponent { name: string; status: string; detail?: string }

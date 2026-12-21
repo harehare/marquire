@@ -63,6 +63,8 @@ func (p *principal) refused(method, path string) *Error {
 		return errAddress(p.refusedIP)
 	case p.needsMFA && !allowedElsewhere(p, method, path) && !setsUpMFA(p, method, path):
 		return errOrgMFA()
+	case p.needsSSO && !allowedElsewhere(p, method, path):
+		return errOrgSSO(p.OrgID)
 	case p.suspended && !allowedElsewhere(p, method, path) && !mayLookAndDelete(p, method, path):
 		return errSuspended()
 	}

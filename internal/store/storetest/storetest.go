@@ -68,6 +68,99 @@ func is(t *testing.T, got, want error) {
 // Run executes the suite. open must return a fresh, empty store each call.
 func Run(t *testing.T, open func(t *testing.T) store.Store) {
 	cases := map[string]func(*testing.T, store.Store){
+		"an organization has an identity provider of its own, and can require it": func(t *testing.T, s store.Store) {
+			u := newUser(t, s, "a@example.com")
+			org := ids.OrgID(ids.New())
+
+			if err := s.CreateOrg(ctx, store.Org{ID: org, Name: "acme", Plan: "free", CreatedAt: base}); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := s.GetOrgSSO(ctx, org); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("a provider that was never set: %v", err)
+			}
+
+			o := store.OrgSSO{OrgID: org, Issuer: "https://idp.example.com", ClientID: "cid", ClientSecret: "sealed", AuthEndpoint: "https://idp.example.com/a", TokenEndpoint: "https://idp.example.com/t", UserinfoEndpoint: "https://idp.example.com/u", CreatedAt: base, UpdatedAt: base}
+			if err := s.PutOrgSSO(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, err := s.GetOrgSSO(ctx, org); err != nil || got.Issuer != o.Issuer || got.ClientSecret != "sealed" || got.UserinfoEndpoint != o.UserinfoEndpoint || !got.CreatedAt.Equal(base) {
+				t.Fatalf("provider: %+v %v", got, err)
+			}
+
+			// Setting it again replaces it and keeps when it was first set.
+			o.ClientID, o.UpdatedAt, o.CreatedAt = "cid2", base.Add(time.Hour), base.Add(time.Hour)
+			if err := s.PutOrgSSO(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, _ := s.GetOrgSSO(ctx, org); got.ClientID != "cid2" || !got.CreatedAt.Equal(base) || !got.UpdatedAt.Equal(base.Add(time.Hour)) {
+				t.Fatalf("replaced: %+v", got)
+			}
+
+			if o, _ := s.GetOrg(ctx, org); o.RequireSSO {
+				t.Fatal("required from the start")
+			}
+
+			if err := s.SetOrgRequireSSO(ctx, org, true); err != nil {
+				t.Fatal(err)
+			}
+
+			if o, err := s.GetOrg(ctx, org); err != nil || !o.RequireSSO {
+				t.Fatalf("org: %+v %v", o, err)
+			}
+
+			// The list of a person's organizations says which of them require it.
+			if err := s.CreateMembership(ctx, store.Membership{OrgID: org, UserID: u.ID, Role: store.RoleMember, CreatedAt: base}); err != nil {
+				t.Fatal(err)
+			}
+
+			if orgs, _, err := s.ListOrgsForUser(ctx, u.ID, store.Page{Size: 10}); err != nil || len(orgs) != 1 || !orgs[0].RequireSSO || orgs[0].Role != store.RoleMember {
+				t.Fatalf("orgs of a user: %+v %v", orgs, err)
+			}
+
+			// A session made by signing in with it says so, and one that was not does not.
+			for i, sso := range []bool{true, false} {
+				tok := store.Token{ID: ids.New(), UserID: u.ID, OrgID: org, CreatedAt: base, Kind: store.TokenSession, SSO: sso, Prefix: fmt.Sprint("sp", i), Hash: fmt.Sprint("sh", i), Name: "login"}
+				if err := s.CreateToken(ctx, tok); err != nil {
+					t.Fatal(err)
+				}
+
+				if got, err := s.GetTokenByPrefix(ctx, tok.Prefix); err != nil || got.SSO != sso {
+					t.Fatalf("token %d: %+v %v", i, got, err)
+				}
+			}
+
+			// Identities made through it go with it, and so does the requirement.
+			if err := s.CreateIdentity(ctx, store.Identity{Provider: "oidc:" + string(org), Subject: "sub-1", UserID: u.ID, Email: "a@example.com", CreatedAt: base}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.CreateIdentity(ctx, store.Identity{Provider: "github", Subject: "42", UserID: u.ID, Email: "a@example.com", CreatedAt: base}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.DeleteOrgSSO(ctx, org); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := s.GetOrgSSO(ctx, org); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("after delete: %v", err)
+			}
+
+			if o, _ := s.GetOrg(ctx, org); o.RequireSSO {
+				t.Fatal("still required")
+			}
+
+			if _, err := s.GetIdentity(ctx, "oidc:"+string(org), "sub-1"); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("the identity outlived its provider: %v", err)
+			}
+
+			if _, err := s.GetIdentity(ctx, "github", "42"); err != nil {
+				t.Fatalf("another provider's identity was removed: %v", err)
+			}
+		},
 		"an organization can require MFA, and sessions say where a user has been": func(t *testing.T, s store.Store) {
 			u := newUser(t, s, "a@example.com")
 			org := ids.New()

@@ -65,6 +65,11 @@ type Config struct {
 	// ClientMetadata fetches the metadata documents OAuth clients identify themselves with. The
 	// default refuses addresses that are not public.
 	ClientMetadata *http.Client
+	// SSOAllowPrivate lets an organization's identity provider be an http address or a local one.
+	// For development only. SSOClient reaches providers; the default refuses non-public addresses
+	// unless SSOAllowPrivate.
+	SSOAllowPrivate bool
+	SSOClient       *http.Client
 	// NoReplication is set when the service knows nothing would copy a replicated database.
 	NoReplication bool
 	// BranchCOW makes a branch with mq-db's copy-on-write branch, at once, when the source allows it.
@@ -134,6 +139,10 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 
 	if cfg.Sealer == nil {
 		return nil, nil, errors.New("handler: Sealer is required")
+	}
+
+	if cfg.SSOClient == nil {
+		cfg.SSOClient = webhook.NewClient(cfg.SSOAllowPrivate, 10*time.Second)
 	}
 
 	if cfg.ClientMetadata == nil {
@@ -244,6 +253,8 @@ func (a *Authenticator) Resolve(w http.ResponseWriter, r *http.Request) (Caller,
 		e = errAddress(p.refusedIP)
 	case e == nil && p.needsMFA:
 		e = errOrgMFA()
+	case e == nil && p.needsSSO:
+		e = errOrgSSO(p.OrgID)
 	case e == nil && p.suspended:
 		e = errSuspended()
 	case e == nil:

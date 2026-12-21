@@ -11,6 +11,7 @@ const (
 	Forbidden            Code = "forbidden"
 	IPNotAllowed         Code = "ip-not-allowed"
 	OrgMFARequired       Code = "org-mfa-required"
+	OrgSSORequired       Code = "org-sso-required"
 	OrgSuspended         Code = "org-suspended"
 	UserSuspended        Code = "user-suspended"
 	NotFound             Code = "not-found"

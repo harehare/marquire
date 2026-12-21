@@ -29,7 +29,7 @@ Your Markdown stays in git; Marquire is where it is searched and queried. [Set i
 
 ## Features
 
-- **Accounts and organizations**: sign-up with email verification, password reset, invitations by email, roles, TOTP multi-factor authentication, login rate limits, sign-in with GitHub or Google, a list of signed-in devices that you can sign out one by one
+- **Accounts and organizations**: sign-up with email verification, password reset, invitations by email, roles, TOTP multi-factor authentication, login rate limits, sign-in with GitHub or Google, an OpenID Connect provider of your own per organization (optionally required of members), a list of signed-in devices that you can sign out one by one
 - **Scoped API tokens**: Reader, Writer, Admin and Monitor scopes, optionally limited to chosen databases
 - **Databases as a service**: create, list and delete through an asynchronous, idempotent API (`202` plus an operation you can poll)
 - **Scale to zero**: an idle database stops after `--idle-after` and wakes on the next query (marked by an `X-Marquire-Cold-Start: true` header)

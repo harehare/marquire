@@ -39,7 +39,11 @@ func (s *Store) RetireOrg(ctx context.Context, orgID ids.OrgID) error {
 		return err
 	}
 
-	for _, table := range []string{"oauth_grants", "webhooks", "backup_policies", "maintenance_windows", "invitations", "usage_alerts", "idempotency_keys", "tokens", "memberships"} {
+	if _, err := s.exec(ctx, `DELETE FROM identities WHERE provider = ?`, "oidc:"+string(orgID)); err != nil {
+		return err
+	}
+
+	for _, table := range []string{"oauth_grants", "webhooks", "backup_policies", "maintenance_windows", "invitations", "usage_alerts", "idempotency_keys", "tokens", "org_sso", "memberships"} {
 		if _, err := s.exec(ctx, `DELETE FROM `+table+` WHERE org_id = ?`, orgID); err != nil {
 			return err
 		}

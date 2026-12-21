@@ -77,10 +77,16 @@ func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (g
 // issueToken stores a new token and returns it with its one-time secret.
 // A session also records where it came from, so its owner can recognize it in the session list.
 func (s *Server) issueToken(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time) (gen.TokenCreated, error) {
+	return s.issueTokenVia(ctx, st, kind, userID, orgID, name, scopes, databaseIDs, expires, false)
+}
+
+// issueTokenVia is issueToken that says whether the sign-in was made with the organization's own
+// identity provider.
+func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, sso bool) (gen.TokenCreated, error) {
 	secret, prefix := auth.NewToken()
 
 	t := store.Token{ID: ids.New(), UserID: userID, OrgID: orgID, Name: name, Prefix: prefix, Hash: s.cfg.Hasher.Hash(secret),
-		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databaseIDs), CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind}
+		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databaseIDs), CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind, SSO: sso}
 	if kind == store.TokenSession {
 		t.UserAgent, t.IP = userAgent(ctx), clientIP(ctx)
 	}
@@ -181,8 +187,35 @@ func (s *Server) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.S
 
 // startSession signs the user in to org: a session token, valid loginTokenDays.
 func (s *Server) startSession(ctx context.Context, st store.Store, user store.User, org store.OrgMembership) (gen.TokenCreated, error) {
+	return s.startSessionVia(ctx, st, user, org, false)
+}
+
+func (s *Server) startSessionVia(ctx context.Context, st store.Store, user store.User, org store.OrgMembership, sso bool) (gen.TokenCreated, error) {
 	exp := s.cfg.Now().AddDate(0, 0, loginTokenDays)
-	return s.issueToken(ctx, st, store.TokenSession, user.ID, org.ID, "login", roleScopes(org.Role), nil, &exp)
+	return s.issueTokenVia(ctx, st, store.TokenSession, user.ID, org.ID, "login", roleScopes(org.Role), nil, &exp, sso)
+}
+
+// holdsTo says whether a person's role in an organization is held to the requirement that they
+// sign in with its identity provider. Owners are not, so that a provider that fails cannot lock
+// everyone out.
+func holdsTo(o store.OrgMembership) bool { return o.RequireSSO && o.Role != store.RoleOwner }
+
+// firstOrg is the organization a sign-in made with a password, or with a provider the whole
+// service trusts, starts in: the person's first that does not require its own provider. When
+// every one of them does, the sign-in is refused, naming the first.
+func (s *Server) firstOrg(ctx context.Context, st store.Store, userID string) (store.OrgMembership, error) {
+	orgs, _, err := st.ListOrgsForUser(ctx, userID, store.Page{Size: 100})
+	if err != nil || len(orgs) == 0 {
+		return store.OrgMembership{}, errForbidden("this account belongs to no organization")
+	}
+
+	for _, o := range orgs {
+		if !holdsTo(o) {
+			return o, nil
+		}
+	}
+
+	return store.OrgMembership{}, errOrgSSO(orgs[0].ID)
 }
 
 func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginResponseObject, error) {
@@ -263,11 +296,13 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 		}
 		org = store.OrgMembership{Org: o, Role: m.Role}
 	} else {
-		orgs, _, err := s.cfg.Store.ListOrgsForUser(ctx, user.ID, store.Page{Size: 1})
-		if err != nil || len(orgs) == 0 {
-			return nil, errForbidden("this account belongs to no organization")
+		if org, err = s.firstOrg(ctx, s.cfg.Store, user.ID); err != nil {
+			return nil, err
 		}
-		org = orgs[0]
+	}
+
+	if holdsTo(org) {
+		return nil, errOrgSSO(org.ID)
 	}
 	s.lim.loginPair.Reset(pair)
 
@@ -367,5 +402,12 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		return nil, err
 	}
 
-	return gen.GetMe200JSONResponse{User: toUser(u), Org: detail, Role: gen.Role(p.Role), MfaEnabled: u.MFAEnabledAt != nil, MfaRequired: o.RequireMFA, PlatformAdmin: &admin}, nil
+	// Members cannot read the provider's settings, but they link it, so they are told it is there.
+	_, ssoErr := s.cfg.Store.GetOrgSSO(ctx, o.ID)
+	if ssoErr != nil && !errors.Is(ssoErr, store.ErrNotFound) {
+		return nil, ssoErr
+	}
+	configured := ssoErr == nil && s.cfg.PublicURL != ""
+
+	return gen.GetMe200JSONResponse{User: toUser(u), Org: detail, Role: gen.Role(p.Role), MfaEnabled: u.MFAEnabledAt != nil, MfaRequired: o.RequireMFA, PlatformAdmin: &admin, SsoConfigured: &configured, SsoRequired: &o.RequireSSO}, nil
 }

@@ -161,12 +161,15 @@ function ProvidersCard({ identities }: { identities: Identity[] }) {
   const ask = useConfirm();
   const { providers } = useSession();
   const by = new Map(identities.map((i) => [i.provider, i]));
+  // The organization's own provider is listed beside the shared ones when it has one.
+  const list = me.sso_configured ? [...providers, { id: "oidc:" + me.org.id, name: `Single sign-on (${me.org.name})` }] : providers;
+  const route = (id: string) => id.startsWith("oidc:") ? `/sso/${id.slice(5)}` : `/oauth/${id}`;
   return (
     <div className="card">
-      <p className="muted">Sign in with an account you already have. Your password keeps working.</p>
+      <p className="muted">Sign in with an account you already have. Your password keeps working{me.sso_required ? ", except in organizations that require single sign-on" : ""}.</p>
       <table>
         <tbody>
-          {providers.map((p) => {
+          {list.map((p) => {
             const i = by.get(p.id);
             return (
               <tr key={p.id}>
@@ -176,10 +179,10 @@ function ProvidersCard({ identities }: { identities: Identity[] }) {
                   {i ? (
                     <button className="danger" onClick={async () => {
                       if (!(await ask(`Unlink ${p.name}?`, `You can no longer sign in with ${p.name}.`, "Unlink"))) return;
-                      await run(() => api("DELETE", `/oauth/${p.id}/link`), `${p.name} unlinked.`);
+                      await run(() => api("DELETE", `${route(p.id)}/link`), `${p.name} unlinked.`);
                     }}>Unlink</button>
                   ) : (
-                    <button className="secondary" disabled={!me.user.email_verified} onClick={() => void run(async () => { location.assign((await api<{ url: string }>("POST", `/oauth/${p.id}/link`)).url); })}>Link</button>
+                    <button className="secondary" disabled={!me.user.email_verified} onClick={() => void run(async () => { location.assign((await api<{ url: string }>("POST", `${route(p.id)}/link`)).url); })}>Link</button>
                   )}
                 </td>
               </tr>
@@ -267,13 +270,13 @@ export function AccountPage() {
   const me = useMe();
   const { providers } = useSession();
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api<List<Session>>("GET", "/sessions") });
-  const identities = useQuery({ queryKey: ["identities"], queryFn: () => api<List<Identity>>("GET", "/oauth/identities"), enabled: providers.length > 0 });
+  const identities = useQuery({ queryKey: ["identities"], queryFn: () => api<List<Identity>>("GET", "/oauth/identities"), enabled: providers.length > 0 || !!me.sso_configured });
 
   const grants = useQuery({ queryKey: ["grants"], queryFn: () => api<List<Grant>>("GET", "/grants") });
 
   if (sessions.isError) return <LoadError error={sessions.error} />;
 
-  if (!sessions.data || (providers.length > 0 && !identities.data)) return <Loading />;
+  if (!sessions.data || ((providers.length > 0 || me.sso_configured) && !identities.data)) return <Loading />;
   return (
     <div>
       <PageHead title="Account" />
@@ -285,7 +288,7 @@ export function AccountPage() {
       </div>
       <h2>Password</h2>
       <PasswordCard />
-      {providers.length > 0 && <><h2>Sign-in providers</h2><ProvidersCard identities={identities.data?.items ?? []} /></>}
+      {(providers.length > 0 || me.sso_configured) && <><h2>Sign-in providers</h2><ProvidersCard identities={identities.data?.items ?? []} /></>}
       <h2>Sessions</h2>
       <SessionsCard items={sessions.data.items} />
       <h2>Connected applications</h2>

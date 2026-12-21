@@ -297,6 +297,32 @@ describe("console", () => {
     expect(calls.filter((c) => c === "POST /v1/tokens")).toHaveLength(1);
   });
 
+  it("lets an administrator connect the organization's provider, and only require it once they have used it", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const sso = { configured: true, required: false, issuer: "https://idp.example.com", client_id: "marquire", callback_url: "https://m.example/v1/sso/o1/callback", login_url: "https://m.example/login?sso_org=o1" };
+    const calls = mockApi({
+      "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] }, "GET /v1/orgs/o1": me.org,
+      "GET /v1/orgs/o1/sso": sso, "GET /v1/oauth/identities": { items: [] }, "PUT /v1/orgs/o1/sso/requirement": { required: true },
+    });
+    mount("/orgs/o1/settings/organization");
+    expect(await screen.findByText("https://m.example/v1/sso/o1/callback")).toBeInTheDocument();
+    expect(screen.getByLabelText("Issuer")).toHaveValue("https://idp.example.com");
+    // Not linked by this administrator yet: requiring it could lock them out.
+    expect(await screen.findByRole("button", { name: "Require it" })).toBeDisabled();
+    expect(calls).not.toContain("PUT /v1/orgs/o1/sso/requirement");
+  });
+
+  it("goes to an organization's provider from the log-in screen", async () => {
+    mockApi();
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, search: "", pathname: "/login" });
+    mount("/login");
+    await userEvent.click(await screen.findByRole("button", { name: "Single sign-on…" }));
+    await userEvent.type(screen.getByLabelText("Organization ID"), "01234567-89ab-7def-8123-456789abcdef");
+    await userEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
+    expect(assign).toHaveBeenCalledWith("/v1/sso/01234567-89ab-7def-8123-456789abcdef/start");
+  });
+
   it("says so for an organization the person is not in", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     const calls = mockApi({ "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] } });
