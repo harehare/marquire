@@ -175,3 +175,38 @@ func TestABranchWithBranchesOfItsOwnIsNotReset(t *testing.T) {
 	problem(t, e.do("POST", "/databases/"+string(br.ID)+"/reset", u.Token, nil, "Idempotency-Key", key()), 409, "conflict")
 
 }
+
+func TestAProtectedDatabaseIsNotDeletedOrCopiedAsProtected(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	src, br := cowPair(t, e, u)
+	hdr := func(etag string) []string { return []string{"If-Match", etag, "Idempotency-Key", key()} }
+
+	// Only an administrator turns protection on, and a token that may write is not one.
+	w := e.do("POST", "/tokens", u.Token, map[string]any{"name": "ci", "scopes": []string{"db:read", "db:write"}})
+	var tok struct {
+		Secret string `json:"secret"`
+	}
+	w.decode(t, &tok)
+
+	_, etag := e.getDB(u.Token, string(src.ID))
+	body := map[string]any{"config": map[string]any{"protected": true}}
+	problem(t, e.do("PATCH", "/databases/"+string(src.ID), tok.Secret, body, hdr(etag)...), 403, "forbidden")
+
+	if r := e.do("PATCH", "/databases/"+string(src.ID), u.Token, body, hdr(etag)...); r.Status != 202 {
+		t.Fatalf("protect: %d %s", r.Status, r.Body)
+	}
+
+	if d, _ := e.getDB(u.Token, string(src.ID)); d.Config.Protected == nil || !*d.Config.Protected {
+		t.Fatalf("not protected: %+v", d.Config)
+	}
+
+	// It cannot be deleted while it is. A branch of it is free to be written to.
+	_, etag = e.getDB(u.Token, string(src.ID))
+	problem(t, e.do("DELETE", "/databases/"+string(src.ID), u.Token, nil, hdr(etag)...), 409, "conflict")
+
+	if d, _ := e.getDB(u.Token, string(br.ID)); d.Config.Protected != nil && *d.Config.Protected {
+		t.Fatalf("a branch is protected: %+v", d.Config)
+	}
+
+}

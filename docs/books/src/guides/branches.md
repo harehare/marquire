@@ -66,6 +66,21 @@ marquire db reset pr-142 -to-fork            # or goes back to where it was cut
 - **A token** needs `db:write` for the branch and for its source. They need mq-db with `branch merge --json` (0.5.0).
 - The API is `POST /v1/databases/{id}/merge` and `POST /v1/databases/{id}/reset` (`{"to_fork": true}`), each `202` and an operation (`merge_branch`, `reset_branch`, `reset_branch_to_fork`). The SDKs have `mergeBranch` and `resetBranch` (`merge_branch`, `reset_branch` in Python, `Merge` and `Reset` in Go), and the Backups tab of a branch in the console has **Merge and reset**.
 
+## Protect a database
+
+A protected database takes no direct write: the change is made on a branch, looked at with `db diff`, and merged.
+
+```sh
+marquire db protect myproject      # unprotect to undo
+```
+
+- **Refused**: every document `PUT` and `DELETE`, imports, and SQL that changes anything, for any token, an administrator's included (`403`, `database-protected`). SQL that only reads keeps working, and so does the MCP server's reading. The instance itself refuses the change, not only the gateway.
+- **Also refused**: deleting it (`409`). Turn protection off first.
+- **Not refused**: merging a branch into it, and everything the service does itself (backups, compaction, a restore into a new database).
+- **A branch, or a restore, made from it is not protected**, so it can be written to.
+- **Who**: turning protection on or off needs `db:admin`. A token that can write cannot lift it.
+- It is the `protected` field of the database's config (`PATCH /v1/databases/{id}`), and a switch on the Backups tab in the console.
+
 ## In CI
 
 Make a branch per pull request, publish the changed docs to it, check them, and delete it when the pull request closes. The TTL cleans up after a workflow that never got to the last step.

@@ -1617,6 +1617,14 @@ components:
         rate_limit_rps: {type: integer, minimum: 1, maximum: 10000}
         access_log: {type: boolean}
         replicated: {type: boolean, description: 'Keep a copy off the database''s host up to date, to rebuild it from if the host is lost'}
+        protected:
+          type: boolean
+          description: |
+            Refuse writes made directly to this database: documents (`PUT` and `DELETE`, imports) and SQL that changes
+            anything are answered `403`, whatever the token's scope, and the database cannot be deleted. It changes by
+            merging a branch into it (`POST /databases/{id}/merge`), which is how a change is reviewed first
+            (`marquire db diff`), or after protection is turned off. Turning it on or off needs `db:admin`. A branch or
+            a restore made from a protected database is not protected.
         idle_after_s:
           type: integer
           minimum: 0

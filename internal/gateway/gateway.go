@@ -288,10 +288,30 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 
 	id := ids.DatabaseID(r.PathValue("id"))
 
-	staleDB, no := g.checkDatabase(r, rt, *caller, id)
+	staleDB, protected, no := g.checkDatabase(r, rt, *caller, id)
 	if no != nil {
 		refuse(no)
 		return
+	}
+
+	// A protected database takes no write from here, whatever the token: documents are refused, and
+	// SQL runs with the reader's key, so the database itself refuses anything that changes it.
+	// Merging a branch into it is how it changes, and that does not pass through here.
+	if protected {
+		if rt.path != "/sql" && rt.scope == gen.DbWrite {
+			result = "protected"
+			g.Auth.Problem(w, r, http.StatusForbidden, problem.DatabaseProtected, "Forbidden", "the database is protected: change it by merging a branch, or turn protection off", 0)
+
+			return
+		}
+
+		if rt.path == "/sql" {
+			w.Header().Set("X-Marquire-Protected", "true")
+
+			narrowed, can := *caller, caller.Can
+			narrowed.Can = func(s gen.Scope) bool { return s == gen.DbRead && can(s) }
+			caller = &narrowed
+		}
 	}
 
 	switch {
@@ -389,24 +409,24 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller *
 }
 
 // checkDatabase says whether the caller may send this kind of request to this database.
-func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids.DatabaseID) (stale bool, no *refusal) {
+func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids.DatabaseID) (stale, protected bool, no *refusal) {
 	if !caller.Can(rt.scope) {
-		return false, &refusal{"forbidden", http.StatusForbidden, problem.Forbidden, "Forbidden", "token lacks scope " + string(rt.scope), 0}
+		return false, false, &refusal{"forbidden", http.StatusForbidden, problem.Forbidden, "Forbidden", "token lacks scope " + string(rt.scope), 0}
 	}
 
 	if !uuidRe.MatchString(string(id)) {
-		return false, refuseNotFound
+		return false, false, refuseNotFound
 	}
 
 	// A limited token cannot tell a database it may not use from one that does not exist.
 	if caller.CanUseDatabase != nil && !caller.CanUseDatabase(id) {
-		return false, refuseNotFound
+		return false, false, refuseNotFound
 	}
 
 	// Scoped to the caller's org: another tenant's database is indistinguishable from a missing one.
 	db, err := g.Store.GetDatabase(r.Context(), caller.OrgID, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return false, refuseNotFound
+		return false, false, refuseNotFound
 	}
 
 	if err != nil {
@@ -414,7 +434,7 @@ func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids
 
 		remembered, ok := g.mem.db(caller.OrgID, id, g.Now(), g.StaleFor)
 		if !ok {
-			return false, refuseStoreUnavailable
+			return false, false, refuseStoreUnavailable
 		}
 		db, stale = remembered, true
 	} else {
@@ -422,10 +442,10 @@ func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids
 	}
 
 	if db.State != store.DatabaseActive {
-		return stale, &refusal{"not_active", http.StatusConflict, problem.DatabaseNotActive, "Conflict", "database is " + string(db.State), 0}
+		return stale, false, &refusal{"not_active", http.StatusConflict, problem.DatabaseNotActive, "Conflict", "database is " + string(db.State), 0}
 	}
 
-	return stale, nil
+	return stale, db.Config.IsProtected(), nil
 }
 
 // route finds the running instance, starting it if need be, and the key to present to it.

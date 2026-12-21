@@ -115,6 +115,9 @@ type DatabaseConfig struct {
 	// IdleAfterS is the seconds without a query before the database scales to zero; 0 keeps it
 	// running (a plan limits how many may). Nil leaves the service's default.
 	IdleAfterS *int `json:"idle_after_s,omitempty"`
+	// Protected refuses writes made directly to the database, and deleting it: it changes by
+	// merging a branch. Turning it on or off needs db:admin.
+	Protected *bool `json:"protected,omitempty"`
 }
 
 // DatabaseSpec describes a database to create. Only Name is required.

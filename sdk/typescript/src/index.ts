@@ -38,7 +38,7 @@ export interface TokenCreated { token: Token; secret: string }
 export interface AuthResult { user: User; org: Org; token: TokenCreated }
 export type Scope = "db:read" | "db:write" | "db:admin" | "org:admin";
 export interface DatabaseConfig {
-  timeout_s?: number; rate_limit_rps?: number; access_log?: boolean; replicated?: boolean;
+  timeout_s?: number; rate_limit_rps?: number; access_log?: boolean; replicated?: boolean; protected?: boolean;
   /** Seconds without a query before the database scales to zero (30 and up). 0 keeps it running; a plan limits how many may. */
   idle_after_s?: number;
 }

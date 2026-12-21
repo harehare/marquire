@@ -328,7 +328,14 @@ type DatabaseConfig struct {
 	// IdleAfterS is how many seconds without a query scale the database to zero. nil is the
 	// service's default; 0 is never (the database stays running, which a plan limits).
 	IdleAfterS *int `json:"idle_after_s,omitempty"`
+	// Protected refuses every write through the gateway (documents, imports, and SQL that changes
+	// anything), whoever asks: the database changes by merging a branch, or after protection is
+	// turned off. It also cannot be deleted. A branch or a restore made from it is not protected.
+	Protected *bool `json:"protected,omitempty"`
 }
+
+// IsProtected says whether the database refuses direct writes.
+func (c DatabaseConfig) IsProtected() bool { return c.Protected != nil && *c.Protected }
 
 // IdleAfterColumn is how a config's idle time is kept beside it for queries: 0 for the default,
 // -1 for never, otherwise the seconds.

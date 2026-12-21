@@ -90,6 +90,24 @@ function Replication({ d }: { d: Database }) {
   );
 }
 
+// A protected database takes no direct write: it changes by merging a branch into it.
+function Protection({ d }: { d: Database }) {
+  const run = useAction();
+  const me = useMe();
+  const on = !!d.config?.protected;
+  return (
+    <div className="card">
+      <p>{on
+        ? "Protected. Documents and SQL cannot change it, and it cannot be deleted. Make a branch, change that, and merge it."
+        : "Open to writes. Protecting it refuses every direct write and deletion, so it only changes by merging a branch you have looked at."}</p>
+      <button className="secondary" type="button" disabled={d.state !== "active" || !me.user.email_verified}
+        onClick={() => void run(() => api("PATCH", "/databases/" + d.id, { config: { protected: !on } }), on ? "Protection is being turned off." : "Protection is being turned on.")}>
+        {on ? "Unprotect" : "Protect"}
+      </button>
+    </div>
+  );
+}
+
 // How long the database waits without a query before it scales to zero. 0 keeps it running,
 // which the plan limits; the service says no if the plan has none.
 const IDLE_CHOICES: [string, string][] = [["", "Default (5 minutes)"], ["60", "1 minute"], ["900", "15 minutes"], ["3600", "1 hour"], ["0", "Always on"]];
@@ -278,7 +296,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "insights" && <InsightsPanel d={d} active={tab === k} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
-            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Branch d={d} />{d.branch?.shares_pages ? <><MergePanel d={d} /><Detach d={d} /></> : <Compact d={d} />}<BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
+            {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Protection d={d} /><Branch d={d} />{d.branch?.shares_pages ? <><MergePanel d={d} /><Detach d={d} /></> : <Compact d={d} />}<BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}
           </div>
         ))}
       </div>

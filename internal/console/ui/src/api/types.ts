@@ -30,7 +30,7 @@ export interface Database {
   create_time: string;
   restored_from?: { backup_id: string; database_id: string };
   branch?: { database_id: string; expire_time: string; from_time?: string; shares_pages?: boolean };
-  config?: { replicated?: boolean; idle_after_s?: number };
+  config?: { replicated?: boolean; idle_after_s?: number; protected?: boolean };
   replicated_time?: string;
   serving?: { state: "running" | "starting" | "stopped" | "compacting"; reclaimable_bytes?: number; reclaimable_measured_time?: string };
 }

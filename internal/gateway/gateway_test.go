@@ -688,3 +688,58 @@ func TestAHeldDatabaseIsNotWokenAndTheClientIsToRetryLater(t *testing.T) {
 		t.Fatalf("the query woke a held database: run = %s", got.Run)
 	}
 }
+
+// A protected database takes no direct write: documents are refused before anything is sent, and
+// SQL goes with the reader's key whatever the token, so the instance itself refuses a change. A
+// reader is not affected, and the database writes again once protection is off.
+func TestAProtectedDatabaseTakesNoDirectWrite(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	protect := func(on bool) {
+		t.Helper()
+		ctx := context.Background()
+		d, err := r.st.GetDatabase(ctx, r.org, r.db.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Config.Protected = &on
+		d.Version++
+
+		if err := r.st.UpdateDatabase(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	protect(true)
+
+	body := `{"path":"notes/a.md","content":"# A"}`
+	before, _ := r.seenCopy()
+
+	for _, scopes := range [][]gen.Scope{{gen.DbRead, gen.DbWrite}, {gen.DbRead, gen.DbWrite, gen.DbAdmin}} {
+		if code, resp, _ := r.do("PUT", r.path("documents"), r.tok(scopes...), body); code != 403 || !strings.Contains(resp, "protected") {
+			t.Fatalf("put %q: %d %s", scopes, code, resp)
+		}
+
+		if code, _, _ := r.do("DELETE", r.path("documents")+"?path=notes/a.md", r.tok(scopes...), ""); code != 403 {
+			t.Fatalf("delete %q: %d", scopes, code)
+		}
+	}
+
+	if after, _ := r.seenCopy(); len(after) != len(before) {
+		t.Fatalf("%d requests reached the instance", len(after)-len(before))
+	}
+
+	// SQL still runs, with the reader's key, even for an administrator's.
+	for _, scopes := range [][]gen.Scope{{gen.DbRead, gen.DbWrite}, {gen.DbRead, gen.DbWrite, gen.DbAdmin}} {
+		code, _, _ := r.post(r.path("sql"), r.tok(scopes...), `{"query":"select 1"}`)
+
+		after, _ := r.seenCopy()
+		if got := after[len(after)-1].Get("Authorization"); code != 200 || got != "Bearer "+datakey.Derive("instance-key", datakey.Reader) {
+			t.Fatalf("sql %q: %d with %q", scopes, code, got)
+		}
+	}
+
+	protect(false)
+
+	if code, _, _ := r.do("PUT", r.path("documents"), r.tok(gen.DbRead, gen.DbWrite), body); code != 200 {
+		t.Fatalf("put after protection was turned off: %d", code)
+	}
+}

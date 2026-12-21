@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> | reset <branch> [-to-fork] | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> | reset <branch> [-to-fork] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -303,6 +303,20 @@ func dbCmd(args []string) error {
 		fmt.Println(d.ID)
 
 		return nil
+	case "protect", "unprotect":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: marquire db %s <db>", args[0])
+		}
+
+		src, err := c.FindDatabase(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		on := args[0] == "protect"
+
+		_, err = c.UpdateDatabase(ctx, src.ID, client.DatabasePatch{Config: &client.DatabaseConfig{Protected: &on}})
+
+		return err
 	case "branch":
 		fs := newFlags("db branch")
 

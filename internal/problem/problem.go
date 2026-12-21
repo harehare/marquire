@@ -34,6 +34,7 @@ const (
 
 	// The gateway's own.
 	DatabaseNotActive   Code = "database-not-active"
+	DatabaseProtected   Code = "database-protected"
 	ColdStartTimeout    Code = "cold-start-timeout"
 	CircuitOpen         Code = "circuit-open"
 	UpstreamUnavailable Code = "upstream-unavailable"
