@@ -21,6 +21,7 @@ func open(Limits, *slog.Logger) (*Manager, error) {
 // Attach does nothing off Linux, where there is no Manager.
 func (m *Manager) Attach(*exec.Cmd, string, Limits) (*Group, error) { return nil, nil }
 
-func (g *Group) Update(Limits) error { return nil }
-func (g *Group) Limits() Limits      { return Limits{} }
-func (g *Group) Release()            {}
+func (g *Group) Update(Limits) error  { return nil }
+func (g *Group) Limits() Limits       { return Limits{} }
+func (g *Group) Release()             {}
+func (g *Group) Stats() (Stats, bool) { return Stats{}, false }

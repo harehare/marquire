@@ -388,6 +388,56 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 			_, err = s.GetInstance(ctx, ids.NewDatabaseID())
 			is(t, err, store.ErrNotFound)
 		},
+		"instance: size readings are kept as metrics, once a minute, and expire": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "met")
+			in := mk(t, s, o.ID, 1)
+
+			if err := s.ClaimInstance(ctx, in.DatabaseID, "a1"); err != nil {
+				t.Fatal(err)
+			}
+			mem, cpu := int64(1000), int64(5000)
+			report := func(at time.Time, bytes int64, withUse bool) {
+				t.Helper()
+				m := &store.Measure{StoreBytes: bytes, Documents: 2}
+
+				if withUse {
+					m.MemoryBytes, m.CPUMicros = &mem, &cpu
+				}
+
+				if err := s.ReportInstance(ctx, in.DatabaseID, "a1", store.InstanceReport{Phase: "running", Measure: m}, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report(base.Add(10*time.Second), 10, true)
+			report(base.Add(40*time.Second), 11, true) // the same minute: replaces the first
+			report(base.Add(time.Minute), 12, false)   // no cgroup: size only
+			report(base.Add(2*time.Hour), 13, true)
+
+			got, err := s.ListMetrics(ctx, in.DatabaseID, base, base.Add(3*time.Hour))
+			if err != nil || len(got) != 3 {
+				t.Fatalf("readings = %+v, %v; want 3", got, err)
+			}
+
+			if got[0].StoreBytes != 11 || got[0].MemoryBytes == nil || *got[0].MemoryBytes != 1000 || *got[0].CPUMicros != 5000 {
+				t.Fatalf("first = %+v", got[0])
+			}
+
+			if got[1].MemoryBytes != nil || got[1].CPUMicros != nil || got[1].StoreBytes != 12 {
+				t.Fatalf("second = %+v", got[1])
+			}
+
+			if got, _ = s.ListMetrics(ctx, in.DatabaseID, base.Add(time.Minute), base.Add(2*time.Hour)); len(got) != 1 {
+				t.Fatalf("range = %+v", got) // from is included, to is not
+			}
+
+			if n, err := s.DeleteMetricsBefore(ctx, base.Add(time.Hour)); err != nil || n != 2 {
+				t.Fatalf("expired %d, %v; want 2", n, err)
+			}
+
+			if got, _ = s.ListMetrics(ctx, in.DatabaseID, base, base.Add(3*time.Hour)); len(got) != 1 {
+				t.Fatalf("after expiry = %+v", got)
+			}
+		},
 		"instance: key rotation moves only when the agent has applied each step": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "aaa")
 			in := mk(t, s, o.ID, 1)

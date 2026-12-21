@@ -581,8 +581,23 @@ type Instance struct {
 	CowOf ids.DatabaseID
 }
 
-// Measure is the size of a database's store.
-type Measure struct{ StoreBytes, Documents int64 }
+// Measure is the size of a database's store. MemoryBytes and CPUMicros are what its process uses,
+// when the agent could read them (nil when it could not): the memory held now, and the CPU time used
+// since the process started, which only grows and starts again at zero with a new process.
+type Measure struct {
+	StoreBytes, Documents  int64
+	MemoryBytes, CPUMicros *int64
+}
+
+// MetricSample is one reading of a running database, kept for MetricsRetention.
+type MetricSample struct {
+	Time                   time.Time
+	StoreBytes, Documents  int64
+	MemoryBytes, CPUMicros *int64
+}
+
+// MetricsRetention is how long readings are kept.
+const MetricsRetention = 7 * 24 * time.Hour
 
 // InstanceReport is an agent's observation of one instance.
 type InstanceReport struct {
@@ -947,6 +962,10 @@ type Store interface {
 	// ListInsights sums a database's rows over fromDay <= day <= toDay by shape, ordered by sort
 	// (largest first), at most limit of them. The row's Day is empty; MaxMS is the largest of the days.
 	ListInsights(ctx context.Context, orgID ids.OrgID, dbID ids.DatabaseID, fromDay, toDay string, sort InsightSort, limit int) ([]InsightRow, error)
+	// ListMetrics returns a database's readings with from <= time < to, oldest first.
+	ListMetrics(ctx context.Context, dbID ids.DatabaseID, from, to time.Time) ([]MetricSample, error)
+	// DeleteMetricsBefore removes readings older than t and reports how many.
+	DeleteMetricsBefore(ctx context.Context, t time.Time) (int, error)
 	// DeleteInsightsBefore removes rows of days before day ("YYYY-MM-DD") and reports how many.
 	DeleteInsightsBefore(ctx context.Context, day string) (int, error)
 	// CountQueries sums queries over the same range.

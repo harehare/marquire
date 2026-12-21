@@ -213,6 +213,21 @@ func (g *Group) Limits() Limits {
 	return *g.limit.Load()
 }
 
+// Stats reads what the group uses now. It reports false for a nil group or when the kernel
+// cannot say.
+func (g *Group) Stats() (Stats, bool) {
+	if g == nil {
+		return Stats{}, false
+	}
+
+	m, err := g.child.StatFiltered(cgroup2.StatCPU | cgroup2.StatMemory)
+	if err != nil || m == nil || m.Memory == nil || m.CPU == nil {
+		return Stats{}, false
+	}
+
+	return Stats{MemoryBytes: int64(m.Memory.Usage), CPUMicros: int64(m.CPU.UsageUsec)}, true
+}
+
 // Release removes the cgroup, and says if its process was killed for its memory.
 func (g *Group) Release() {
 	if g == nil || !g.once.CompareAndSwap(false, true) {

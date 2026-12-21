@@ -319,3 +319,10 @@ ol.steps{margin:0 0 var(--s4);padding-left:var(--s5)}ol.steps li{margin-bottom:v
 ul.plain.recent li{padding:var(--s2) 0;border-bottom:1px solid var(--line);font-size:12px;flex-wrap:wrap}
 .card .more{display:inline-block;font-size:13px}.connect pre.mono{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 var(--s3)}
 .hits{display:grid;gap:var(--s4)}.hits li>div{overflow-wrap:anywhere}
+
+.metrics{margin:var(--s4) 0}.metrics h3{margin:0}
+.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:var(--s4);margin:var(--s3) 0}
+.metric h4{margin:0 0 var(--s2);font-size:13px;display:flex;gap:var(--s3);align-items:baseline}
+svg.chart.line .series{fill:none;stroke-width:1.6;stroke-linejoin:round}svg.chart.line .series.bar{stroke:var(--accent)}svg.chart.line .series.err{stroke:var(--error)}
+svg.chart.line .dot.bar{fill:var(--accent)}svg.chart.line .limit{stroke:var(--faint);stroke-dasharray:4 3}
+.seg{display:inline-flex}.seg button{border-radius:0}.seg button.on{background:var(--accent);color:var(--bg,#fff)}

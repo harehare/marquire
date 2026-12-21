@@ -170,6 +170,13 @@ func (s *Store) ReportInstance(ctx context.Context, id ids.DatabaseID, agentID s
 	if n, _ := res.RowsAffected(); n > 0 {
 		if r.Measure != nil {
 			_, err = s.exec(ctx, `UPDATE instances SET store_bytes = ?, documents = ?, measured_at = ? WHERE database_id = ?`, r.Measure.StoreBytes, r.Measure.Documents, micros(at), id)
+
+			if err == nil {
+				// One reading a minute at most: a repeat within the minute replaces the earlier one.
+				_, err = s.exec(ctx, `INSERT INTO db_metrics (database_id, sampled_at, store_bytes, documents, memory_bytes, cpu_micros) VALUES (?, ?, ?, ?, ?, ?)
+					ON CONFLICT (database_id, sampled_at) DO UPDATE SET store_bytes = excluded.store_bytes, documents = excluded.documents, memory_bytes = excluded.memory_bytes, cpu_micros = excluded.cpu_micros`,
+					id, micros(at.Truncate(time.Minute)), r.Measure.StoreBytes, r.Measure.Documents, r.Measure.MemoryBytes, r.Measure.CPUMicros)
+			}
 		}
 
 		if err == nil && r.ReplicatedAt != nil {

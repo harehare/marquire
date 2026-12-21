@@ -14,6 +14,7 @@ import { ConnectPanel } from "./connect-panel";
 import { DocumentsPanel } from "./documents-panel";
 import { MergePanel } from "./merge-panel";
 import { InsightsPanel } from "./insights-panel";
+import { MetricsCard } from "./metrics-panel";
 import { OverviewPanel } from "./overview-panel";
 import { QueryPanel } from "./query-panel";
 import { SearchPanel } from "./search-panel";
@@ -290,7 +291,7 @@ function DatabaseView({ id }: { id: string }) {
         </div>
         {TABS.map(([k]) => (
           <div key={k} className="tabpanel" role="tabpanel" id={"panel-" + k} aria-labelledby={"tab-" + k} hidden={tab !== k}>
-            {k === "overview" && <OverviewPanel d={d} active={tab === k} onTag={(t) => { setFilter("#" + t); setTab("documents"); }} />}
+            {k === "overview" && <><MetricsCard id={d.id} active={tab === k && d.state === "active"} /><OverviewPanel d={d} active={tab === k} onTag={(t) => { setFilter("#" + t); setTab("documents"); }} /></>}
             {k === "query" && <QueryPanel d={d} injected={injected} />}
             {k === "search" && <SearchPanel d={d} />}
             {k === "insights" && <InsightsPanel d={d} active={tab === k} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}

@@ -784,6 +784,24 @@ paths:
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/InsightReport'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/metrics:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getMetrics
+      tags: [databases]
+      summary: How much memory and CPU a database used, and how big its store was, over the last hour, day or week
+      description: |
+        A reading is taken about once a minute while the database runs and kept for 7 days. A
+        database that was stopped (scaled to zero) has no readings for that time, so the series has
+        a gap, not zeros. Over a long range readings are averaged into at most 200 points: `memory_bytes`
+        is the highest value in the point's span, `cpu_cores` the average. Memory and CPU are absent
+        where the host cannot measure them (no cgroups); the store's size is always there.
+        It reads figures kept by the service and does not wake the database.
+      parameters:
+        - {name: range, in: query, required: false, schema: {type: string, enum: ['1h', '24h', '7d'], default: '24h'}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/MetricsReport'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/backups:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1233,6 +1251,24 @@ components:
       properties:
         projected_queries: {type: integer, format: int64, description: 'Queries by the end of the month at this pace'}
         reaches_limit_on: {type: string, description: 'YYYY-MM-DD (UTC) the monthly limit is passed at this pace. Absent if the month ends under it or it is already passed'}
+    MetricsReport:
+      type: object
+      required: [range, step_seconds, points]
+      properties:
+        range: {type: string, enum: ['1h', '24h', '7d']}
+        step_seconds: {type: integer, description: 'The span of one point'}
+        memory_limit_bytes: {type: integer, format: int64, description: 'What the plan lets the database hold; absent when it is left to the host'}
+        cpu_limit: {type: number, format: double, description: 'Cores the plan lets the database use; absent when it is left to the host'}
+        points: {type: array, items: {$ref: '#/components/schemas/MetricPoint'}}
+    MetricPoint:
+      type: object
+      required: [time, store_bytes, documents]
+      properties:
+        time: {type: string, format: date-time, description: 'Start of the span'}
+        memory_bytes: {type: integer, format: int64}
+        cpu_cores: {type: number, format: double}
+        store_bytes: {type: integer, format: int64}
+        documents: {type: integer, format: int64}
     InsightReport:
       type: object
       required: [from, to, retention_days, items]

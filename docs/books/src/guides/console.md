@@ -10,13 +10,15 @@ The first screen shows totals for the organization, a card for each database, qu
 
 | Tab | What is there |
 | --- | --- |
-| Overview | Counts of documents, headings, code blocks and tags, code by language, and the largest documents. An empty database offers sample documents instead |
+| Overview | **Usage** (CPU, memory and the size of the store over the last hour, day or week, with the plan's limits as a dashed line; a gap means the database was stopped), then counts of documents, headings, code blocks and tags, code by language, and the largest documents. An empty database offers sample documents instead |
 | Query | A SQL editor with completion and highlighting, and sortable results |
 | Search | Full-text search of what the documents say, best match first. Turn on **Markdown** to read the matches as one text, grouped by document, and copy or download it |
 | Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. [More](insights.md) |
 | Documents | Upload, filter by path, title or `#tag`, preview and delete |
 | Connect | Commands and code for this database |
 | Backups | Create, restore into a new database, download. Also **Branch** (a copy that deletes itself), and **Compact** (reclaim dead space) or, for a branch that shares its source's pages, **Make standalone** |
+
+Usage comes from a reading the host takes about once a minute while the database runs, and is kept for 7 days (`GET /v1/databases/{id}/metrics`). Looking at it does not wake the database or count as a query. Memory and CPU need cgroups on the host (see `MARQUIRE_CGROUP`); without them only the size of the store is shown.
 
 The preview shows the blocks mq-db parsed, as plain text. mq-db does not keep the Markdown source, so keep your own copy of the files.
 

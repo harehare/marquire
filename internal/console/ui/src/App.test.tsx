@@ -258,6 +258,22 @@ describe("console", () => {
     });
   });
 
+  it("shows what a database used", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const t = (m: number) => new Date(Date.UTC(2026, 0, 1, 10, m)).toISOString();
+    mockApi({
+      "GET /v1/databases/d1": dbs.items[0],
+      "GET /v1/databases/d1/metrics": { range: "24h", step_seconds: 480, memory_limit_bytes: 536870912, cpu_limit: 1, points: [
+        { time: t(0), memory_bytes: 100e6, cpu_cores: 0.25, store_bytes: 2048, documents: 2 }, { time: t(8), memory_bytes: 120e6, cpu_cores: 0.5, store_bytes: 4096, documents: 3 }] },
+    });
+    mount("/databases/d1");
+    await userEvent.click(await screen.findByRole("tab", { name: "Overview" }));
+    expect(await screen.findByRole("img", { name: "CPU, now 0.50 cores" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Memory, now 120.0 MB" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "7d" }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("metrics?range=7d"))).toBe(true));
+  });
+
   it("leads an address without an organization to the current one's", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ "GET /v1/databases/d1": dbs.items[0] });

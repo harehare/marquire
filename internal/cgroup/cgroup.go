@@ -22,6 +22,13 @@ type Limits struct {
 	CPUs   float64 // CPU time, in cores
 }
 
+// Stats is what one group has used: the memory it holds now, and the CPU time it has used since it
+// started (it only grows, and starts again at zero with a new process).
+type Stats struct {
+	MemoryBytes int64
+	CPUMicros   int64
+}
+
 // Open prepares the limits, which are the defaults of what is started with none of its own, or returns nil (which Attach accepts) when
 // MARQUIRE_CGROUP=off, or the host cannot do it and required is false. On Linux a host that cannot
 // is an error when required.

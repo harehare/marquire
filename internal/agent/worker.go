@@ -332,7 +332,15 @@ func (w *worker) size() func(*agentapi.Report) {
 		return nil
 	}
 
-	return func(r *agentapi.Report) { r.StoreBytes, r.Documents = &b, &d }
+	st, ok := w.proc.group.Stats()
+
+	return func(r *agentapi.Report) {
+		r.StoreBytes, r.Documents = &b, &d
+
+		if ok {
+			r.MemoryBytes, r.CPUMicros = &st.MemoryBytes, &st.CPUMicros
+		}
+	}
 }
 
 func (w *worker) stop() {

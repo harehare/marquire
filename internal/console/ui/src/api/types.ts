@@ -108,3 +108,7 @@ export interface ImportResult {
 
 export interface Insight { shape_id: string; shape: string; queries: number; errors: number; total_ms: number; avg_ms: number; max_ms: number; bytes_out: number }
 export interface InsightReport { from: string; to: string; retention_days: number; items: Insight[] }
+
+export type MetricsRange = "1h" | "24h" | "7d";
+export interface MetricPoint { time: string; memory_bytes?: number; cpu_cores?: number; store_bytes: number; documents: number }
+export interface MetricsReport { range: MetricsRange; step_seconds: number; memory_limit_bytes?: number; cpu_limit?: number; points: MetricPoint[] }

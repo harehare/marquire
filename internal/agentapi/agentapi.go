@@ -107,6 +107,10 @@ type Report struct {
 	// StoreBytes and Documents are a fresh size reading, sent now and then; absent otherwise.
 	StoreBytes *int64 `json:"store_bytes,omitempty"`
 	Documents  *int64 `json:"documents,omitempty"`
+	// MemoryBytes and CPUMicros come with a size reading: what the process holds, and the CPU time
+	// it has used since it started. Absent where the agent cannot read them.
+	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+	CPUMicros   *int64 `json:"cpu_micros,omitempty"`
 	// Handoff says the data is stopped and wholly copied: the agent it moves to may have it.
 	Handoff bool `json:"handoff,omitempty"`
 	// ReplicatedAt is up to when a replicated database's data is off the host.
@@ -408,6 +412,9 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	ir.ReplicatedAt = rep.ReplicatedAt
 	if rep.StoreBytes != nil && rep.Documents != nil && *rep.StoreBytes >= 0 && *rep.Documents >= 0 {
 		ir.Measure = &store.Measure{StoreBytes: *rep.StoreBytes, Documents: *rep.Documents}
+		if rep.MemoryBytes != nil && rep.CPUMicros != nil && *rep.MemoryBytes >= 0 && *rep.CPUMicros >= 0 {
+			ir.Measure.MemoryBytes, ir.Measure.CPUMicros = rep.MemoryBytes, rep.CPUMicros
+		}
 	}
 	if rep.Handoff {
 		s.reply(w, s.Store.FinishMove(r.Context(), ids.DatabaseID(id), rep.Agent, rep.Epoch, s.Now()))
