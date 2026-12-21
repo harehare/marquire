@@ -113,6 +113,129 @@ describe("console", () => {
     expect(await screen.findByText(/a\.md: changed differently on both sides/)).toBeInTheDocument();
   });
 
+  const plain = { "GET /v1/databases/d1/backups": { items: [] }, "GET /v1/databases/d1/backup-policy": { enabled: false, interval_seconds: 86400, retain: 7 } };
+  const sharing = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
+  const patches = () => vi.mocked(fetch).mock.calls.filter(([, i]) => i?.method === "PATCH").map(([u, i]) => [String(u), JSON.parse(String(i!.body))]);
+  const posts = (suffix: string) => vi.mocked(fetch).mock.calls.filter(([u, i]) => String(u).endsWith(suffix) && i?.method === "POST").map(([, i]) => (i?.body ? JSON.parse(String(i.body)) : null));
+  const backups = async () => { await userEvent.click(await screen.findByRole("tab", { name: "Backups" })); };
+
+  it("protects a database, and says so once it is", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "PATCH /v1/databases/d1": { id: "op1", state: "pending" } });
+    mount("/databases/d1");
+    await backups();
+    expect(await screen.findByText(/Open to writes/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Protect" }));
+    await waitFor(() => expect(patches()).toEqual([["/v1/databases/d1", { config: { protected: true } }]]));
+    expect(await screen.findByText("Protection is being turned on.")).toBeInTheDocument();
+  });
+
+  it("unprotects a protected database", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], config: { protected: true } }, "PATCH /v1/databases/d1": { id: "op1", state: "pending" } });
+    mount("/databases/d1");
+    await backups();
+    expect(await screen.findByText(/Protected\. Documents and SQL cannot change it/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Unprotect" }));
+    await waitFor(() => expect(patches()).toEqual([["/v1/databases/d1", { config: { protected: false } }]]));
+  });
+
+  it("cannot be protected before the email is confirmed, or while the database is not active", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "GET /v1/me": { ...me, user: { ...me.user, email_verified: false } } });
+    const view = mount("/databases/d1");
+    await backups();
+    expect(await screen.findByRole("button", { name: "Protect" })).toBeDisabled();
+    view.unmount();
+    vi.unstubAllGlobals();
+
+    mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], state: "updating" } });
+    mount("/databases/d1");
+    await backups();
+    expect(await screen.findByRole("button", { name: "Protect" })).toBeDisabled();
+  });
+
+  it("shows why protecting was refused", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const api = mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0] }); // no PATCH route: the service answers 404
+    mount("/databases/d1");
+    await backups();
+    await userEvent.click(await screen.findByRole("button", { name: "Protect" }));
+    await waitFor(() => expect(api).toContain("PATCH /v1/databases/d1"));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+  });
+
+  it("offers merge and reset only on a branch that shares its source's pages", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z" } } });
+    mount("/databases/d1");
+    await backups();
+    expect(await screen.findByText("Open to writes", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Merge into source…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset to source…" })).toBeNull();
+  });
+
+  it("merges a branch and says it is done", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "succeeded" } });
+    mount("/databases/d1");
+    await backups();
+    await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop both and merge" }));
+    expect(await screen.findByText(/^Merged\./)).toBeInTheDocument();
+    expect(posts("/d1/merge")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Merge into source…" })).toBeInTheDocument(); // asking is over
+  });
+
+  it("waits for a merge that is still running", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const states = ["pending", "running", "succeeded"];
+    mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "pending" },
+      get "GET /v1/operations/op1"() { return { id: "op1", state: states.shift() ?? "succeeded" }; } });
+    mount("/databases/d1");
+    await backups();
+    await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop both and merge" }));
+    expect(await screen.findByText(/^Merged\./, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(states).toHaveLength(0);
+  });
+
+  it("asks before it merges, and cancelling sends nothing", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "succeeded" } });
+    mount("/databases/d1");
+    await backups();
+    await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
+    expect(screen.getByRole("button", { name: "Stop both and merge" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Stop both and merge" })).toBeNull();
+    expect(posts("/d1/merge")).toHaveLength(0);
+  });
+
+  it("resets a branch to its source, and to where it was cut", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/reset": { id: "op1", state: "succeeded" } });
+    mount("/databases/d1");
+    await backups();
+    await userEvent.click(await screen.findByRole("button", { name: "Reset to source…" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Discard .*changes$/ }));
+    expect(await screen.findByText("The branch is back to its source.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Reset to where it was cut…" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Discard .*changes$/ }));
+    await waitFor(() => expect(posts("/d1/reset")).toEqual([{ to_fork: false }, { to_fork: true }]));
+    expect(await screen.findByText("The branch is back to where it was cut.")).toBeInTheDocument();
+  });
+
+  it("shows a failed reset", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/reset": { id: "op1", state: "failed", error: { detail: "the branch has branches of its own" } } });
+    mount("/databases/d1");
+    await backups();
+    await userEvent.click(await screen.findByRole("button", { name: "Reset to source…" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Discard .*changes$/ }));
+    expect(await screen.findByText("the branch has branches of its own")).toBeInTheDocument();
+  });
+
   it("branches a database as it was at a time", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({

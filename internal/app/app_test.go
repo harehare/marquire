@@ -2211,3 +2211,131 @@ func TestRealMqdbMergeAndResetABranch(t *testing.T) {
 		t.Fatalf("the branch is still held: %+v", in)
 	}
 }
+
+// A protected database takes no write from a caller, and still takes a merge: that is how it changes.
+// Against the real mq-db, so the reader's key is shown to be refused by the instance itself.
+func TestRealMqdbProtectedDatabaseChangesByMerge(t *testing.T) {
+	bin := mqdbBin(t)
+
+	if out, err := exec.Command(bin, "branch", "merge", "--help").CombinedOutput(); err != nil || !strings.Contains(string(out), "--json") {
+		t.Skipf("this mq-db has no branch merge --json: %s", out)
+	}
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond, BranchCOW: true})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]any{"name": "prod", "config": map[string]any{"protected": true}})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	src := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+
+	send := func(method, id, path, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+"/v1/databases/"+id+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+
+		return res.StatusCode, string(b)
+	}
+	paths := func(id string) string {
+		t.Helper()
+
+		code, body := send("POST", id, "/sql", `{"query":"SELECT path FROM documents ORDER BY path"}`)
+		if code != 200 {
+			t.Fatalf("paths of %s: %d %s", id, code, body)
+		}
+
+		return body
+	}
+
+	// Nothing gets in directly: not a document, not a statement that changes anything, not a delete.
+	if code, body := send("PUT", src, "/documents", `{"path":"direct.md","content":"# Direct\n"}`); code != 403 || !strings.Contains(body, "database-protected") {
+		t.Fatalf("put to a protected database: %d %s", code, body)
+	}
+
+	if code, body := send("POST", src, "/sql", `{"query":"CREATE TABLE sneaky (n INTEGER)"}`); code == 200 {
+		t.Fatalf("a statement that changes things ran: %s", body)
+	}
+
+	if code, body := send("POST", src, "/sql", `{"query":"DELETE FROM documents"}`); code == 200 && strings.Contains(body, `"changes":`) && !strings.Contains(body, `"changes":0`) {
+		t.Fatalf("a delete ran: %s", body)
+	}
+
+	if b := paths(src); strings.Contains(b, "direct.md") {
+		t.Fatalf("the document got in: %s", b)
+	}
+
+	if code, _ := callKey(t, a, "DELETE", "/databases/"+src, tok, "k-delete-0001", nil); code != 409 {
+		t.Fatalf("delete a protected database: %d", code)
+	}
+
+	// A branch is not protected: it is written, then merged, and that changes the protected database.
+	code, bop := callKey(t, a, "POST", "/databases/"+src+"/branches", tok, "k-branch-0001", map[string]any{"name": "change"})
+	if code != 202 || waitOp(t, a, tok, bop)["state"] != "succeeded" {
+		t.Fatalf("branch: %d %v", code, bop)
+	}
+	br := strings.TrimPrefix(fmt.Sprint(bop["resource"]), "databases/")
+
+	if code, body := send("PUT", br, "/documents", `{"path":"reviewed.md","content":"# Reviewed\n"}`); code != 200 && code != 201 {
+		t.Fatalf("put to the branch: %d %s", code, body)
+	}
+
+	code, mop := callKey(t, a, "POST", "/databases/"+br+"/merge", tok, "k-merge-0001", nil)
+	if code != 202 || waitOp(t, a, tok, mop)["state"] != "succeeded" {
+		t.Fatalf("merge into a protected database: %d %v", code, mop)
+	}
+
+	if b := paths(src); !strings.Contains(b, "reviewed.md") || strings.Contains(b, "direct.md") {
+		t.Fatalf("the protected database after the merge: %s", b)
+	}
+
+	// Still protected afterwards, and writable once protection is turned off.
+	if code, _ := send("PUT", src, "/documents", `{"path":"direct.md","content":"# Direct\n"}`); code != 403 {
+		t.Fatalf("put after the merge: %d", code)
+	}
+	_, etag := callKey(t, a, "GET", "/databases/"+src, tok, "", nil)
+
+	req := httptest.NewRequest("PATCH", "/v1/databases/"+src, strings.NewReader(`{"config":{"protected":false}}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("If-Match", fmt.Sprint(etag["etag"]))
+	req.Header.Set("Idempotency-Key", "k-unprotect-0001")
+	rec := httptest.NewRecorder()
+	a.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != 202 {
+		t.Fatalf("unprotect: %d %s", rec.Code, rec.Body)
+	}
+	var uop map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &uop)
+
+	if waitOp(t, a, tok, uop)["state"] != "succeeded" {
+		t.Fatalf("unprotect operation: %v", uop)
+	}
+
+	if code, body := send("PUT", src, "/documents", `{"path":"direct.md","content":"# Direct\n"}`); code != 200 && code != 201 {
+		t.Fatalf("put after protection was turned off: %d %s", code, body)
+	}
+}

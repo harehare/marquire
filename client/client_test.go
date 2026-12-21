@@ -450,3 +450,45 @@ func TestBranchAndAnIdleTime(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProtectAndUnprotectADatabase(t *testing.T) {
+	c := start(t)
+	ctx := context.Background()
+	on, off := true, false
+
+	db, err := c.CreateDatabaseWith(ctx, client.DatabaseSpec{Name: "prod"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if db.Config.Protected != nil {
+		t.Fatalf("protected from the start: %+v", db.Config)
+	}
+
+	got, err := c.UpdateDatabase(ctx, db.ID, client.DatabasePatch{Config: &client.DatabaseConfig{Protected: &on}})
+	if err != nil || got.Config.Protected == nil || !*got.Config.Protected {
+		t.Fatalf("protect: %+v %v", got.Config, err)
+	}
+
+	// Another change leaves it as it is.
+	rps := 10
+
+	got, err = c.UpdateDatabase(ctx, db.ID, client.DatabasePatch{Config: &client.DatabaseConfig{RateLimitRPS: &rps}})
+	if err != nil || got.Config.Protected == nil || !*got.Config.Protected {
+		t.Fatalf("an unrelated update: %+v %v", got.Config, err)
+	}
+
+	// It cannot be deleted while it is.
+	if err := c.DeleteDatabase(ctx, db.ID); err == nil {
+		t.Fatal("a protected database was deleted")
+	}
+
+	got, err = c.UpdateDatabase(ctx, db.ID, client.DatabasePatch{Config: &client.DatabaseConfig{Protected: &off}})
+	if err != nil || got.Config.Protected == nil || *got.Config.Protected {
+		t.Fatalf("unprotect: %+v %v", got.Config, err)
+	}
+
+	if err := c.DeleteDatabase(ctx, db.ID); err != nil {
+		t.Fatalf("delete after unprotecting: %v", err)
+	}
+}
