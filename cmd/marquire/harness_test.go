@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/harehare/marquire/client"
 	"github.com/harehare/marquire/internal/app"
@@ -39,11 +41,17 @@ func startService(t *testing.T, mutate ...func(*app.Settings)) *service {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() { cancel(); a.Close() })
+	t.Cleanup(func() { a.Close() })
 
 	go a.RunJobs(ctx)
 	srv := httptest.NewServer(a.Handler)
 	t.Cleanup(srv.Close)
+	t.Cleanup(cancel) // first, so the agent lets go of the server before it is closed
+
+	// With a real mq-db there is an agent to run the databases.
+	if strings.HasPrefix(s.ProvisionerURL, "agent:") {
+		go func() { _ = a.RunAgent(ctx, srv.URL) }()
+	}
 
 	c := client.New(srv.URL, "")
 	c.PollInterval = 20_000_000
@@ -135,4 +143,62 @@ func wantErr(t *testing.T, err error, parts ...string) {
 			t.Fatalf("error %q lacks %q", err, p)
 		}
 	}
+}
+
+// startReal is a service that runs real mq-db, or skips the test where there is none that has what
+// the commands need (branch merge --json). Point MARQUIRE_MQDB_BIN at a build of mq-db.
+func startReal(t *testing.T) *service {
+	t.Helper()
+
+	bin := os.Getenv("MARQUIRE_MQDB_BIN")
+	if bin == "" {
+		bin, _ = exec.LookPath("mq-db")
+	}
+
+	if bin == "" {
+		t.Skip("mq-db is not installed; set MARQUIRE_MQDB_BIN to run this test against the real thing")
+	}
+
+	if out, err := exec.Command(bin, "branch", "merge", "--help").CombinedOutput(); err != nil || !strings.Contains(string(out), "--json") {
+		t.Skipf("this mq-db has no branch merge --json: %s", out)
+	}
+
+	return startService(t, func(s *app.Settings) {
+		s.ProvisionerURL = "agent:"
+		s.MqdbBin = bin
+		s.ArchiveEvery = 100 * time.Millisecond
+		s.BranchCOW = true
+	})
+}
+
+// files writes a folder of documents and returns its path.
+func files(t *testing.T, docs map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+
+	for name, body := range docs {
+		p := filepath.Join(dir, name)
+
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return dir
+}
+
+// cmd runs a command that has to work and returns its stdout.
+func must(t *testing.T, cmd func([]string) error, args ...string) string {
+	t.Helper()
+	out, errOut, err := run(t, cmd, args...)
+
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", strings.Join(args, " "), err, errOut)
+	}
+
+	return out
 }
