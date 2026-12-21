@@ -30,7 +30,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> | reset <branch> [-to-fork] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>
   query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -255,7 +255,7 @@ func printJSON(raw json.RawMessage) {
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | merge <branch> | reset <branch> [-to-fork] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>")
 	}
 
 	c, err := api()
@@ -345,13 +345,20 @@ func dbCmd(args []string) error {
 
 		return nil
 	case "merge":
-		if len(args) != 2 {
-			return errors.New("usage: marquire db merge <branch>  (a branch made with --branch-cow; it is published on the database it was made from)")
+		fs := newFlags("db merge")
+		dry := fs.Bool("n", false, "only show what differs between the source and the branch; change nothing")
+
+		if err := fs.Parse(reorder(args[1:], "")); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: marquire db merge <branch> [-n]  (a branch made with --branch-cow; it is published on the database it was made from)")
 		}
 
-		d, err := c.FindDatabase(ctx, args[1])
+		d, err := c.FindDatabase(ctx, fs.Arg(0))
 		if err != nil {
 			return err
+		}
+
+		if *dry {
+			return previewBranch(ctx, c, d, "merge publishes the branch's side of it")
 		}
 
 		fmt.Fprintln(os.Stderr, "merging; the branch and the database it was made from are stopped until it is done")
@@ -366,13 +373,24 @@ func dbCmd(args []string) error {
 		fs := newFlags("db reset")
 
 		toFork := fs.Bool("to-fork", false, "go back to the commit the branch was cut from, not to its source as it is now")
+		dry := fs.Bool("n", false, "only show what differs between the source and the branch; change nothing")
+
 		if err := fs.Parse(reorder(args[1:], "")); err != nil || fs.NArg() != 1 {
-			return errors.New("usage: marquire db reset <branch> [-to-fork]")
+			return errors.New("usage: marquire db reset <branch> [-to-fork] [-n]")
 		}
 
 		d, err := c.FindDatabase(ctx, fs.Arg(0))
 		if err != nil {
 			return err
+		}
+
+		if *dry {
+			note := "reset throws the branch's side away"
+			if *toFork {
+				note += " (to where it was cut: the source may have changed since, so this over-reports what is lost)"
+			}
+
+			return previewBranch(ctx, c, d, note)
 		}
 
 		fmt.Fprintln(os.Stderr, "resetting; the branch is stopped until it is done, and loses its changes")
@@ -1659,4 +1677,33 @@ func humanBytes(n int64) string {
 	}
 
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGT"[exp])
+}
+
+// previewBranch prints what differs between a branch and the database it was made from: + only in the
+// branch, - only in the source, ~ in both and different. It is what db merge -n and db reset -n show
+// instead of acting. It reads both with a query each, and wakes both.
+func previewBranch(ctx context.Context, c *client.Client, branch client.Database, note string) error {
+	if branch.Branch == nil {
+		return fmt.Errorf("%s is not a branch", branch.Name)
+	}
+
+	d, err := c.DiffDatabases(ctx, branch.Branch.DatabaseID, branch.ID)
+	if err != nil {
+		return err
+	}
+
+	for _, x := range d.Added {
+		fmt.Printf("+ %s (%d blocks)\n", x.Path, x.BlocksAfter)
+	}
+
+	for _, x := range d.Removed {
+		fmt.Printf("- %s (%d blocks)\n", x.Path, x.BlocksBefore)
+	}
+
+	for _, x := range d.Changed {
+		fmt.Printf("~ %s (%d of %d blocks differ)\n", x.Path, x.BlocksChanged, max(x.BlocksBefore, x.BlocksAfter))
+	}
+	fmt.Printf("%d only in the branch, %d only in the source, %d differ, %d the same (documents only); %s. Nothing was changed.\n", len(d.Added), len(d.Removed), len(d.Changed), d.Unchanged, note)
+
+	return nil
 }

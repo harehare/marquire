@@ -326,3 +326,4 @@ ul.plain.recent li{padding:var(--s2) 0;border-bottom:1px solid var(--line);font-
 svg.chart.line .series{fill:none;stroke-width:1.6;stroke-linejoin:round}svg.chart.line .series.bar{stroke:var(--accent)}svg.chart.line .series.err{stroke:var(--error)}
 svg.chart.line .dot.bar{fill:var(--accent)}svg.chart.line .limit{stroke:var(--faint);stroke-dasharray:4 3}
 .seg{display:inline-flex}.seg button{border-radius:0}.seg button.on{background:var(--accent);color:var(--bg,#fff)}
+.diff ul{margin:var(--s2) 0 var(--s3);padding:0;display:flex;flex-direction:column;gap:2px;font-size:13px}

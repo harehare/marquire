@@ -379,3 +379,34 @@ func TestRealMetricsAnswersBeforeAnyReading(t *testing.T) {
 		t.Fatal("a range the service does not know must be refused")
 	}
 }
+
+// -n shows what a merge or reset would do, and does not do it: the source keeps what it had and
+// the branch keeps what it changed.
+func TestRealMergeAndResetDryRunChangeNothing(t *testing.T) {
+	startReal(t)
+	mustDB(t, "create", "docs")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": "# A\n", "same.md": "# Same\n"}))
+	mustDB(t, "branch", "docs", "pr-1")
+	must(t, uploadCmd, "pr-1", files(t, map[string]string{"b.md": "# B\n", "a.md": "# A changed\n"}))
+
+	for _, args := range [][]string{{"merge", "pr-1", "-n"}, {"reset", "-n", "pr-1"}, {"reset", "pr-1", "-to-fork", "-n"}} {
+		out := mustDB(t, args...)
+
+		if !strings.Contains(out, "+ b.md") || !strings.Contains(out, "~ a.md") || strings.Contains(out, "same.md") ||
+			!strings.Contains(out, "1 only in the branch, 0 only in the source, 1 differ, 1 the same") || !strings.Contains(out, "Nothing was changed") {
+			t.Fatalf("%v: %q", args, out)
+		}
+	}
+
+	if out := must(t, queryCmd, "docs", "SELECT path FROM documents ORDER BY path"); strings.Contains(out, "b.md") {
+		t.Fatalf("the source was changed by a dry run: %q", out)
+	}
+
+	if out := must(t, queryCmd, "pr-1", "SELECT path FROM documents ORDER BY path"); !strings.Contains(out, "b.md") {
+		t.Fatalf("the branch lost its change to a dry run: %q", out)
+	}
+
+	// A database that is no branch has no source to compare with.
+	_, _, err := db(t, "merge", "-n", "docs")
+	wantErr(t, err)
+}
