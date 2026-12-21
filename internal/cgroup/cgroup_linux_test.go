@@ -22,6 +22,16 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "burn": // holds memory and uses CPU, then waits to be read
+		b := make([]byte, 48<<20)
+		for i := 0; i < len(b); i += 4096 {
+			b[i] = 1
+		}
+
+		for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
+		}
+		os.Stdout.WriteString("ready\n")
+		time.Sleep(time.Minute)
 	case "alloc": // more than any limit of the tests, with every page touched
 		b := make([]byte, 512<<20)
 		for i := 0; i < len(b); i += 4096 {
@@ -136,5 +146,49 @@ func TestOverTheMemoryLimitIsKilled(t *testing.T) {
 
 	if !strings.Contains(logs.String(), "killed for using more memory") {
 		t.Errorf("not said: %s", logs.String())
+	}
+}
+
+func TestStatsReadWhatTheProcessUses(t *testing.T) {
+	var logs bytes.Buffer
+	m := manager(t, Limits{Memory: 256 << 20}, &logs)
+
+	cmd, group := probe(t, m, "burn", Limits{})
+	defer group.Release()
+
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+
+	buf := make([]byte, 6)
+	if _, err := out.Read(buf); err != nil || string(buf) != "ready\n" {
+		t.Fatalf("the probe did not get ready: %q %v", buf, err)
+	}
+
+	first, ok := group.Stats()
+	if !ok {
+		t.Fatal("no figures from a running group")
+	}
+
+	if first.MemoryBytes < 32<<20 || first.MemoryBytes > 256<<20 {
+		t.Errorf("memory = %d, want what the probe holds (about 48 MiB)", first.MemoryBytes)
+	}
+
+	if first.CPUMicros < 100_000 { // it spun for 300 ms
+		t.Errorf("cpu = %d µs, want at least 100000", first.CPUMicros)
+	}
+
+	// CPU time only grows: a later reading is never lower.
+	time.Sleep(50 * time.Millisecond)
+
+	if second, ok := group.Stats(); !ok || second.CPUMicros < first.CPUMicros {
+		t.Errorf("cpu went from %d to %d", first.CPUMicros, second.CPUMicros)
 	}
 }

@@ -393,3 +393,46 @@ func TestAnOpAskedForAgainIsSentAgain(t *testing.T) {
 		t.Fatalf("not sent again: %+v %v %v", work, changed, err)
 	}
 }
+
+func TestReportKeepsEachSizeReadingAsMetrics(t *testing.T) {
+	st, _, c := setup(t, "secret")
+	in := put(t, st)
+
+	if err := c.Claim(ctx, "a1", string(in.DatabaseID)); err != nil {
+		t.Fatal(err)
+	}
+	size, docs, mem, cpu := int64(4096), int64(3), int64(50<<20), int64(2_000_000)
+
+	// Memory and CPU come together or not at all: one without the other says nothing usable.
+	for _, r := range []agentapi.Report{
+		{Agent: "a1", Phase: "running", StoreBytes: &size, Documents: &docs, MemoryBytes: &mem, CPUMicros: &cpu},
+		{Agent: "a1", Phase: "running", StoreBytes: &size, Documents: &docs, MemoryBytes: &mem},
+	} {
+		if err := c.Report(ctx, string(in.DatabaseID), r); err != nil {
+			t.Fatal(err)
+		}
+		// The same minute replaces the earlier reading, so look at the first, then clear for the next.
+		got, err := st.ListMetrics(ctx, in.DatabaseID, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+		if err != nil || len(got) == 0 {
+			t.Fatalf("readings = %+v, %v", got, err)
+		}
+		// Normally one: a report in the same minute replaces the earlier. Look at the newest.
+		got = got[len(got)-1:]
+
+		if r.CPUMicros != nil && (got[0].MemoryBytes == nil || *got[0].MemoryBytes != mem || *got[0].CPUMicros != cpu || got[0].StoreBytes != size) {
+			t.Fatalf("with use: %+v", got[0])
+		}
+
+		if r.CPUMicros == nil && (got[0].MemoryBytes != nil || got[0].CPUMicros != nil || got[0].StoreBytes != size) {
+			t.Fatalf("with half the use: %+v", got[0])
+		}
+	}
+
+	if err := c.Report(ctx, string(in.DatabaseID), agentapi.Report{Agent: "a1", Phase: "running"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, _ := st.ListMetrics(ctx, in.DatabaseID, time.Now().Add(-time.Hour), time.Now().Add(time.Hour)); len(got) > 2 {
+		t.Fatalf("a report without a size reading must add none: %+v", got) // two only if the minute turned
+	}
+}

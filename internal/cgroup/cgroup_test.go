@@ -15,3 +15,11 @@ func TestParseBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestNoGroupHasNoStats(t *testing.T) {
+	var g *Group // what Attach gives where nothing is limited
+
+	if _, ok := g.Stats(); ok {
+		t.Fatal("a nil group has no figures")
+	}
+}
