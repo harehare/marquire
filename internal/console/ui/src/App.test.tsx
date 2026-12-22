@@ -139,6 +139,9 @@ describe("console", () => {
     await userEvent.click(screen.getByRole("button", { name: "Protect" }));
     await waitFor(() => expect(patches()).toEqual([["/v1/databases/d1", { config: { protected: true } }]]));
     expect(await screen.findByText("Protection is being turned on.")).toBeInTheDocument();
+    const sent = vi.mocked(fetch).mock.calls.find(([, i]) => i?.method === "PATCH")![1]!.headers;
+    expect(sent).toHaveProperty("Idempotency-Key");
+    expect(sent).toHaveProperty("If-Match");
   });
 
   it("unprotects a protected database", async () => {

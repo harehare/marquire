@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { api, idempotencyKey } from "../../api/client";
+import { api, idempotencyKey, request } from "../../api/client";
 import type { Database, Usage } from "../../api/types";
 import { useMe } from "../../auth/session";
 import { Badge, CopyButton, LoadError, Loading, PageHead, useTitle } from "../../components/ui";
@@ -74,6 +74,12 @@ function FirstSteps({ d, added, onAdded, onTab, onQuery }: { d: Database; added:
   );
 }
 
+// A change to a database names the version it was made against, and carries a key so it runs once.
+async function patchDatabase(id: string, patch: { config: Database["config"] }) {
+  const cur = await request<Database>("GET", "/databases/" + id);
+  return api("PATCH", "/databases/" + id, patch, { "If-Match": cur.headers.get("ETag") ?? "", ...idempotencyKey() });
+}
+
 // Whether a copy is kept off the database's host, and how fresh it is.
 function Replication({ d }: { d: Database }) {
   const run = useAction();
@@ -84,7 +90,7 @@ function Replication({ d }: { d: Database }) {
         ? <>Replicated. {d.replicated_time ? "Copied up to " + fmt(d.replicated_time) + "." : "Not copied yet."}</>
         : "Kept on its host only. Replication keeps a copy elsewhere, to rebuild the database from if the host is lost."}</p>
       <button className="secondary" type="button" disabled={d.state !== "active"}
-        onClick={() => void run(() => api("PATCH", "/databases/" + d.id, { config: { replicated: !on } }), on ? "Replication is being turned off." : "Replication is being turned on.")}>
+        onClick={() => void run(() => patchDatabase(d.id, { config: { replicated: !on } }), on ? "Replication is being turned off." : "Replication is being turned on.")}>
         {on ? "Stop replicating" : "Replicate"}
       </button>
     </div>
@@ -102,7 +108,7 @@ function Protection({ d }: { d: Database }) {
         ? "Protected. Documents and SQL cannot change it, and it cannot be deleted. Make a branch, change that, and merge it."
         : "Open to writes. Protecting it refuses every direct write and deletion, so it only changes by merging a branch you have looked at."}</p>
       <button className="secondary" type="button" disabled={d.state !== "active" || !me.user.email_verified}
-        onClick={() => void run(() => api("PATCH", "/databases/" + d.id, { config: { protected: !on } }), on ? "Protection is being turned off." : "Protection is being turned on.")}>
+        onClick={() => void run(() => patchDatabase(d.id, { config: { protected: !on } }), on ? "Protection is being turned off." : "Protection is being turned on.")}>
         {on ? "Unprotect" : "Protect"}
       </button>
     </div>
@@ -125,7 +131,7 @@ function Scaling({ d }: { d: Database }) {
         : "A database that gets no queries for a while is stopped and costs nothing; the next query starts it, which takes a moment."}</p>
       <label className="toolbar">Scale to zero after{" "}
         <select value={value} disabled={d.state !== "active"}
-          onChange={(e) => void run(() => api("PATCH", "/databases/" + d.id, { config: { idle_after_s: Number(e.target.value === "" ? 300 : e.target.value) } }), "Scaling is being changed.")}>
+          onChange={(e) => void run(() => patchDatabase(d.id, { config: { idle_after_s: Number(e.target.value === "" ? 300 : e.target.value) } }), "Scaling is being changed.")}>
           {choices.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
         </select>
       </label>
