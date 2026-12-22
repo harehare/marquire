@@ -20,6 +20,7 @@ import (
 	"github.com/harehare/marquire/internal/datakey"
 	"github.com/harehare/marquire/internal/gateway"
 	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
 	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/store"
 	_ "github.com/harehare/marquire/internal/store/sqlstore"
@@ -126,6 +127,12 @@ func newRig(t *testing.T, state, run, phase string) *rig {
 
 	now := time.Now()
 	if err := st.CreateOrg(ctx, store.Org{ID: r.org, Name: "acme", Plan: "free", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Many tests send more than a free organization may; the shares have tests of their own.
+	unlimited := 0
+	if err := st.SetOrgLimits(ctx, r.org, plan.Override{MaxConcurrentQueries: &unlimited, MaxRequestsPerSecond: &unlimited}); err != nil {
 		t.Fatal(err)
 	}
 

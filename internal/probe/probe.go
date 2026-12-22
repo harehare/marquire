@@ -183,7 +183,7 @@ func (p *Prober) remove(ctx context.Context, id string) error {
 		return nil
 	}
 
-	code, _, b, err := p.do(ctx, "delete", "DELETE", "/v1/databases/"+id, nil, map[string]string{"If-Match": hdr.Get("ETag"), "Idempotency-Key": "probe-" + ids.Random(12)})
+	code, _, b, err := p.do(ctx, "delete", "DELETE", "/v1/databases/"+id+"?purge=true", nil, map[string]string{"If-Match": hdr.Get("ETag"), "Idempotency-Key": "probe-" + ids.Random(12)})
 	if err != nil {
 		return err
 	}

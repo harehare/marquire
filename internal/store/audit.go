@@ -53,6 +53,8 @@ const (
 	AuditDatabaseUpdate             AuditAction = "database.update"
 	AuditDatabaseTakeover           AuditAction = "database.takeover"
 	AuditDatabaseMove               AuditAction = "database.move"
+	AuditDatabaseUndelete           AuditAction = "database.undelete"
+	AuditDatabasePurge              AuditAction = "database.purge"
 	AuditDatabaseDelete             AuditAction = "database.delete"
 	AuditDatabaseRestore            AuditAction = "database.restore"
 	AuditDatabaseBranch             AuditAction = "database.branch"

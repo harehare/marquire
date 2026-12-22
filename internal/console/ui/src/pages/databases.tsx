@@ -96,7 +96,7 @@ export function DatabasesPage() {
   const total = (k: "document_count" | "size_bytes") => list.reduce((n, d) => n + (mine.get(d.id)?.[k] || 0), 0);
 
   const remove = async (d: Database) => {
-    if (!(await ask(`Delete ${d.name}?`, "Its data and backups are removed. This cannot be undone.", "Delete database"))) return;
+    if (!(await ask(`Delete ${d.name}?`, "It stops serving now. Where this service keeps deleted databases, an admin can bring it back for a while (marquire db undelete); after that its data and backups are removed.", "Delete database"))) return;
     await run(async () => {
       const cur = await request<Database>("GET", "/databases/" + d.id);
       await api("DELETE", "/databases/" + d.id, undefined, { "If-Match": cur.headers.get("ETag") ?? "", ...idempotencyKey() });

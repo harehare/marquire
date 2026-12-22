@@ -2,7 +2,7 @@
 
 export interface List<T> { items: T[] }
 
-export interface Limits { max_databases: number; max_backups_per_database?: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number; db_memory_bytes?: number; db_cpus?: number; max_always_on_databases?: number; max_branches?: number; query_overage_percent?: number }
+export interface Limits { max_databases: number; max_backups_per_database?: number; max_members: number; max_tokens: number; max_queries_per_month: number; max_storage_bytes: number; db_memory_bytes?: number; db_cpus?: number; max_always_on_databases?: number; max_branches?: number; query_overage_percent?: number; query_timeout_s?: number; max_concurrent_queries?: number; max_requests_per_second?: number }
 // What an operator set for one organization over its plan's. A key that is missing keeps the plan's.
 export type LimitOverrides = Partial<Limits>;
 export interface AdminPlan { name: string; limits: Limits }

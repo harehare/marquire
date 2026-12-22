@@ -129,6 +129,9 @@ const LIMIT_FIELDS: { key: keyof Limits; label: string; unit: number; step?: str
   { key: "max_always_on_databases", label: "Always-on databases", unit: 1 },
   { key: "max_branches", label: "Branches", unit: 1 },
   { key: "query_overage_percent", label: "Queries allowed over the limit (%)", unit: 1 },
+  { key: "query_timeout_s", label: "Query timeout (seconds)", unit: 1 },
+  { key: "max_concurrent_queries", label: "Requests in flight", unit: 1 },
+  { key: "max_requests_per_second", label: "Requests per second", unit: 1 },
 ];
 
 const overridden = (o: LimitOverrides) => Object.values(o).some((v) => v !== undefined && v !== null);
@@ -144,7 +147,7 @@ function LimitsDialog({ org, plan, onClose }: { org: AdminOrg; plan?: Limits; on
   return (
     <Modal wide onClose={onClose} labelledBy="limits-title">
       <h3 id="limits-title">Limits of {org.name}</h3>
-      <p className="muted">Leave a field empty to use the {org.plan} plan's. The organization sees the change in its activity log, and its running databases take it up within a minute.</p>
+      <p className="muted">Leave a field empty to use the {org.plan} plan's. The organization sees the change in its activity log, and its running databases take up new memory and CPU limits within a minute. A new query timeout or storage limit reaches a database when it next starts.</p>
       <form onSubmit={(e) => {
         e.preventDefault();
         const out: Record<string, number> = {};

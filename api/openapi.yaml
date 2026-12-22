@@ -712,7 +712,10 @@ paths:
     get:
       operationId: listDatabases
       tags: [databases]
-      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      parameters:
+        - {$ref: '#/components/parameters/PageSize'}
+        - {$ref: '#/components/parameters/PageToken'}
+        - {name: deleted, in: query, required: false, schema: {type: boolean}, description: 'List the databases that were deleted and can still be brought back, instead of the others'}
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/DatabaseList'}}}}
         default: {$ref: '#/components/responses/Problem'}
@@ -746,7 +749,45 @@ paths:
     delete:
       operationId: deleteDatabase
       tags: [databases]
-      parameters: [{$ref: '#/components/parameters/IfMatch'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Where the service keeps deleted databases for a while, the database can be brought back with
+        `POST /databases/{id}/undelete` until its `purge_time`. Its name is free at once, and it keeps
+        counting against the storage limit. Branches are always removed at once.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - {name: purge, in: query, required: false, schema: {type: boolean}, description: 'Remove the data and backups now, so it cannot be brought back'}
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/undelete:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: undeleteDatabase
+      tags: [databases]
+      summary: Bring back a deleted database, with its documents and backups
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: {allOf: [{$ref: '#/components/schemas/DatabaseName'}], description: 'A new name, if another database has taken the old one'}
+      responses:
+        '200':
+          description: ok
+          headers: {ETag: {$ref: '#/components/headers/ETag'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Database'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/purge:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: purgeDatabase
+      tags: [databases]
+      summary: Remove a deleted database for good, without waiting for its purge_time
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       responses:
         '202': {$ref: '#/components/responses/OperationAccepted'}
         default: {$ref: '#/components/responses/Problem'}
@@ -1207,6 +1248,9 @@ components:
         max_always_on_databases: {type: integer, description: 'Databases that may stay running without scaling to zero (config idle_after_s of 0)'}
         max_branches: {type: integer, description: 'Branches that may exist at once; they do not count as databases'}
         query_overage_percent: {type: integer, description: 'Queries may pass max_queries_per_month by this percent before they are refused; 0 refuses at the limit'}
+        query_timeout_s: {type: integer, description: 'Longest one request may run in a database, in seconds; a database may set less with config timeout_s. 0 sets no limit'}
+        max_concurrent_queries: {type: integer, description: 'Requests the organization may have in flight at once, over all its databases; 0 sets no limit'}
+        max_requests_per_second: {type: integer, description: 'Data requests the organization may send each second, with a burst of twice that; 0 sets no limit'}
     LimitOverrides:
       type: object
       description: 'Limits set for one organization, over its plan''s. A field that is left out keeps the plan''s'
@@ -1222,6 +1266,9 @@ components:
         max_always_on_databases: {type: integer, minimum: 0}
         max_branches: {type: integer, minimum: 0}
         query_overage_percent: {type: integer, minimum: 0, maximum: 1000}
+        query_timeout_s: {type: integer, minimum: 0, maximum: 300}
+        max_concurrent_queries: {type: integer, minimum: 0}
+        max_requests_per_second: {type: integer, minimum: 0}
     UsageAmounts:
       type: object
       required: [queries, errors, bytes_out, running_seconds, cold_starts]
@@ -1813,7 +1860,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {$ref: '#/components/schemas/DatabaseName'}
-        state: {type: string, enum: [creating, active, deleting, failed]}
+        state: {type: string, enum: [creating, active, deleting, failed, deleted]}
         mqdb_version: {type: string}
         config: {$ref: '#/components/schemas/DatabaseConfig'}
         version: {type: integer, format: int64, description: 'Source of the ETag'}
@@ -1844,6 +1891,8 @@ components:
             reclaimable_bytes: {type: integer, format: int64, description: 'What a compaction would reclaim, by a trial vacuum of a copy of the store. Absent if never measured, and after a compaction'}
             reclaimable_measured_time: {type: string, format: date-time}
         create_time: {type: string, format: date-time}
+        delete_time: {type: string, format: date-time, description: 'Set on a deleted database'}
+        purge_time: {type: string, format: date-time, description: 'When a deleted database is removed for good'}
         replicated_time: {type: string, format: date-time, description: 'Up to when a replicated database is copied off its host. Given by GET of one database; absent if never'}
     WakeStatus:
       type: object

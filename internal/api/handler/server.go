@@ -45,6 +45,8 @@ type Config struct {
 	// NewLimiter builds a RateLimiter for max failures per window.
 	NewLimiter         func(max int, window time.Duration) RateLimiter
 	DefaultMqdbVersion string
+	// DeleteGrace is how long a deleted database can be brought back; zero removes it at once.
+	DeleteGrace time.Duration
 	// Issuer is the name authenticator apps show for the TOTP entry.
 	Issuer string
 	Logger *slog.Logger

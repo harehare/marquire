@@ -58,10 +58,15 @@ type Instance struct {
 	Limits *Limits `json:"limits,omitempty"`
 }
 
-// Limits of a running database. They do not restart it.
+// Limits of a running database. A change does not restart it: memory and CPU reach the running
+// process, the rest applies when it next starts.
 type Limits struct {
 	MemoryBytes int64   `json:"memory_bytes,omitempty"`
 	CPUs        float64 `json:"cpus,omitempty"`
+	// QueryTimeoutS is the longest one request may run.
+	QueryTimeoutS int `json:"query_timeout_s,omitempty"`
+	// MaxFileBytes is the size no file of the database may pass.
+	MaxFileBytes int64 `json:"max_file_bytes,omitempty"`
 }
 
 // Op is a one-off job for the agent's host: take a backup, restore one, or remove one. The
@@ -697,9 +702,6 @@ func (s *Server) limitsOf(ctx context.Context, orgID ids.OrgID) (*Limits, error)
 	}
 
 	l := plan.For(org.Plan, org.LimitOverrides)
-	if l.DBMemoryBytes == 0 && l.DBCPUs == 0 {
-		return nil, nil
-	}
 
-	return &Limits{MemoryBytes: l.DBMemoryBytes, CPUs: l.DBCPUs}, nil
+	return &Limits{MemoryBytes: l.DBMemoryBytes, CPUs: l.DBCPUs, QueryTimeoutS: l.QueryTimeoutS, MaxFileBytes: l.MaxDBFileBytes()}, nil
 }

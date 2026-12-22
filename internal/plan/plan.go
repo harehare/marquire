@@ -30,6 +30,25 @@ type Limits struct {
 	// QueryOveragePercent lets queries pass MaxQueriesPerMonth by this many percent of it before
 	// they are refused. 0 refuses at the limit. The usage warnings still come at 80% and 100%.
 	QueryOveragePercent int
+	// QueryTimeoutS is the longest one request may run in a database, in seconds. A database may
+	// set less for itself (config timeout_s), not more. Zero means the plan does not say.
+	QueryTimeoutS int
+	// MaxConcurrentQueries and MaxRequestsPerSecond are what the whole organization may have in
+	// flight at the gateway and send to it, so that one organization cannot take the room of the
+	// others. Zero means no limit of its own.
+	MaxConcurrentQueries int
+	MaxRequestsPerSecond int
+}
+
+// MinDBFile is the least a database's files may each grow to, whatever the storage limit.
+const MinDBFile = 256 << 20
+
+// MaxDBFileBytes is the size no file of one database may pass. The storage limit is measured
+// about once a minute, so this is what stops a single statement from filling the disk in
+// between. It is twice the storage limit: a store does not shrink when documents are deleted,
+// and deleting appends to it.
+func (l Limits) MaxDBFileBytes() int64 {
+	return max(2*l.MaxStorageBytes, MinDBFile)
 }
 
 // Override replaces some limits of one organization. A nil field keeps the plan's.
@@ -45,6 +64,9 @@ type Override struct {
 	MaxAlwaysOnDatabases  *int     `json:"max_always_on_databases,omitempty"`
 	MaxBranches           *int     `json:"max_branches,omitempty"`
 	QueryOveragePercent   *int     `json:"query_overage_percent,omitempty"`
+	QueryTimeoutS         *int     `json:"query_timeout_s,omitempty"`
+	MaxConcurrentQueries  *int     `json:"max_concurrent_queries,omitempty"`
+	MaxRequestsPerSecond  *int     `json:"max_requests_per_second,omitempty"`
 }
 
 // IsZero says whether nothing is overridden.
@@ -57,6 +79,7 @@ func (o Override) Validate() error {
 		MaxMembers: deref(o.MaxMembers), MaxQueriesPerMonth: deref(o.MaxQueriesPerMonth), MaxStorageBytes: deref(o.MaxStorageBytes),
 		DBMemoryBytes: deref(o.DBMemoryBytes), DBCPUs: deref(o.DBCPUs),
 		MaxAlwaysOnDatabases: deref(o.MaxAlwaysOnDatabases), MaxBranches: deref(o.MaxBranches), QueryOveragePercent: deref(o.QueryOveragePercent),
+		QueryTimeoutS: deref(o.QueryTimeoutS), MaxConcurrentQueries: deref(o.MaxConcurrentQueries), MaxRequestsPerSecond: deref(o.MaxRequestsPerSecond),
 	}.Validate()
 }
 
@@ -67,6 +90,10 @@ func (l Limits) Validate() error {
 		return fmt.Errorf("a limit cannot be negative")
 	case l.QueryOveragePercent < 0 || l.QueryOveragePercent > 1000:
 		return fmt.Errorf("query_overage_percent must be from 0 to 1000")
+	case l.QueryTimeoutS < 0 || l.QueryTimeoutS > 300:
+		return fmt.Errorf("query_timeout_s must be from 0 to 300")
+	case l.MaxConcurrentQueries < 0 || l.MaxRequestsPerSecond < 0:
+		return fmt.Errorf("a limit cannot be negative")
 	case l.MaxDatabases < 0 || l.MaxBackupsPerDatabase < 0 || l.MaxTokens < 0 || l.MaxMembers < 0 || l.MaxQueriesPerMonth < 0 || l.MaxStorageBytes < 0:
 		return fmt.Errorf("a limit cannot be negative")
 	case l.DBMemoryBytes != 0 && l.DBMemoryBytes < MinDBMemory:
@@ -94,6 +121,9 @@ func (l Limits) With(o Override) Limits {
 	l.MaxAlwaysOnDatabases = pick(l.MaxAlwaysOnDatabases, o.MaxAlwaysOnDatabases)
 	l.MaxBranches = pick(l.MaxBranches, o.MaxBranches)
 	l.QueryOveragePercent = pick(l.QueryOveragePercent, o.QueryOveragePercent)
+	l.QueryTimeoutS = pick(l.QueryTimeoutS, o.QueryTimeoutS)
+	l.MaxConcurrentQueries = pick(l.MaxConcurrentQueries, o.MaxConcurrentQueries)
+	l.MaxRequestsPerSecond = pick(l.MaxRequestsPerSecond, o.MaxRequestsPerSecond)
 
 	return l
 }
@@ -117,8 +147,8 @@ func deref[T any](p *T) (v T) {
 // Defaults are the plans of a service that has no plans file.
 func Defaults() map[string]Limits {
 	return map[string]Limits{
-		"free": {MaxDatabases: 3, MaxBackupsPerDatabase: 5, MaxTokens: 20, MaxMembers: 3, MaxQueriesPerMonth: 10_000, MaxStorageBytes: 100_000_000, DBMemoryBytes: 256 << 20, DBCPUs: 0.5, MaxBranches: 2},
-		"pro":  {MaxDatabases: 50, MaxBackupsPerDatabase: 100, MaxTokens: 200, MaxMembers: 50, MaxQueriesPerMonth: 1_000_000, MaxStorageBytes: 10_000_000_000, DBMemoryBytes: 2 << 30, DBCPUs: 2, MaxAlwaysOnDatabases: 5, MaxBranches: 20, QueryOveragePercent: 10},
+		"free": {MaxDatabases: 3, MaxBackupsPerDatabase: 5, MaxTokens: 20, MaxMembers: 3, MaxQueriesPerMonth: 10_000, MaxStorageBytes: 100_000_000, DBMemoryBytes: 256 << 20, DBCPUs: 0.5, MaxBranches: 2, QueryTimeoutS: 10, MaxConcurrentQueries: 32, MaxRequestsPerSecond: 20},
+		"pro":  {MaxDatabases: 50, MaxBackupsPerDatabase: 100, MaxTokens: 200, MaxMembers: 50, MaxQueriesPerMonth: 1_000_000, MaxStorageBytes: 10_000_000_000, DBMemoryBytes: 2 << 30, DBCPUs: 2, MaxAlwaysOnDatabases: 5, MaxBranches: 20, QueryOveragePercent: 10, QueryTimeoutS: 60, MaxConcurrentQueries: 256, MaxRequestsPerSecond: 200},
 	}
 }
 

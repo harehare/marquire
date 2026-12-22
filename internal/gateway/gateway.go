@@ -68,6 +68,9 @@ type Gateway struct {
 	Poll        time.Duration
 	// MaxInflightPerDB and MaxInflight cap concurrent requests (defaults 64 and 512).
 	MaxInflightPerDB, MaxInflight int
+	// MinFreeDisk is the free space below which the databases of a host take no writes (default
+	// DefaultMinFreeDisk; negative turns it off).
+	MinFreeDisk int64
 	// StaleFor is how long remembered credentials and routes may stand in for an unreachable
 	// store (default 10m). A token revoked during an outage stays usable until then.
 	StaleFor time.Duration
@@ -81,6 +84,8 @@ type Gateway struct {
 	once     sync.Once
 	mem      *memory
 	storage  *storageMeter
+	shares   *orgShares
+	disks    diskWatch
 	meter    *meter
 	breakers breakers
 	total    int
@@ -157,7 +162,11 @@ func (g *Gateway) init() {
 		if g.BreakerOpenFor == 0 {
 			g.BreakerOpenFor = 10 * time.Second
 		}
+		if g.MinFreeDisk == 0 {
+			g.MinFreeDisk = DefaultMinFreeDisk
+		}
 		g.mem = newMemory()
+		g.shares = newOrgShares()
 		g.meter = newMeter()
 		g.storage = newStorageMeter()
 		g.keys, g.touched, g.inflight = map[string]cachedKey{}, map[ids.DatabaseID]time.Time{}, map[ids.DatabaseID]int{}
@@ -200,9 +209,11 @@ const (
 var (
 	routeSQL = route{path: "/sql", scope: gen.DbRead, full: fullReadOnly}
 	// routeSQLBatch runs several statements in a request (see sqlBatch).
-	routeSQLBatch  = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).sqlBatch, full: fullReadOnly}
-	routePutDoc    = route{path: "/documents", scope: gen.DbWrite, full: fullRefuses}
-	routeDeleteDoc = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
+	routeSQLBatch = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).sqlBatch, full: fullReadOnly}
+	// routeSQLTransaction runs several statements as one (see sqlTransaction).
+	routeSQLTransaction = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).sqlTransaction, full: fullReadOnly}
+	routePutDoc         = route{path: "/documents", scope: gen.DbWrite, full: fullRefuses}
+	routeDeleteDoc      = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
 	// routeImport unpacks an archive of Markdown files into documents (see importArchive).
 	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive, full: fullRefuses}
 )
@@ -213,6 +224,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/databases/{id}/sql", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQL) })
 	mux.HandleFunc("POST /v1/databases/{id}/sql/batch", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLBatch) })
+	mux.HandleFunc("POST /v1/databases/{id}/sql/transaction", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLTransaction) })
 	mux.HandleFunc("PUT /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routePutDoc) })
 	mux.HandleFunc("POST /v1/databases/{id}/import", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeImport) })
 	mux.HandleFunc("DELETE /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeDeleteDoc) })
@@ -223,6 +235,8 @@ func (g *Gateway) Handler() http.Handler {
 			return "/databases/{id}/documents"
 		case strings.HasSuffix(r.URL.Path, "/sql/batch"):
 			return "/databases/{id}/sql/batch"
+		case strings.HasSuffix(r.URL.Path, "/sql/transaction"):
+			return "/databases/{id}/sql/transaction"
 		case strings.HasSuffix(r.URL.Path, "/import"):
 			return "/databases/{id}/import"
 		}
@@ -248,6 +262,15 @@ var (
 	refuseNotFound         = &refusal{"not_found", http.StatusNotFound, problem.NotFound, "Not Found", "database not found", 0}
 	refuseStoreUnavailable = &refusal{"store_unavailable", http.StatusServiceUnavailable, problem.ServiceUnavailable, "Service Unavailable", "the service cannot reach its database right now; retry shortly", 2 * time.Second}
 )
+
+// readOnly is c with nothing but the reading it could already do, so the instance gets the
+// reader's key.
+func readOnly(c *Caller) *Caller {
+	narrowed, can := *c, c.Can
+	narrowed.Can = func(s gen.Scope) bool { return s == gen.DbRead && can(s) }
+
+	return &narrowed
+}
 
 // target is where an admitted request goes.
 type target struct {
@@ -308,9 +331,29 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		if rt.path == "/sql" {
 			w.Header().Set("X-Marquire-Protected", "true")
 
-			narrowed, can := *caller, caller.Can
-			narrowed.Can = func(s gen.Scope) bool { return s == gen.DbRead && can(s) }
-			caller = &narrowed
+			caller = readOnly(caller)
+		}
+	}
+
+	if ok, limit, wait := g.takeRequest(r.Context(), caller.OrgID); !ok {
+		refuse(&refusal{"org_rate_limited", http.StatusTooManyRequests, problem.TooManyRequests, "Too Many Requests",
+			fmt.Sprintf("the plan allows at most %d requests a second; retry shortly", limit), max(wait, time.Second)})
+
+		return
+	}
+
+	if rt.full != fullAllows && g.hostLow(r.Context(), id) {
+		if rt.full == fullRefuses {
+			refuse(&refusal{"host_disk_low", http.StatusServiceUnavailable, problem.ServiceUnavailable, "Service Unavailable",
+				"the host of this database is short of disk space and takes no writes for now", time.Minute})
+
+			return
+		}
+
+		if caller.Can(gen.DbWrite) || caller.Can(gen.DbAdmin) {
+			w.Header().Set("X-Marquire-Storage-Full", "true")
+
+			caller = readOnly(caller)
 		}
 	}
 
@@ -332,9 +375,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		if ok, _ := g.reserve(r.Context(), caller.OrgID, id, 0); !ok {
 			w.Header().Set("X-Marquire-Storage-Full", "true")
 
-			narrowed, can := *caller, caller.Can
-			narrowed.Can = func(s gen.Scope) bool { return s == gen.DbRead && can(s) }
-			caller = &narrowed
+			caller = readOnly(caller)
 		}
 	}
 
@@ -348,6 +389,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		refuse(&refusal{"circuit_open", http.StatusServiceUnavailable, problem.CircuitOpen, "Service Unavailable", "the database is not accepting connections; retry shortly", g.BreakerOpenFor})
 		return
 	}
+
+	if ok, limit := g.beginOrg(r.Context(), caller.OrgID); !ok {
+		refuse(&refusal{"org_shed", http.StatusTooManyRequests, problem.TooManyRequests, "Too Many Requests",
+			fmt.Sprintf("the plan allows at most %d requests in flight; retry shortly", limit), time.Second})
+
+		return
+	}
+	defer g.endOrg(caller.OrgID)
 
 	if !g.begin(id) {
 		refuse(&refusal{"shed", http.StatusTooManyRequests, problem.TooManyRequests, "Too Many Requests", "the database has too many queries in flight; retry shortly", time.Second})
@@ -559,7 +608,8 @@ func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseP
 	upstream := upstreamURL(t.addr, rt.path)
 
 	return &httputil.ReverseProxy{
-		Transport: g.proxy.Transport,
+		Transport:      g.proxy.Transport,
+		ModifyResponse: refuseLargeAnswer,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			onError()
 			g.proxy.ErrorHandler(w, r, err)
@@ -641,6 +691,7 @@ func (g *Gateway) prune() {
 	g.mu.Unlock()
 
 	g.mem.prune(now, g.StaleFor)
+	g.pruneShares(now)
 }
 
 // touch records activity, at most every two seconds per database, to spare the store.

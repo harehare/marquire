@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/harehare/marquire/internal/ids"
@@ -23,13 +24,24 @@ const (
 	argonKeyLen  = 32
 )
 
+// hashing bounds how many passwords are hashed at once: each takes argonMemory and a core, so a
+// flood of sign-ins waits its turn instead of taking the host's memory.
+var hashing = make(chan struct{}, max(2, runtime.NumCPU()))
+
+func derive(password string, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte {
+	hashing <- struct{}{}
+	defer func() { <-hashing }()
+
+	return argon2.IDKey([]byte(password), salt, time, memory, threads, keyLen)
+}
+
 // HashPassword returns an argon2id hash in PHC string format.
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := derive(password, salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
@@ -53,7 +65,7 @@ func VerifyPassword(password, encoded string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
+	got := derive(password, salt, t, m, p, uint32(len(want)))
 
 	return subtle.ConstantTimeCompare(got, want) == 1
 }

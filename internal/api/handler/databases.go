@@ -116,7 +116,12 @@ func (s *Server) ListDatabases(ctx context.Context, req gen.ListDatabasesRequest
 		return nil, err
 	}
 
-	items, next, err := s.cfg.Store.ListDatabases(ctx, p.OrgID, page)
+	list := s.cfg.Store.ListDatabases
+	if req.Params.Deleted != nil && *req.Params.Deleted {
+		list = s.cfg.Store.ListDeletedDatabases
+	}
+
+	items, next, err := list(ctx, p.OrgID, page)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +140,10 @@ func (s *Server) ListDatabases(ctx context.Context, req gen.ListDatabasesRequest
 	for _, d := range items {
 		if p.mayUse(d.ID) {
 			g := toDatabase(d)
+			if d.DeletedAt != nil {
+				g.State, g.DeleteTime, g.PurgeTime = gen.DatabaseStateDeleted, d.DeletedAt, d.PurgeAt
+			}
+
 			if in, ok := byID[d.ID]; ok && d.State == store.DatabaseActive {
 				setServing(&g, in)
 			}
@@ -303,7 +312,14 @@ func (s *Server) DeleteDatabase(ctx context.Context, req gen.DeleteDatabaseReque
 		return nil, err
 	}
 
-	op, err := s.idempotent(ctx, p.OrgID, req.Params.IdempotencyKey, "deleteDatabase/"+req.Id+"/"+deref(req.Params.IfMatch), struct{}{}, func(tx store.Store) (operationResult, error) {
+	now := req.Params.Purge != nil && *req.Params.Purge
+
+	route := "deleteDatabase/" + req.Id + "/" + deref(req.Params.IfMatch)
+	if now {
+		route += "/purge"
+	}
+
+	op, err := s.idempotent(ctx, p.OrgID, req.Params.IdempotencyKey, route, struct{}{}, func(tx store.Store) (operationResult, error) {
 		d, err := s.mutableDatabase(ctx, tx, p.OrgID, req.Id, req.Params.IfMatch)
 		if err != nil {
 			return operationResult{}, err
@@ -316,6 +332,11 @@ func (s *Server) DeleteDatabase(ctx context.Context, req gen.DeleteDatabaseReque
 			return operationResult{}, err
 		} else if n > 0 {
 			return operationResult{}, errConflict("the database has branches that read its pages; delete them first")
+		}
+		// A branch is a scratch copy, and one that never became active holds nothing to keep.
+		if !now && s.cfg.DeleteGrace > 0 && d.BranchedFrom == "" && d.State == store.DatabaseActive {
+			at := s.cfg.Now().Add(s.cfg.DeleteGrace)
+			d.PurgeAt = &at
 		}
 		d.State = store.DatabaseDeleting
 

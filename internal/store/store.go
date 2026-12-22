@@ -398,6 +398,9 @@ type Database struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	DeletedAt    *time.Time
+	// PurgeAt is set by a delete that keeps the data for a while: until then the database, once
+	// DeletedAt is set, can be brought back.
+	PurgeAt *time.Time
 }
 
 type Operation struct {
@@ -809,6 +812,13 @@ type Store interface {
 	// UpdateDatabase writes d only if the stored version equals d.Version-1; otherwise ErrConflict.
 	// A name that is taken yields ErrAlreadyExists.
 	UpdateDatabase(ctx context.Context, d Database) error
+	// GetDeletedDatabase, ListDeletedDatabases and CountDeletedDatabases are of the databases
+	// that were deleted and can still be brought back; every other method leaves them out.
+	GetDeletedDatabase(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID) (Database, error)
+	ListDeletedDatabases(ctx context.Context, orgID ids.OrgID, p Page) ([]Database, *Cursor, error)
+	CountDeletedDatabases(ctx context.Context, orgID ids.OrgID) (int, error)
+	// ListPurgeDue lists the deleted databases whose time to be removed has come.
+	ListPurgeDue(ctx context.Context, now time.Time, limit int) ([]Database, error)
 	// CountDatabases counts databases other than branches.
 	CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error)
 	// CountBranches counts the organization's branches.

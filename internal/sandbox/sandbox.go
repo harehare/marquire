@@ -1,5 +1,6 @@
-// Package sandbox confines mq-db with Landlock, so that one that is taken over can reach only the
-// files of the database it was started for, and can open no TCP connection.
+// Package sandbox confines mq-db with Landlock and seccomp, so that one that is taken over can
+// reach only the files of the database it was started for, can open no connection, and can touch
+// no other process.
 //
 // A process cannot be confined from outside, so Command runs this executable again: init below
 // sees the marker, restricts itself and replaces itself with the program. The pid and the standard
@@ -24,6 +25,9 @@ const marker = "__marquire_sandbox"
 type Paths struct {
 	Read  []string `json:"read,omitempty"`  // files
 	Write []string `json:"write,omitempty"` // directories, read and write
+	// MaxFileBytes is the size no file may be written past; zero is no limit. A write beyond it
+	// fails with "file too large".
+	MaxFileBytes int64 `json:"max_file_bytes,omitempty"`
 }
 
 type spec struct {

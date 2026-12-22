@@ -599,15 +599,15 @@ func (s *Store) CountTokens(ctx context.Context, orgID ids.OrgID) (int, error) {
 
 // Databases
 
-const dbCols = `id, org_id, name, mqdb_version, state, config, version, generation, observed_generation, restored_from_database, restored_from_backup, restored_to_time, created_at, updated_at, deleted_at, branched_from, expires_at`
+const dbCols = `id, org_id, name, mqdb_version, state, config, version, generation, observed_generation, restored_from_database, restored_from_backup, restored_to_time, created_at, updated_at, deleted_at, branched_from, expires_at, purge_at`
 
 func scanDatabase(r scanner) (store.Database, error) {
 	var d store.Database
 	var cfg string
 	var created, updated int64
 
-	var deleted, expires sql.NullInt64
-	if err := r.Scan(&d.ID, &d.OrgID, &d.Name, &d.MqdbVersion, &d.State, &cfg, &d.Version, &d.Generation, &d.ObservedGeneration, &d.RestoredFromDatabase, &d.RestoredFromBackup, &d.RestoredToTime, &created, &updated, &deleted, &d.BranchedFrom, &expires); err != nil {
+	var deleted, expires, purge sql.NullInt64
+	if err := r.Scan(&d.ID, &d.OrgID, &d.Name, &d.MqdbVersion, &d.State, &cfg, &d.Version, &d.Generation, &d.ObservedGeneration, &d.RestoredFromDatabase, &d.RestoredFromBackup, &d.RestoredToTime, &created, &updated, &deleted, &d.BranchedFrom, &expires, &purge); err != nil {
 		return d, notFound(err)
 	}
 
@@ -615,6 +615,7 @@ func scanDatabase(r scanner) (store.Database, error) {
 		return d, err
 	}
 	d.CreatedAt, d.UpdatedAt, d.DeletedAt, d.ExpiresAt = fromMicros(created), fromMicros(updated), ptrTime(deleted), ptrTime(expires)
+	d.PurgeAt = ptrTime(purge)
 
 	return d, nil
 }
@@ -624,9 +625,9 @@ func (s *Store) CreateDatabase(ctx context.Context, d store.Database) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.exec(ctx, `INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = s.exec(ctx, `INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.OrgID, d.Name, d.MqdbVersion, d.State, string(cfg), d.Version, d.Generation, d.ObservedGeneration, d.RestoredFromDatabase, d.RestoredFromBackup, d.RestoredToTime,
-		micros(d.CreatedAt), micros(d.UpdatedAt), nullMicros(d.DeletedAt), d.BranchedFrom, nullMicros(d.ExpiresAt))
+		micros(d.CreatedAt), micros(d.UpdatedAt), nullMicros(d.DeletedAt), d.BranchedFrom, nullMicros(d.ExpiresAt), nullMicros(d.PurgeAt))
 
 	return err
 }
@@ -646,9 +647,9 @@ func (s *Store) UpdateDatabase(ctx context.Context, d store.Database) error {
 		return err
 	}
 
-	res, err := s.exec(ctx, `UPDATE databases SET name = ?, mqdb_version = ?, state = ?, config = ?, version = ?, generation = ?, updated_at = ?, deleted_at = ?
+	res, err := s.exec(ctx, `UPDATE databases SET name = ?, mqdb_version = ?, state = ?, config = ?, version = ?, generation = ?, updated_at = ?, deleted_at = ?, purge_at = ?
 		WHERE id = ? AND org_id = ? AND version = ?`,
-		d.Name, d.MqdbVersion, d.State, string(cfg), d.Version, d.Generation, micros(d.UpdatedAt), nullMicros(d.DeletedAt),
+		d.Name, d.MqdbVersion, d.State, string(cfg), d.Version, d.Generation, micros(d.UpdatedAt), nullMicros(d.DeletedAt), nullMicros(d.PurgeAt),
 		d.ID, d.OrgID, d.Version-1)
 	if err != nil {
 		return err
@@ -659,6 +660,31 @@ func (s *Store) UpdateDatabase(ctx context.Context, d store.Database) error {
 	}
 
 	return nil
+}
+
+const deletedOnly = ` AND deleted_at IS NOT NULL AND purge_at IS NOT NULL`
+
+func (s *Store) GetDeletedDatabase(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID) (store.Database, error) {
+	return scanDatabase(s.queryRow(ctx, `SELECT `+dbCols+` FROM databases WHERE org_id = ? AND id = ?`+deletedOnly, orgID, id))
+}
+
+func (s *Store) ListDeletedDatabases(ctx context.Context, orgID ids.OrgID, p store.Page) ([]store.Database, *store.Cursor, error) {
+	q, args := keyset(`SELECT `+dbCols+` FROM databases WHERE org_id = ?`+deletedOnly, []any{orgID}, p, "created_at", "id")
+	return list(s, ctx, q, args, p.Size, scanDatabase, func(d store.Database) store.Cursor { return store.Cursor{CreatedAt: d.CreatedAt, ID: string(d.ID)} })
+}
+
+func (s *Store) CountDeletedDatabases(ctx context.Context, orgID ids.OrgID) (int, error) {
+	return s.count(ctx, `SELECT count(*) FROM databases WHERE org_id = ?`+deletedOnly, orgID)
+}
+
+func (s *Store) ListPurgeDue(ctx context.Context, now time.Time, limit int) ([]store.Database, error) {
+	rows, err := s.query(ctx, `SELECT `+dbCols+` FROM databases WHERE purge_at <= ?`+deletedOnly+`
+		ORDER BY purge_at, id LIMIT ?`, micros(now), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return collect(rows, scanDatabase)
 }
 
 // CountDatabases counts the databases that count against a plan: branches do not.

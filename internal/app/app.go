@@ -84,6 +84,10 @@ type Settings struct {
 	PlansFile string  // MARQUIRE_PLANS_FILE
 	DBMemory  string  // MARQUIRE_DB_MEMORY, such as 1GiB
 	DBCPUs    float64 // MARQUIRE_DB_CPUS
+	// MinFreeDisk is the free space below which a host's databases take no writes, such as "1GiB".
+	MinFreeDisk string // MARQUIRE_MIN_FREE_DISK
+	// DeleteGrace is how long a deleted database can be brought back, such as "168h".
+	DeleteGrace string // MARQUIRE_DELETE_GRACE, default 168h; "0" removes at once
 	// IdleAfter is how long a database may go without a query before it is scaled to zero.
 	IdleAfter time.Duration // MARQUIRE_IDLE_AFTER, default 5m
 	// ArchiveEvery is how often the in-process agent copies each database's write-ahead log into
@@ -202,6 +206,8 @@ func FromEnv() Settings {
 	}
 
 	s.PlansFile = os.Getenv("MARQUIRE_PLANS_FILE")
+	s.MinFreeDisk = os.Getenv("MARQUIRE_MIN_FREE_DISK")
+	s.DeleteGrace = os.Getenv("MARQUIRE_DELETE_GRACE")
 	s.DBMemory = os.Getenv("MARQUIRE_DB_MEMORY")
 	if n, err := strconv.ParseFloat(os.Getenv("MARQUIRE_DB_CPUS"), 64); err == nil {
 		s.DBCPUs = n
@@ -663,7 +669,14 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		log.Warn("no backup destination: backups and replicas live on this host's disk only, so a lost disk loses the databases and their backups; set --backup-url (s3://, rclone: or file:) to copy them elsewhere")
 	}
 
+	grace, err := parseDeleteGrace(s.DeleteGrace)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+
 	h, auth_, err := handler.NewWithAuth(handler.Config{
+		DeleteGrace:    grace,
 		TrustedProxies: proxies,
 		Store:          st, Mailer: mailer, Hasher: auth.NewHasher(pepper, previous...), Sealer: sealer,
 		Logger: log, DefaultMqdbVersion: s.DefaultMqdbVersion, Telemetry: tel, AllowPrivateWebhooks: s.WebhookAllowPrivate, SSOAllowPrivate: s.WebhookAllowPrivate, ExportDir: exportDir, OAuth: providers, PublicURL: s.PublicURL,
@@ -689,7 +702,12 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		st.Close()
 		return nil, err
 	}
-	gw := &gateway.Gateway{Store: st, Auth: gatewayAuth{auth_}, Unseal: sealer.Open, Log: log.With("component", "gateway"), IdleAfter: s.IdleAfter, Tel: tel}
+	minFree, err := parseMinFreeDisk(s.MinFreeDisk)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	gw := &gateway.Gateway{Store: st, Auth: gatewayAuth{auth_}, Unseal: sealer.Open, Log: log.With("component", "gateway"), IdleAfter: s.IdleAfter, Tel: tel, MinFreeDisk: minFree}
 	api := &agentapi.Server{Store: st, Unseal: sealer.Open, Token: agentToken, Log: log.With("component", "agentapi"), RequireClientCert: s.AgentClientCA != "", AllowAnyCertName: s.AgentCertAnyName, ExportDir: exportDir}
 	if s.DataCA != "" {
 		if gw.UpstreamTLS, err = pki.ClientConfig(s.DataCA, "", ""); err != nil {
@@ -709,6 +727,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("GET /api/style.css", docs)
 	root.Handle("/v1/databases/{id}/sql", gw.Handler())
 	root.Handle("/v1/databases/{id}/sql/batch", gw.Handler())
+	root.Handle("/v1/databases/{id}/sql/transaction", gw.Handler())
 	root.Handle("/v1/databases/{id}/documents", gw.Handler())
 	root.Handle("/v1/databases/{id}/import", gw.Handler())
 	root.Handle("/agent/v1/", api.Handler())
@@ -866,6 +885,41 @@ func (g gatewayAuth) Authenticate(w http.ResponseWriter, r *http.Request) (gatew
 
 func (g gatewayAuth) Problem(w http.ResponseWriter, r *http.Request, status int, code problem.Code, title, detail string, retryAfter time.Duration) {
 	g.a.Problem(w, r, status, code, title, detail, retryAfter)
+}
+
+// parseMinFreeDisk reads MARQUIRE_MIN_FREE_DISK: a size, or "0" to take writes however full a
+// host is. Empty leaves the gateway's default.
+func parseMinFreeDisk(v string) (int64, error) {
+	switch v {
+	case "":
+		return 0, nil
+	case "0":
+		return -1, nil
+	}
+
+	n, err := cgroup.ParseBytes(v)
+	if err != nil {
+		return 0, fmt.Errorf("MARQUIRE_MIN_FREE_DISK: %q is not a size such as 1GiB", v)
+	}
+
+	return n, nil
+}
+
+// defaultDeleteGrace is how long a deleted database can be brought back.
+const defaultDeleteGrace = 7 * 24 * time.Hour
+
+// parseDeleteGrace reads MARQUIRE_DELETE_GRACE.
+func parseDeleteGrace(v string) (time.Duration, error) {
+	if v == "" {
+		return defaultDeleteGrace, nil
+	}
+
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("MARQUIRE_DELETE_GRACE: %q is not a duration such as 168h, or 0", v)
+	}
+
+	return d, nil
 }
 
 // parseProxies reads a comma-separated list of CIDRs or single addresses.

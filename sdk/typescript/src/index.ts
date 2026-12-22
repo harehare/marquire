@@ -51,7 +51,9 @@ export interface DatabaseConfig {
   idle_after_s?: number;
 }
 export interface Database {
-  id: string; name: string; state: "creating" | "active" | "deleting" | "failed";
+  id: string; name: string; state: "creating" | "active" | "deleting" | "failed" | "deleted";
+  /** Set on a deleted database: when it was deleted, and when it is removed for good. */
+  delete_time?: string; purge_time?: string;
   mqdb_version: string; create_time: string; config?: DatabaseConfig;
   /** Set on a branch: the database it was copied from, and when it is deleted. */
   branch?: { database_id: string; expire_time: string; from_time?: string; shares_pages?: boolean };
@@ -477,10 +479,34 @@ export class Marquire {
   unprotect(dbId: string): Promise<Database> { return this.updateDatabase(dbId, { config: { protected: false } }); }
 
   /** Deletes a database and waits until it is gone. A protected database is refused (409): unprotect it first. */
-  async deleteDatabase(id: string): Promise<void> {
+  async deleteDatabase(id: string, opts: { purge?: boolean } = {}): Promise<void> {
     const { headers } = await this.request("GET", `/v1/databases/${id}`);
-    const { data: op } = await this.request<Operation>("DELETE", `/v1/databases/${id}`, undefined,
+    const { data: op } = await this.request<Operation>("DELETE", `/v1/databases/${id}${opts.purge ? "?purge=true" : ""}`, undefined,
       { "If-Match": headers.get("ETag") ?? "", "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
+  /** The databases that were deleted and can still be brought back. */
+  async listDeletedDatabases(): Promise<Database[]> {
+    const out: Database[] = [];
+    let token = "";
+    do {
+      const { data } = await this.request<{ items: Database[]; next_page_token?: string }>(
+        "GET", `/v1/databases?deleted=true&page_size=100${token ? `&page_token=${encodeURIComponent(token)}` : ""}`);
+      out.push(...data.items);
+      token = data.next_page_token ?? "";
+    } while (token);
+    return out;
+  }
+
+  /** Brings a deleted database back, under a new name if another has taken the old one. */
+  async undeleteDatabase(id: string, name?: string): Promise<Database> {
+    return (await this.request<Database>("POST", `/v1/databases/${id}/undelete`, name ? { name } : {})).data;
+  }
+
+  /** Removes a deleted database for good and waits until it is done. */
+  async purgeDatabase(id: string): Promise<void> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${id}/purge`, undefined, { "Idempotency-Key": newKey() });
     await this.wait(op.id);
   }
 
@@ -503,8 +529,16 @@ export class Marquire {
   // ---- data path
 
   /** Runs SQL and returns the response body as is. A cold start (503) is retried. */
-  sql<T = unknown>(dbId: string, query: string): Promise<T> {
-    return this.data<T>("POST", `/v1/databases/${dbId}/sql`, { query });
+  sql<T = unknown>(dbId: string, query: string, params?: unknown[]): Promise<T> {
+    return this.data<T>("POST", `/v1/databases/${dbId}/sql`, { query, ...(params ? { params } : {}) });
+  }
+
+  /**
+   * Runs up to 50 statements that take effect together or not at all. Each counts as a query for
+   * the monthly allowance. Needs a database on mq-db 0.5 or later.
+   */
+  transaction<T = unknown>(dbId: string, statements: (string | { query: string; params?: unknown[] })[]): Promise<T> {
+    return this.data<T>("POST", `/v1/databases/${dbId}/sql/transaction`, { statements });
   }
 
   /** Creates or replaces a document. */
@@ -527,7 +561,7 @@ export class Marquire {
       try {
         return (await this.request<ImportResult>("POST", `/v1/databases/${dbId}/import${q.size ? `?${q}` : ""}`, body, headers, true)).data;
       } catch (e) {
-        if (!(e instanceof MarquireError) || e.status !== 503 || i >= 5) throw e;
+        if (!(e instanceof MarquireError) || (e.status !== 503 && e.status !== 429) || i >= 5) throw e;
         await sleep(Math.max(e.retryAfterSeconds ?? 1, 1) * 1000);
       }
     }
@@ -597,7 +631,7 @@ export class Marquire {
       try {
         return (await this.request<T>(method, path, body)).data;
       } catch (e) {
-        if (!(e instanceof MarquireError) || e.status !== 503 || i >= 5) throw e;
+        if (!(e instanceof MarquireError) || (e.status !== 503 && e.status !== 429) || i >= 5) throw e;
         await sleep(Math.max(e.retryAfterSeconds ?? 1, 1) * 1000);
       }
     }

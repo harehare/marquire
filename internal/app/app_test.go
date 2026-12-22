@@ -13,6 +13,7 @@ import (
 	"github.com/harehare/marquire/internal/auth"
 	"github.com/harehare/marquire/internal/datakey"
 	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/plan"
 	"io"
 	"log/slog"
 	"net"
@@ -221,7 +222,7 @@ func waitOp(t *testing.T, a *app.App, token string, op map[string]any) map[strin
 func TestDatabaseLifecycleEndToEnd(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 
-	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "fake:" + filepath.Join(dir, "plane")})
+	a := open(t, app.Settings{DataDir: dir, DeleteGrace: "0", ProvisionerURL: "fake:" + filepath.Join(dir, "plane")})
 	defer a.Close()
 	tok := signupVerified(t, a, dir)
 
@@ -319,7 +320,7 @@ func TestRealMqdbThroughTheGateway(t *testing.T) {
 	bin := mqdbBin(t)
 	dir := filepath.Join(t.TempDir(), "data")
 
-	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, IdleAfter: 600 * time.Millisecond})
+	a := open(t, app.Settings{DataDir: dir, DeleteGrace: "0", ProvisionerURL: "agent:", MqdbBin: bin, IdleAfter: 600 * time.Millisecond})
 	defer a.Close()
 
 	srv := httptest.NewServer(a.Handler)
@@ -430,6 +431,132 @@ func TestRealMqdbThroughTheGateway(t *testing.T) {
 
 	if code, _, _ := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", q); code != 404 {
 		t.Fatalf("deleted database: %d", code)
+	}
+}
+
+// A deleted database is kept on its host, and comes back with its documents.
+func TestRealMqdbUndelete(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("create operation: %v", got)
+	}
+	base := "/v1/databases/" + filepath.Base(fmt.Sprint(op["resource"]))
+	count := `{"query":"SELECT count(*) AS n FROM documents"}`
+
+	req, _ := http.NewRequest("PUT", srv.URL+base+"/documents", strings.NewReader(`{"path":"a.md","content":"# A"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	if res.StatusCode != 200 {
+		t.Fatalf("put: %d", res.StatusCode)
+	}
+
+	code, del := callKey(t, a, "DELETE", strings.TrimPrefix(base, "/v1"), tok, "k-delete-0001", nil)
+	if code != 202 {
+		t.Fatalf("delete: %d %v", code, del)
+	}
+
+	if got := waitOp(t, a, tok, del); got["state"] != "succeeded" {
+		t.Fatalf("delete operation: %v", got)
+	}
+
+	if code, _, _ := query(t, srv.URL, tok, base+"/sql", count); code != 404 {
+		t.Fatalf("a deleted database answered: %d", code)
+	}
+
+	if code, got := callKey(t, a, "POST", strings.TrimPrefix(base, "/v1")+"/undelete", tok, "", map[string]string{}); code != 200 {
+		t.Fatalf("undelete: %d %v", code, got)
+	}
+
+	eventually(t, "the documents are back", func() bool {
+		code, body, _ := query(t, srv.URL, tok, base+"/sql", count)
+		return code == 200 && strings.Contains(body, `"n":1`)
+	})
+}
+
+// Statements with parameters run as one transaction, or not at all.
+func TestRealMqdbTransaction(t *testing.T) {
+	bin := mqdbBin(t)
+	if v, err := app.MqdbVersion(bin); err != nil || strings.HasPrefix(v, "0.4.") {
+		t.Skipf("mq-db %s has no transactions", v)
+	}
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if code != 202 {
+		t.Fatalf("create: %d %v", code, op)
+	}
+
+	if got := waitOp(t, a, tok, op); got["state"] != "succeeded" {
+		t.Fatalf("create operation: %v", got)
+	}
+	base := "/v1/databases/" + filepath.Base(fmt.Sprint(op["resource"]))
+	run := func(path, body string) (int, string) {
+		t.Helper()
+		code, out, _ := query(t, srv.URL, tok, base+path, body)
+
+		return code, out
+	}
+
+	if code, out := run("/sql/transaction", `{"statements":["CREATE TABLE t (x TEXT)",{"query":"INSERT INTO t VALUES ($1)","params":["it's"]}]}`); code != 200 {
+		t.Fatalf("transaction: %d %s", code, out)
+	}
+
+	if code, out := run("/sql/transaction", `{"statements":["INSERT INTO t VALUES ('b')","INSERT INTO missing VALUES (1)"]}`); code == 200 {
+		t.Fatalf("a failing transaction: %d %s", code, out)
+	}
+
+	if code, out := run("/sql", `{"query":"SELECT count(*) AS n FROM t WHERE x = $1","params":["it's"]}`); code != 200 || !strings.Contains(out, `"n":1`) {
+		t.Fatalf("query with a parameter: %d %s", code, out)
+	}
+
+	if code, out := run("/sql", `{"query":"SELECT count(*) AS n FROM t"}`); code != 200 || !strings.Contains(out, `"n":1`) {
+		t.Fatalf("the failed transaction left something behind: %d %s", code, out)
 	}
 }
 
@@ -668,7 +795,7 @@ func TestRealMqdbBackupAndRestore(t *testing.T) {
 	bin := mqdbBin(t)
 	dir := filepath.Join(t.TempDir(), "data")
 
-	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin})
+	a := open(t, app.Settings{DataDir: dir, DeleteGrace: "0", ProvisionerURL: "agent:", MqdbBin: bin})
 	defer a.Close()
 
 	srv := httptest.NewServer(a.Handler)
@@ -1098,6 +1225,11 @@ func TestRealMqdbKeyRotationInterruptsNoQuery(t *testing.T) {
 	defer func() { cancel(); wg.Wait() }()
 
 	tok := signupVerified(t, a, dir)
+	// It queries without pause, faster than a free organization may.
+	unlimited := 0
+	if err := a.Store.SetOrgLimits(context.Background(), ids.OrgID(orgOf(t, a, tok)), plan.Override{MaxRequestsPerSecond: &unlimited}); err != nil {
+		t.Fatal(err)
+	}
 
 	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
 	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {

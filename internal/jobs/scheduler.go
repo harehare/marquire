@@ -59,6 +59,10 @@ func (s *Scheduler) RunOnce(ctx context.Context) error {
 		first = err
 	}
 
+	if _, err := s.PurgeDeleted(ctx); err != nil && first == nil {
+		first = err
+	}
+
 	if _, err := s.Store.DeleteMetricsBefore(ctx, s.Now().Add(-store.MetricsRetention)); err != nil && first == nil {
 		first = err
 	}

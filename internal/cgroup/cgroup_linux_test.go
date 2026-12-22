@@ -98,6 +98,13 @@ func TestLimitsApply(t *testing.T) {
 		t.Errorf("cpu.max %q", got)
 	}
 
+	// A fork bomb stops at the limit instead of taking the host's process table.
+	if m.pids {
+		if got := read("pids.max"); got != strconv.Itoa(maxPids) {
+			t.Errorf("pids.max %q", got)
+		}
+	}
+
 	// Memory over the limit must not go to swap, or the process is not killed.
 	if got := read("memory.swap.max"); got != "0" && !m.noSwapLimit.Load() {
 		t.Errorf("memory.swap.max %q", got)

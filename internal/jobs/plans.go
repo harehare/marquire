@@ -87,12 +87,55 @@ var activate = opStep{Name: "activate", Do: func(ctx context.Context, e *stepEnv
 	return e.Store.SetDatabaseStatus(ctx, dbID(e.Op), store.DatabaseActive, &applied, nil, e.Now())
 }}
 
+// deletedHold keeps the instance of a deleted database stopped while its data is kept.
+const deletedHold = "deleted"
+
+// keeps says whether this deletion keeps the data, to be brought back until it is purged.
+func keeps(d store.Database) bool { return d.PurgeAt != nil && d.DeletedAt == nil }
+
+// destroy removes the database from its host, or, where the data is kept, stops it there.
+func destroy(ctx context.Context, e *stepEnv) error {
+	d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
+	if err != nil {
+		return err
+	}
+
+	if !keeps(d) {
+		return e.Prov.Destroy(ctx, d.ID)
+	}
+
+	// A provisioner that keeps no instance records has nothing to stop.
+	if err := e.Store.HoldInstance(ctx, d.ID, deletedHold, e.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+
+	return nil
+}
+
 // forget ends a database's deletion: its backups go with it, and setting deleted_at frees the
 // name for reuse. Each backup's artifact is removed by an operation of its own, so an agent that
 // cannot be reached does not hold up the deletion.
 func forget(ctx context.Context, e *stepEnv) error {
 	return e.Store.Tx(ctx, func(tx store.Store) error {
 		at := e.Now()
+
+		d, err := tx.GetDatabaseAny(ctx, dbID(e.Op))
+		if err != nil {
+			return err
+		}
+
+		// Kept: the backups stay, and only the name is freed.
+		if keeps(d) {
+			return tx.SetDatabaseStatus(ctx, d.ID, store.DatabaseDeleting, nil, &at, at)
+		}
+
+		if d.PurgeAt != nil {
+			// Purged: it is no longer one that can be brought back.
+			d.PurgeAt, d.UpdatedAt, d.Version = nil, at, d.Version+1
+			if err := tx.UpdateDatabase(ctx, d); err != nil {
+				return err
+			}
+		}
 
 		// Every pass removes what it listed, so the first page is always the rest.
 		for {
@@ -366,7 +409,7 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 	},
 	store.OpDeleteDatabase: {
 		Steps: []opStep{
-			{Name: "destroy", Do: func(ctx context.Context, e *stepEnv) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
+			{Name: "destroy", Do: destroy},
 			{Name: "forget", Do: forget},
 		},
 	},

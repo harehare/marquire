@@ -73,12 +73,12 @@ class Marquire:
         return (json.loads(raw) if raw else None), out_headers
 
     def _data(self, method: str, path: str, body: Any = None) -> Any:
-        """A request on the data path. A database that is starting answers 503 with a hint: wait and ask again."""
+        """A request on the data path. A database that is starting answers 503, and a busy service 429, with a hint: wait and ask again."""
         for attempt in range(6):
             try:
                 return self._request(method, path, body)[0]
             except MarquireError as e:
-                if e.status != 503 or attempt == 5:
+                if e.status not in (429, 503) or attempt == 5:
                     raise
                 time.sleep(max(e.retry_after or 1, 1))
 
@@ -148,10 +148,30 @@ class Marquire:
         """Allows writes to a protected database again. Needs db:admin."""
         return self.update_database(db_id, config={"protected": False})
 
-    def delete_database(self, db_id: str) -> None:
+    def delete_database(self, db_id: str, *, purge: bool = False) -> None:
+        """Deletes a database. Unless purge is set, a service that keeps deleted databases for a while
+        lets undelete_database bring it back."""
         _, headers = self._request("GET", f"/v1/databases/{db_id}")
         etag = next((v for k, v in headers.items() if k.lower() == "etag"), "")
-        op = self._request("DELETE", f"/v1/databases/{db_id}", None, {"If-Match": etag, "Idempotency-Key": _key()})[0]
+        query = "?purge=true" if purge else ""
+        op = self._request("DELETE", f"/v1/databases/{db_id}{query}", None, {"If-Match": etag, "Idempotency-Key": _key()})[0]
+        self.wait(op["id"])
+
+    def list_deleted_databases(self) -> list[dict]:
+        out, token = [], ""
+        while True:
+            q = "?deleted=true&page_size=100" + (("&page_token=" + urllib.parse.quote(token)) if token else "")
+            page = self._request("GET", "/v1/databases" + q)[0]
+            out += page["items"]
+            token = page.get("next_page_token") or ""
+            if not token:
+                return out
+
+    def undelete_database(self, db_id: str, name: Optional[str] = None) -> dict:
+        return self._request("POST", f"/v1/databases/{db_id}/undelete", {"name": name} if name else {})[0]
+
+    def purge_database(self, db_id: str) -> None:
+        op = self._request("POST", f"/v1/databases/{db_id}/purge", None, {"Idempotency-Key": _key()})[0]
         self.wait(op["id"])
 
     def branch(self, db_id: str, name: str, *, ttl_seconds: Optional[int] = None, from_time: Optional[str] = None) -> dict:
@@ -241,8 +261,17 @@ class Marquire:
 
     # ---- data
 
-    def sql(self, db_id: str, query: str) -> Any:
-        return self._data("POST", f"/v1/databases/{db_id}/sql", {"query": query})
+    def sql(self, db_id: str, query: str, params: Optional[Iterable[Any]] = None) -> Any:
+        """Runs a query. $1, $2, ... in it stand for params, so values need no quoting (mq-db 0.5 or later)."""
+        body: dict[str, Any] = {"query": query}
+        if params is not None:
+            body["params"] = list(params)
+        return self._data("POST", f"/v1/databases/{db_id}/sql", body)
+
+    def transaction(self, db_id: str, statements: Iterable[Any]) -> Any:
+        """Runs up to 50 statements that take effect together or not at all. Each is SQL text or
+        {"query", "params"} and counts as a query for the monthly allowance (mq-db 0.5 or later)."""
+        return self._data("POST", f"/v1/databases/{db_id}/sql/transaction", {"statements": list(statements)})
 
     def sql_batch(self, db_id: str, queries: Iterable[str], *, continue_on_error: bool = False) -> dict:
         """Runs up to 50 statements in one request, in order. It is not a transaction: statements

@@ -13,6 +13,9 @@
       "db_cpus": 4,
       "max_always_on_databases": 20,
       "max_branches": 100,
+      "query_timeout_s": 120,
+      "max_concurrent_queries": 512,
+      "max_requests_per_second": 500,
       "query_overage_percent": 20
     }
   }

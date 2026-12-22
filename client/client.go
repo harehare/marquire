@@ -96,6 +96,10 @@ type Database struct {
 	MqdbVersion string         `json:"mqdb_version"`
 	Config      DatabaseConfig `json:"config"`
 	CreateTime  string         `json:"create_time"`
+	// DeleteTime and PurgeTime are set on a deleted database: when it was deleted, and when it
+	// is removed for good.
+	DeleteTime string `json:"delete_time,omitempty"`
+	PurgeTime  string `json:"purge_time,omitempty"`
 	// Branch is set on a branch: the database it was copied from and when it is deleted.
 	Branch *struct {
 		DatabaseID string `json:"database_id"`
@@ -513,6 +517,10 @@ func (c *Client) Me(ctx context.Context) (Me, error) {
 }
 
 func (c *Client) ListDatabases(ctx context.Context) ([]Database, error) {
+	return c.listDatabases(ctx, "")
+}
+
+func (c *Client) listDatabases(ctx context.Context, filter string) ([]Database, error) {
 	var all []Database
 	tok := ""
 
@@ -522,7 +530,7 @@ func (c *Client) ListDatabases(ctx context.Context) ([]Database, error) {
 			Next  string     `json:"next_page_token"`
 		}
 
-		q := "/v1/databases?page_size=100"
+		q := "/v1/databases?page_size=100" + filter
 		if tok != "" {
 			q += "&page_token=" + url.QueryEscape(tok)
 		}
@@ -612,15 +620,54 @@ func (c *Client) UpdateDatabase(ctx context.Context, id string, patch DatabasePa
 	return c.GetDatabase(ctx, id)
 }
 
-// DeleteDatabase deletes a database and waits until it is gone.
+// DeleteDatabase deletes a database and waits until it is gone from the list. Where the service
+// keeps deleted databases for a while, UndeleteDatabase brings it back.
 func (c *Client) DeleteDatabase(ctx context.Context, id string) error {
+	return c.deleteDatabase(ctx, id, "")
+}
+
+// DeleteDatabaseNow deletes a database, its data and backups for good.
+func (c *Client) DeleteDatabaseNow(ctx context.Context, id string) error {
+	return c.deleteDatabase(ctx, id, "?purge=true")
+}
+
+// ListDeletedDatabases lists the databases that were deleted and can still be brought back.
+func (c *Client) ListDeletedDatabases(ctx context.Context) ([]Database, error) {
+	return c.listDatabases(ctx, "&deleted=true")
+}
+
+// UndeleteDatabase brings a deleted database back. A name other than "" renames it, for when
+// another database has taken its old one.
+func (c *Client) UndeleteDatabase(ctx context.Context, id, name string) (Database, error) {
+	body := map[string]string{}
+	if name != "" {
+		body["name"] = name
+	}
+
+	var d Database
+	_, err := c.do(ctx, "POST", "/v1/databases/"+id+"/undelete", body, nil, &d)
+
+	return d, err
+}
+
+// PurgeDatabase removes a deleted database for good and waits until it is done.
+func (c *Client) PurgeDatabase(ctx context.Context, id string) error {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+id+"/purge", nil, idem(), &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
+func (c *Client) deleteDatabase(ctx context.Context, id, query string) error {
 	h, err := c.do(ctx, "GET", "/v1/databases/"+id, nil, nil, nil)
 	if err != nil {
 		return err
 	}
 
 	var op Operation
-	if _, err := c.do(ctx, "DELETE", "/v1/databases/"+id, nil, map[string]string{"If-Match": h.Get("ETag"), "Idempotency-Key": newKey()}, &op); err != nil {
+	if _, err := c.do(ctx, "DELETE", "/v1/databases/"+id+query, nil, map[string]string{"If-Match": h.Get("ETag"), "Idempotency-Key": newKey()}, &op); err != nil {
 		return err
 	}
 
@@ -668,9 +715,34 @@ func (c *Client) Wait(ctx context.Context, opID string) error {
 	}
 }
 
-// SQL runs a query and returns the response body as is. A cold start (503 with a retry hint) is retried.
+// retryable says whether a data request can be sent again after a wait: the database is starting
+// (503), or the service had no room for it (429). Neither ran it.
+func retryable(status int) bool {
+	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
+}
+
+// SQL runs a query and returns the response body as is. A cold start (503) and a rate limit (429)
+// are retried.
 func (c *Client) SQL(ctx context.Context, dbID, query string) (json.RawMessage, error) {
 	return c.data(ctx, dbID, "sql", map[string]string{"query": query})
+}
+
+// Statement is SQL with the values for its $1, $2, ...
+type Statement struct {
+	Query  string `json:"query"`
+	Params []any  `json:"params,omitempty"`
+}
+
+// SQLParams runs a query whose $1, $2, ... stand for params, so values need no quoting. Needs a
+// database on mq-db 0.5 or later.
+func (c *Client) SQLParams(ctx context.Context, dbID, query string, params ...any) (json.RawMessage, error) {
+	return c.data(ctx, dbID, "sql", Statement{Query: query, Params: params})
+}
+
+// Transaction runs up to 50 statements that take effect together or not at all. Each counts as a
+// query for the monthly allowance. Needs a database on mq-db 0.5 or later.
+func (c *Client) Transaction(ctx context.Context, dbID string, statements ...Statement) (json.RawMessage, error) {
+	return c.data(ctx, dbID, "sql/transaction", map[string]any{"statements": statements})
 }
 
 // BatchResult is the answer to one statement of SQLBatch.
@@ -722,7 +794,7 @@ func (c *Client) data(ctx context.Context, dbID, kind string, body any) (json.Ra
 		_, err = c.do(ctx, "POST", "/v1/databases/"+dbID+"/"+kind, body, nil, &out)
 
 		var e *Error
-		if !errors.As(err, &e) || e.Status != http.StatusServiceUnavailable {
+		if !errors.As(err, &e) || !retryable(e.Status) {
 			return out, err
 		}
 
@@ -744,7 +816,7 @@ func (c *Client) PutDocument(ctx context.Context, dbID, path, content string) er
 		_, err = c.do(ctx, "PUT", "/v1/databases/"+dbID+"/documents", map[string]string{"path": path, "content": content}, nil, nil)
 
 		var e *Error
-		if !errors.As(err, &e) || e.Status != http.StatusServiceUnavailable {
+		if !errors.As(err, &e) || !retryable(e.Status) {
 			return err
 		}
 

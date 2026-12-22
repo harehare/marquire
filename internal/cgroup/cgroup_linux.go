@@ -23,6 +23,10 @@ const (
 	// leaf is where this process lives, so that the group above it can give controllers to the
 	// groups of the databases.
 	leaf = "supervisor"
+	// maxPids is how many processes and threads one mq-db may have. It is a guard against a fork
+	// bomb, not a tuning knob: mq-db's own worker and blocking-task threads (several hundred at
+	// most) stay far below it.
+	maxPids = 2048
 )
 
 // Manager starts processes in cgroups of their own.
@@ -30,6 +34,7 @@ type Manager struct {
 	parent   string // under the mount point: /system.slice/marquire.service
 	root     *cgroup2.Manager
 	defaults Limits // for what a caller leaves at zero
+	pids     bool   // the pids controller is available, so a group's process count is limited
 	log      *slog.Logger
 	seq      atomic.Uint64
 	// noSwapLimit is set once the kernel turns out not to account swap (no memory.swap.max).
@@ -91,7 +96,13 @@ func open(l Limits, log *slog.Logger) (*Manager, error) {
 		}
 	}
 
-	return &Manager{parent: parent, root: root, defaults: l, log: log}, nil
+	// Optional: a host without it still limits memory and CPU.
+	pids := contains(have, "pids")
+	if !pids {
+		log.Warn("the number of processes of a database is not limited: the pids controller is not available (systemd: Delegate=yes)")
+	}
+
+	return &Manager{parent: parent, root: root, defaults: l, pids: pids, log: log}, nil
 }
 
 // resources are the cgroup settings for l, with the manager's defaults where l has none.
@@ -124,7 +135,12 @@ func (m *Manager) resources(l Limits) (*cgroup2.Resources, Limits) {
 		mem2.Swap = ptr(int64(0))
 	}
 
-	return &cgroup2.Resources{Memory: mem2, CPU: &cgroup2.CPU{Max: max}}, l
+	r := &cgroup2.Resources{Memory: mem2, CPU: &cgroup2.CPU{Max: max}}
+	if m.pids {
+		r.Pids = &cgroup2.Pids{Max: maxPids}
+	}
+
+	return r, l
 }
 
 // swapNotAccounted says whether err is the kernel saying it has no limit for swap, and from now

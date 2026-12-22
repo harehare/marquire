@@ -109,6 +109,14 @@ func (s *Server) DeleteAccount(ctx context.Context, req gen.DeleteAccountRequest
 			if dbs > 0 {
 				return errConflict(fmt.Sprintf("%q still has %d database(s): delete them first, and wait until they are gone", m.Org.Name, dbs))
 			}
+			kept, err := tx.CountDeletedDatabases(ctx, m.Org.ID)
+			if err != nil {
+				return err
+			}
+
+			if kept > 0 {
+				return errConflict(fmt.Sprintf("%q still keeps %d deleted database(s): purge them first", m.Org.Name, kept))
+			}
 			solo = append(solo, m.Org.ID)
 		}
 

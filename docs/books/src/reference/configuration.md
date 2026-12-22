@@ -20,6 +20,7 @@ Every setting is a flag or an environment variable.
 | `--plans-file` / `MARQUIRE_PLANS_FILE` | none | JSON file that adds plans, or changes `free` and `pro` ([deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#plans-and-limits)) |
 | `--db-memory` / `MARQUIRE_DB_MEMORY` | `1GiB` | Most memory a database may use where its plan sets none, such as `512MiB`. Above it the process is killed and restarted. Needs Linux with cgroup v2 and `Delegate=yes` (see [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#limits-on-each-database)) |
 | `--db-cpus` / `MARQUIRE_DB_CPUS` | `1` | Most CPU cores a database may use where its plan sets none |
+| `--min-free-disk` / `MARQUIRE_MIN_FREE_DISK` | `1GiB` | Take no writes for the databases of a host with less free space than this; reading and deleting go on. `0` turns it off |
 | `--workers` / `MARQUIRE_WORKERS` | `2` | Concurrent operations. A negative value turns job execution off |
 | `--trusted-proxies` / `MARQUIRE_TRUSTED_PROXIES` | none | CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limits and IP allowlists |
 | `--webhook-allow-private` / `MARQUIRE_WEBHOOK_ALLOW_PRIVATE` | off | development only: let webhooks use http and private addresses |

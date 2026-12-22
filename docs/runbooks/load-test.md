@@ -2,7 +2,7 @@
 
 `marquire loadtest` drives a running service with many concurrent users and reports throughput, latency percentiles and errors by status. It uses the public API only, so it measures what a client sees: the proxy, the API, the gateway and the database behind them. Run it before launch, after changing the gateway or the database host, and before a big customer arrives. Never run it against a service other people are using without telling them: it is meant to use all the capacity there is.
 
-**Setup.** Use a staging copy with the same sizes as production, not your laptop. The test makes its own database (`loadtest-…`), seeds it, runs, and deletes it. It needs a token with `db:admin` and an organization whose plan allows the load: the free plan allows 10,000 queries a month, and the service refuses more with `403 quota-exceeded`. Move the test organization to `pro` first (`PATCH /v1/admin/orgs/{id}`, or the console's Administration page), and back afterwards.
+**Setup.** Use a staging copy with the same sizes as production, not your laptop. The test makes its own database (`loadtest-…`), seeds it, runs, and deletes it. It needs a token with `db:admin` and an organization whose plan allows the load: the free plan allows 10,000 queries a month, and the service refuses more with `403 quota-exceeded`. Move the test organization to `pro` first (`PATCH /v1/admin/orgs/{id}`, or the console's Administration page), and back afterwards. `pro` also allows 200 requests a second and 256 in flight for one organization; to find the ceiling of the service itself, raise `max_requests_per_second` and `max_concurrent_queries` for the test organization (0 removes the limit).
 
 ```sh
 export MARQUIRE_LOADTEST_TOKEN=mqr_…

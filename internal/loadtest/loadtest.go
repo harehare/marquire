@@ -155,7 +155,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 				defer cancel()
 
-				if err := cl.DeleteDatabase(dctx, db.ID); err != nil {
+				if err := cl.DeleteDatabaseNow(dctx, db.ID); err != nil {
 					logf("could not delete the test database %s: %v", db.ID, err)
 				}
 			}()

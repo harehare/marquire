@@ -84,7 +84,9 @@ func (s *Server) CompactDatabase(ctx context.Context, req gen.CompactDatabaseReq
 			return operationResult{}, err
 		}
 
-		if used+size > limits.MaxStorageBytes {
+		// A store that is over the limit all by itself is let through: compacting is the only way it
+		// can get smaller, and at its file size limit nothing else can change it.
+		if used+size > limits.MaxStorageBytes && size <= limits.MaxStorageBytes {
 			return operationResult{}, errStorageFull(limits.MaxStorageBytes)
 		}
 		now := s.cfg.Now()

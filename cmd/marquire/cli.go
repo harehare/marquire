@@ -570,19 +570,98 @@ func dbCmd(args []string) error {
 
 		return nil
 	case "rm":
-		if len(args) != 2 {
-			return errors.New("usage: marquire db rm <db>")
+		rest, purge := args[1:], false
+		if len(rest) > 0 && (rest[0] == "-purge" || rest[0] == "--purge") {
+			rest, purge = rest[1:], true
 		}
 
-		d, err := c.FindDatabase(ctx, args[1])
+		if len(rest) != 1 {
+			return errors.New("usage: marquire db rm [-purge] <db>")
+		}
+
+		d, err := c.FindDatabase(ctx, rest[0])
 		if err != nil {
 			return err
 		}
 
+		if purge {
+			return c.DeleteDatabaseNow(ctx, d.ID)
+		}
+
 		return c.DeleteDatabase(ctx, d.ID)
+	case "deleted":
+		list, err := c.ListDeletedDatabases(ctx)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tNAME\tREMOVED AT")
+
+		for _, d := range list {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", d.ID, d.Name, d.PurgeTime)
+		}
+
+		return w.Flush()
+	case "undelete":
+		if len(args) != 2 && len(args) != 3 {
+			return errors.New("usage: marquire db undelete <id|name> [new name]")
+		}
+
+		d, err := findDeleted(ctx, c, args[1])
+		if err != nil {
+			return err
+		}
+		name := ""
+
+		if len(args) == 3 {
+			name = args[2]
+		}
+		_, err = c.UndeleteDatabase(ctx, d.ID, name)
+
+		return err
+	case "purge":
+		if len(args) != 2 {
+			return errors.New("usage: marquire db purge <id|name>")
+		}
+
+		d, err := findDeleted(ctx, c, args[1])
+		if err != nil {
+			return err
+		}
+
+		return c.PurgeDatabase(ctx, d.ID)
 	}
 
 	return fmt.Errorf("unknown db command %q", args[0])
+}
+
+// findDeleted is the deleted database with that ID or name. Names are free to be used again once
+// deleted, so two can share one; those are told apart by ID.
+func findDeleted(ctx context.Context, c *client.Client, idOrName string) (client.Database, error) {
+	list, err := c.ListDeletedDatabases(ctx)
+	if err != nil {
+		return client.Database{}, err
+	}
+	var named []client.Database
+
+	for _, d := range list {
+		if d.ID == idOrName {
+			return d, nil
+		}
+
+		if d.Name == idOrName {
+			named = append(named, d)
+		}
+	}
+
+	switch len(named) {
+	case 1:
+		return named[0], nil
+	case 0:
+		return client.Database{}, fmt.Errorf("no deleted database %q", idOrName)
+	}
+
+	return client.Database{}, fmt.Errorf("%d deleted databases are named %q: use the ID (marquire db deleted)", len(named), idOrName)
 }
 
 func queryCmd(args []string) error {
