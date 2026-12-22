@@ -38,17 +38,17 @@ export function InsightsPanel({ d, active, onQuery }: { d: Database; active: boo
       </div>
       {items && items.length === 0 && <p className="muted">No statements in this period. Queries show here within a minute of running; values in them are never kept.</p>}
       {items && items.length > 0 && (
-        <Table className="grid-table" head={["Statement", "Runs", "Errors", "Total", "Average", "Slowest", "Returned", ""]}>
+        <Table className="grid-table insights" head={["Statement", "Runs", "Errors", "Total", "Average", "Slowest", "Returned", ""]} numeric={[1, 2, 3, 4, 5, 6]}>
           {items.map((x) => (
             <tr key={x.shape_id}>
-              <td><code title={x.shape}>{x.shape.length > 140 ? x.shape.slice(0, 140) + "…" : x.shape}</code></td>
+              <td className="statement"><code title={x.shape}>{x.shape.length > 140 ? x.shape.slice(0, 140) + "…" : x.shape}</code></td>
               <td className="num">{x.queries.toLocaleString()}</td>
-              <td className="num">{x.errors > 0 ? x.errors.toLocaleString() : "—"}</td>
+              <td className={x.errors > 0 ? "num errors" : "num none"}>{x.errors > 0 ? x.errors.toLocaleString() : "—"}</td>
               <td className="num">{millis(x.total_ms)}</td>
               <td className="num">{millis(x.avg_ms)}</td>
               <td className="num">{millis(x.max_ms)}</td>
               <td className="num">{human(x.bytes_out)}</td>
-              <td>{x.shape !== "other" && <button className="secondary" type="button" onClick={() => onQuery(x.shape)}>Edit in Query</button>}</td>
+              <td>{x.shape !== "other" && <button className="secondary small" type="button" onClick={() => onQuery(x.shape)}>Edit in Query</button>}</td>
             </tr>
           ))}
         </Table>

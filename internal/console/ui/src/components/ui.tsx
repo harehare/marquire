@@ -50,7 +50,7 @@ export function CopyButton({ text, className = "secondary small", label = "Copy"
 
 // On a narrow screen a table with headings is shown as one block per row (see table.rows in
 // app.css), so each cell carries the name of its column.
-export function Table({ head, className, children }: { head?: string[]; className?: string; children: ReactNode }) {
+export function Table({ head, numeric, className, children }: { head?: string[]; numeric?: number[]; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLTableElement>(null);
   useLayoutEffect(() => {
     const t = ref.current;
@@ -62,7 +62,7 @@ export function Table({ head, className, children }: { head?: string[]; classNam
   });
   return (
     <table ref={ref} className={cx(className, head && "rows")}>
-      {head && <thead><tr>{head.map((x, i) => <th key={i}>{x}</th>)}</tr></thead>}
+      {head && <thead><tr>{head.map((x, i) => <th key={i} className={numeric?.includes(i) ? "num" : undefined}>{x}</th>)}</tr></thead>}
       <tbody>{children}</tbody>
     </table>
   );
