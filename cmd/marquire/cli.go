@@ -77,7 +77,11 @@ func loadConfig() cliConfig {
 		}
 	}
 
+	// The saved token is for the saved service: it does not follow the address elsewhere.
 	if v := os.Getenv("MARQUIRE_URL"); v != "" {
+		if strings.TrimRight(v, "/") != strings.TrimRight(c.URL, "/") {
+			c.Token = ""
+		}
 		c.URL = v
 	}
 
@@ -116,6 +120,7 @@ func api() (*client.Client, error) {
 func newClient(url, token string) *client.Client {
 	c := client.New(url, token)
 	c.UserAgent = "marquire-cli/" + version
+	c.AllowPlaintext = os.Getenv("MARQUIRE_ALLOW_HTTP") == "1"
 
 	return c
 }
@@ -194,7 +199,7 @@ func authCmd(name string, args []string) error {
 	if err := saveConfig(cliConfig{URL: *url, Token: res.Secret()}); err != nil {
 		return err
 	}
-	fmt.Printf("signed in as %s (organization %s)\n", res.User.Email, res.Org.Name)
+	printf("signed in as %s (organization %s)\n", res.User.Email, res.Org.Name)
 
 	if name == "signup" && !res.User.EmailVerified {
 		fmt.Println("check your mail for the verification link: databases cannot be created until the address is verified")
@@ -238,19 +243,9 @@ func whoami() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s  org %s (%s, %s)  mfa=%v\n", me.User.Email, me.Org.Name, me.Org.Plan, me.Role, me.MFAEnabled)
+	printf("%s  org %s (%s, %s)  mfa=%v\n", me.User.Email, me.Org.Name, me.Org.Plan, me.Role, me.MFAEnabled)
 
 	return nil
-}
-
-func printJSON(raw json.RawMessage) {
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		fmt.Println(string(raw))
-		return
-	}
-	b, _ := json.MarshalIndent(v, "", "  ")
-	fmt.Println(string(b))
 }
 
 func dbCmd(args []string) error {
@@ -280,7 +275,7 @@ func dbCmd(args []string) error {
 			if d.Branch != nil {
 				of = d.Branch.DatabaseID + " until " + d.Branch.ExpireTime
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.ID, d.State, d.CreateTime, of)
+			fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.ID, d.State, d.CreateTime, of)
 		}
 
 		return w.Flush()
@@ -301,7 +296,7 @@ func dbCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(d.ID)
+		say(d.ID)
 
 		return nil
 	case "protect", "unprotect":
@@ -341,7 +336,7 @@ func dbCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(nd.ID)
+		say(nd.ID)
 
 		return nil
 	case "merge":
@@ -440,7 +435,7 @@ func dbCmd(args []string) error {
 			if err != nil {
 				return err
 			}
-			fmt.Println(state)
+			say(state)
 
 			return nil
 		}
@@ -449,7 +444,7 @@ func dbCmd(args []string) error {
 
 		if err := c.WakeAndWait(ctx, d.ID, func(p string) {
 			if p != last {
-				fmt.Fprintln(os.Stderr, "phase:", p)
+				fprintf(os.Stderr, "phase: %s\n", p)
 				last = p
 			}
 		}); err != nil {
@@ -479,17 +474,17 @@ func dbCmd(args []string) error {
 		}
 
 		for _, x := range d.Added {
-			fmt.Printf("+ %s (%d blocks)\n", x.Path, x.BlocksAfter)
+			printf("+ %s (%d blocks)\n", x.Path, x.BlocksAfter)
 		}
 
 		for _, x := range d.Removed {
-			fmt.Printf("- %s (%d blocks)\n", x.Path, x.BlocksBefore)
+			printf("- %s (%d blocks)\n", x.Path, x.BlocksBefore)
 		}
 
 		for _, x := range d.Changed {
-			fmt.Printf("~ %s (%d of %d blocks differ)\n", x.Path, x.BlocksChanged, max(x.BlocksBefore, x.BlocksAfter))
+			printf("~ %s (%d of %d blocks differ)\n", x.Path, x.BlocksChanged, max(x.BlocksBefore, x.BlocksAfter))
 		}
-		fmt.Printf("%d added, %d removed, %d changed, %d unchanged (documents only)\n", len(d.Added), len(d.Removed), len(d.Changed), d.Unchanged)
+		printf("%d added, %d removed, %d changed, %d unchanged (documents only)\n", len(d.Added), len(d.Removed), len(d.Changed), d.Unchanged)
 
 		return nil
 	case "insights":
@@ -518,7 +513,7 @@ func dbCmd(args []string) error {
 		fmt.Fprintln(w, "QUERIES\tERRORS\tTOTAL\tAVG\tMAX\tSTATEMENT")
 
 		for _, x := range items {
-			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%s\n", x.Queries, x.Errors, ms(x.TotalMS), ms(int64(x.AvgMS)), ms(x.MaxMS), x.Shape)
+			fprintf(w, "%d\t%d\t%s\t%s\t%s\t%s\n", x.Queries, x.Errors, ms(x.TotalMS), ms(int64(x.AvgMS)), ms(x.MaxMS), x.Shape)
 		}
 
 		return w.Flush()
@@ -557,7 +552,7 @@ func dbCmd(args []string) error {
 			if p.MemoryBytes != nil {
 				mem = humanBytes(*p.MemoryBytes)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n", p.Time.Local().Format("01-02 15:04"), cpu, mem, humanBytes(p.StoreBytes), p.Documents)
+			fprintf(w, "%s\t%s\t%s\t%s\t%d\n", p.Time.Local().Format("01-02 15:04"), cpu, mem, humanBytes(p.StoreBytes), p.Documents)
 		}
 
 		if err := w.Flush(); err != nil {
@@ -565,7 +560,7 @@ func dbCmd(args []string) error {
 		}
 
 		if m.MemoryLimitBytes > 0 || m.CPULimit > 0 {
-			fmt.Printf("limits: %.2f cores, %s memory\n", m.CPULimit, humanBytes(m.MemoryLimitBytes))
+			printf("limits: %.2f cores, %s memory\n", m.CPULimit, humanBytes(m.MemoryLimitBytes))
 		}
 
 		return nil
@@ -598,7 +593,7 @@ func dbCmd(args []string) error {
 		fmt.Fprintln(w, "ID\tNAME\tREMOVED AT")
 
 		for _, d := range list {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", d.ID, d.Name, d.PurgeTime)
+			fprintf(w, "%s\t%s\t%s\n", d.ID, d.Name, d.PurgeTime)
 		}
 
 		return w.Flush()
@@ -788,6 +783,11 @@ func uploadCmd(args []string) error {
 			if ext := strings.ToLower(filepath.Ext(p)); ext != ".md" && ext != ".markdown" {
 				return nil
 			}
+			// A link could point at any file of this computer, such as a key, under a name ending in .md.
+			if !d.Type().IsRegular() {
+				fprintf(os.Stderr, "%s: not a regular file (symbolic links are not followed)\n", p)
+				return nil
+			}
 			rel, _ := filepath.Rel(root, p)
 			items = append(items, item{p, *prefix + filepath.ToSlash(rel)})
 
@@ -804,7 +804,7 @@ func uploadCmd(args []string) error {
 
 	if *dry {
 		for _, it := range items {
-			fmt.Println(it.doc)
+			say(it.doc)
 		}
 
 		return nil
@@ -836,7 +836,7 @@ func uploadCmd(args []string) error {
 
 			if len(b) > maxDocBytes {
 				tooBig++
-				fmt.Fprintf(os.Stderr, "%s: %d bytes is over the %d byte limit\n", it.doc, len(b), maxDocBytes)
+				fprintf(os.Stderr, "%s: %d bytes is over the %d byte limit\n", it.doc, len(b), maxDocBytes)
 				continue
 			}
 
@@ -846,7 +846,7 @@ func uploadCmd(args []string) error {
 		return client.File{}, false, nil
 	}
 
-	res, err := c.ImportFilesBatched(ctx, d.ID, next, func(done int) { fmt.Fprintf(os.Stderr, "%d/%d\r", done+tooBig, len(items)) })
+	res, err := c.ImportFilesBatched(ctx, d.ID, next, func(done int) { fprintf(os.Stderr, "%d/%d\r", done+tooBig, len(items)) })
 	if err != nil {
 		return err
 	}
@@ -856,14 +856,14 @@ func uploadCmd(args []string) error {
 
 // report prints what an import did, and fails if any file did not make it.
 func report(res client.ImportResult, alsoSkipped int) error {
-	fmt.Printf("imported %d documents\n", res.Imported)
+	printf("imported %d documents\n", res.Imported)
 
 	for _, x := range res.Skipped {
-		fmt.Fprintf(os.Stderr, "skipped %s: %s\n", x.Path, x.Reason)
+		fprintf(os.Stderr, "skipped %s: %s\n", x.Path, x.Reason)
 	}
 
 	for _, x := range res.Failed {
-		fmt.Fprintf(os.Stderr, "failed %s: %s\n", x.Path, x.Reason)
+		fprintf(os.Stderr, "failed %s: %s\n", x.Path, x.Reason)
 	}
 
 	if res.Truncated {
@@ -969,7 +969,7 @@ func tokenCmd(args []string) error {
 			if len(t.AllowedCIDRs) > 0 {
 				from = strings.Join(t.AllowedCIDRs, ",")
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), t.ExpiresAt, from)
+			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), t.ExpiresAt, from)
 		}
 
 		return w.Flush()
@@ -1012,7 +1012,7 @@ func tokenCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(t.Secret)
+		say(t.Secret)
 		fmt.Fprintln(os.Stderr, "this secret is shown only once")
 
 		return nil
@@ -1059,7 +1059,7 @@ func sessionCmd(args []string) error {
 			if addr == "" {
 				addr = s.IP
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.UserAgent, addr, s.CreatedAt, s.LastUsedAt, mark)
+			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.UserAgent, addr, s.CreatedAt, s.LastUsedAt, mark)
 		}
 
 		return w.Flush()
@@ -1074,7 +1074,7 @@ func sessionCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("signed out %d session(s)\n", n)
+		printf("signed out %d session(s)\n", n)
 
 		return nil
 	}
@@ -1110,7 +1110,7 @@ func backupCmd(args []string) error {
 		fmt.Fprintln(w, "ID\tKIND\tSTATE\tBYTES\tCREATED")
 
 		for _, b := range bs {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, b.State, b.Bytes, b.CreateTime)
+			fprintf(w, "%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, b.State, b.Bytes, b.CreateTime)
 		}
 
 		return w.Flush()
@@ -1149,7 +1149,7 @@ func backupCmd(args []string) error {
 			_ = os.Remove(name)
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "wrote %s (%d bytes). Restore with: mq-db restore --from <unpacked dir> --output store.mq-db\n", name, n)
+		fprintf(os.Stderr, "wrote %s (%d bytes). Restore with: mq-db restore --from <unpacked dir> --output store.mq-db\n", name, n)
 
 		return nil
 	case "restore":
@@ -1161,7 +1161,7 @@ func backupCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(nd.ID)
+		say(nd.ID)
 
 		return nil
 	}
@@ -1303,7 +1303,7 @@ func memberCmd(args []string) error {
 		fmt.Fprintln(w, "EMAIL\tROLE\tUSER ID\tJOINED")
 
 		for _, m := range ms {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", m.Email, m.Role, m.UserID, m.CreateTime)
+			fprintf(w, "%s\t%s\t%s\t%s\n", m.Email, m.Role, m.UserID, m.CreateTime)
 		}
 
 		return w.Flush()
@@ -1340,7 +1340,7 @@ func inviteCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("joined %s as %s\n", o.Name, o.Role)
+		printf("joined %s as %s\n", o.Name, o.Role)
 
 		return nil
 	}
@@ -1367,7 +1367,7 @@ func inviteCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("invited %s as %s; the invitation expires %s\n", inv.Email, inv.Role, inv.ExpireTime)
+		printf("invited %s as %s; the invitation expires %s\n", inv.Email, inv.Role, inv.ExpireTime)
 
 		return nil
 	case "ls":
@@ -1379,7 +1379,7 @@ func inviteCmd(args []string) error {
 		fmt.Fprintln(w, "EMAIL\tROLE\tID\tEXPIRES")
 
 		for _, i := range is {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", i.Email, i.Role, i.ID, i.ExpireTime)
+			fprintf(w, "%s\t%s\t%s\t%s\n", i.Email, i.Role, i.ID, i.ExpireTime)
 		}
 
 		return w.Flush()
@@ -1433,7 +1433,7 @@ func docsCmd(args []string) error {
 	fmt.Fprintln(w, "PATH\tTITLE\tTAGS")
 
 	for _, x := range docs {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", x.Path, x.Title, x.Tags)
+		fprintf(w, "%s\t%s\t%s\n", x.Path, x.Title, x.Tags)
 	}
 
 	return w.Flush()
@@ -1471,10 +1471,10 @@ func searchCmd(args []string) error {
 
 	for _, h := range hits {
 		text := strings.Join(strings.Fields(h.Content), " ")
-		if len(text) > 100 {
-			text = text[:100] + "…"
+		if r := []rune(text); len(r) > 100 {
+			text = string(r[:100]) + "…"
 		}
-		fmt.Printf("%s  [%s]  %s\n", h.Path, h.BlockType, text)
+		printf("%s  [%s]  %s\n", h.Path, h.BlockType, text)
 	}
 
 	if len(hits) == 0 {
@@ -1514,7 +1514,7 @@ func activityCmd(args []string) error {
 	fmt.Fprintln(w, "TIME\tACTION\tACTOR\tTARGET\tDETAIL")
 
 	for _, e := range evs {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Time, e.Action, e.Actor, e.Target, e.Detail)
+		fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Time, e.Action, e.Actor, e.Target, e.Detail)
 	}
 
 	return w.Flush()
@@ -1555,7 +1555,7 @@ func webhookCmd(args []string) error {
 		fmt.Fprintln(w, "ID\tENABLED\tEVENTS\tURL")
 
 		for _, x := range ws {
-			fmt.Fprintf(w, "%s\t%v\t%s\t%s\n", x.ID, x.Enabled, strings.Join(x.Events, ","), x.URL)
+			fprintf(w, "%s\t%v\t%s\t%s\n", x.ID, x.Enabled, strings.Join(x.Events, ","), x.URL)
 		}
 
 		return w.Flush()
@@ -1576,8 +1576,8 @@ func webhookCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(made.Webhook.ID)
-		fmt.Fprintf(os.Stderr, "signing secret (shown only once): %s\n", made.Secret)
+		say(made.Webhook.ID)
+		fprintf(os.Stderr, "signing secret (shown only once): %s\n", made.Secret)
 
 		return nil
 	case "test":
@@ -1588,7 +1588,7 @@ func webhookCmd(args []string) error {
 
 		_, err = c.TestWebhook(ctx, org, id)
 		if err == nil {
-			fmt.Println("queued; see the result with: marquire webhook log " + id)
+			say("queued; see the result with: marquire webhook log " + id)
 		}
 
 		return err
@@ -1606,7 +1606,7 @@ func webhookCmd(args []string) error {
 		fmt.Fprintln(w, "TIME\tEVENT\tSTATE\tTRIES\tSTATUS\tERROR")
 
 		for _, d := range ds {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\n", d.CreateTime, d.EventType, d.State, d.Attempts, d.LastStatus, d.LastError)
+			fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\n", d.CreateTime, d.EventType, d.State, d.Attempts, d.LastStatus, d.LastError)
 		}
 
 		return w.Flush()
@@ -1662,11 +1662,11 @@ func ssoCmd(args []string) error {
 		if !s.Configured {
 			fmt.Println("not configured")
 		} else {
-			fmt.Printf("issuer    %s\nclient    %s\nrequired  %v\n", s.Issuer, s.ClientID, s.Required)
+			printf("issuer    %s\nclient    %s\nrequired  %v\n", s.Issuer, s.ClientID, s.Required)
 		}
 
 		if s.CallbackURL != "" {
-			fmt.Printf("redirect  %s\nlogin     %s\n", s.CallbackURL, s.LoginURL)
+			printf("redirect  %s\nlogin     %s\n", s.CallbackURL, s.LoginURL)
 		}
 
 		return nil
@@ -1696,7 +1696,7 @@ func ssoCmd(args []string) error {
 		}
 
 		if s.CallbackURL != "" {
-			fmt.Fprintf(os.Stderr, "register this redirect URI at the provider: %s\n", s.CallbackURL)
+			fprintf(os.Stderr, "register this redirect URI at the provider: %s\n", s.CallbackURL)
 		}
 
 		return nil
@@ -1772,17 +1772,17 @@ func previewBranch(ctx context.Context, c *client.Client, branch client.Database
 	}
 
 	for _, x := range d.Added {
-		fmt.Printf("+ %s (%d blocks)\n", x.Path, x.BlocksAfter)
+		printf("+ %s (%d blocks)\n", x.Path, x.BlocksAfter)
 	}
 
 	for _, x := range d.Removed {
-		fmt.Printf("- %s (%d blocks)\n", x.Path, x.BlocksBefore)
+		printf("- %s (%d blocks)\n", x.Path, x.BlocksBefore)
 	}
 
 	for _, x := range d.Changed {
-		fmt.Printf("~ %s (%d of %d blocks differ)\n", x.Path, x.BlocksChanged, max(x.BlocksBefore, x.BlocksAfter))
+		printf("~ %s (%d of %d blocks differ)\n", x.Path, x.BlocksChanged, max(x.BlocksBefore, x.BlocksAfter))
 	}
-	fmt.Printf("%d only in the branch, %d only in the source, %d differ, %d the same (documents only); %s. Nothing was changed.\n", len(d.Added), len(d.Removed), len(d.Changed), d.Unchanged, note)
+	printf("%d only in the branch, %d only in the source, %d differ, %d the same (documents only); %s. Nothing was changed.\n", len(d.Added), len(d.Removed), len(d.Changed), d.Unchanged, note)
 
 	return nil
 }

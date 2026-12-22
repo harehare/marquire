@@ -137,7 +137,7 @@ func main() {
 	}
 
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "marquire:", err)
+		fmt.Fprintln(os.Stderr, "marquire:", cleanLines(err.Error()))
 		os.Exit(1)
 	}
 }

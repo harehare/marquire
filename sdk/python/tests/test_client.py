@@ -251,5 +251,15 @@ class ClientTest(unittest.TestCase):
         ])
 
 
+class URLTest(unittest.TestCase):
+    def test_credentials_need_tls_off_this_host(self):
+        for url in ("https://marquire.example", "http://localhost:8080", "http://127.0.0.2", "http://[::1]:1"):
+            Marquire(url, "t")
+        for url in ("http://marquire.example", "http://10.0.0.1", "HTTP://localhost.example"):
+            with self.assertRaises(ValueError):
+                Marquire(url, "t")
+        Marquire("http://marquire.example", "t", allow_http=True)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -171,6 +171,16 @@ export interface Options {
   pollIntervalMs?: number;
   /** How long to wait for an operation, in milliseconds. Default 300000. */
   timeoutMs?: number;
+  /** Lets the token go over http to another host, for a network that is trusted as it is. */
+  allowHttp?: boolean;
+}
+
+// A caller that brings its own fetch decides where the bytes go.
+function checkUrl(o: Options): void {
+  if (o.allowHttp || o.fetch || !/^http:/i.test(o.baseUrl)) return;
+  const host = new URL(o.baseUrl).hostname;
+  if (host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host)) return;
+  throw new Error(`refusing to send credentials unencrypted to ${host}: use https, or set allowHttp`);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -189,6 +199,7 @@ export class Marquire {
   private timeout: number;
 
   constructor(o: Options) {
+    checkUrl(o);
     this.baseUrl = o.baseUrl.replace(/\/+$/, "");
     this.token = o.token;
     this.f = o.fetch ?? ((...a) => fetch(...a));
@@ -201,7 +212,7 @@ export class Marquire {
     if (this.token) h.Authorization = `Bearer ${this.token}`;
 
     if (body !== undefined && !raw) h["Content-Type"] = "application/json";
-    const res = await this.f(this.baseUrl + path, { method, headers: h, body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body) });
+    const res = await this.f(this.baseUrl + path, { method, redirect: "error", headers: h, body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body) });
     const text = await res.text();
     if (!res.ok) {
       let p: { title?: string; detail?: string; retry_after_seconds?: number } = {};
@@ -782,7 +793,7 @@ export class Marquire {
 
   /** Downloads a ready export (see {@link exportBackup}) as bytes. */
   async downloadBackup(backupId: string): Promise<Uint8Array> {
-    const res = await this.f(`${this.baseUrl}/v1/backups/${backupId}/download`, { headers: this.token ? { Authorization: `Bearer ${this.token}` } : {} });
+    const res = await this.f(`${this.baseUrl}/v1/backups/${backupId}/download`, { redirect: "error", headers: this.token ? { Authorization: `Bearer ${this.token}` } : {} });
     if (!res.ok) {
       let p: { title?: string; detail?: string } = {};
       try { p = await res.json(); } catch { /* not JSON */ }

@@ -36,10 +36,16 @@ type Client struct {
 	// UserAgent is sent with every request. A sign-in records it, so its owner can recognize
 	// the session in their session list. Default: "marquire-go-client".
 	UserAgent string
+	// AllowPlaintext lets the token go over http to another host, for a network that is
+	// trusted as it is.
+	AllowPlaintext bool
 }
 
+// requestTimeout bounds a request that is not a transfer.
+const requestTimeout = 60 * time.Second
+
 func New(baseURL, token string) *Client {
-	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), Token: token, HTTP: &http.Client{Timeout: 60 * time.Second}}
+	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), Token: token, HTTP: newHTTPClient()}
 }
 
 // Error is an RFC 9457 problem returned by the service.
@@ -267,12 +273,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, hdr map[
 		req.Header.Set(k, v)
 	}
 
-	hc := c.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-
-	res, err := hc.Do(req)
+	// A raw body is an archive being sent, which may be large.
+	res, err := c.send(req, raw)
 	if err != nil {
 		return nil, errors.New(strings.ReplaceAll(err.Error(), c.Token, "[redacted]"))
 	}
@@ -1588,12 +1590,7 @@ func (c *Client) DownloadBackup(ctx context.Context, backupID string, w io.Write
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 
-	hc := c.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-
-	res, err := hc.Do(req)
+	res, err := c.send(req, true)
 	if err != nil {
 		return 0, errors.New(strings.ReplaceAll(err.Error(), c.Token, "[redacted]"))
 	}

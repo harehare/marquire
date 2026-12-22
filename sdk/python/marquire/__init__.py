@@ -17,6 +17,7 @@ a database: create and branch it, put documents in, query it.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import secrets
 import time
@@ -41,8 +42,33 @@ class MarquireError(Exception):
         self.code = code
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The service sends no redirect, and urllib would carry the token along to wherever one led."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def _check_url(base_url: str) -> None:
+    url = urllib.parse.urlsplit(base_url)
+    host = url.hostname or ""
+    if url.scheme != "http" or host == "localhost" or host.endswith(".localhost"):
+        return
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return
+    except ValueError:
+        pass
+    raise ValueError(f"refusing to send credentials unencrypted to {host}: use https, or pass allow_http=True")
+
+
 class Marquire:
-    def __init__(self, base_url: str, token: str = "", *, poll_interval: float = 0.5, timeout: float = 300.0, request_timeout: float = 60.0):
+    def __init__(self, base_url: str, token: str = "", *, poll_interval: float = 0.5, timeout: float = 300.0, request_timeout: float = 60.0, allow_http: bool = False):
+        if not allow_http:
+            _check_url(base_url)
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.poll_interval = poll_interval
@@ -64,7 +90,7 @@ class Marquire:
         req = urllib.request.Request(self.base_url + path, data=data, method=method, headers=h)
 
         try:
-            with urllib.request.urlopen(req, timeout=self.request_timeout) as resp:
+            with _opener.open(req, timeout=self.request_timeout) as resp:
                 raw = resp.read()
                 out_headers = dict(resp.headers.items())
         except urllib.error.HTTPError as e:
