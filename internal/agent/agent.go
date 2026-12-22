@@ -91,16 +91,9 @@ type Agent struct {
 	claimMu sync.Mutex
 	owned   map[string]bool
 
-	versions map[string]string // mq-db version of each instance this agent was given
-	// The replicated databases, when each was last copied off this host, and why it was not.
-	replicated   map[string]bool
-	copied       map[string]time.Time
-	replicaError map[string]string
-	epochs       map[string]int64 // raised by each takeover
-	moving       map[string]bool  // being handed to another agent, which needs the copy
-	compacting   map[string]bool  // being compacted: its log is not archived meanwhile
-	replicaMu    sync.Mutex       // one copy at a time
-	checked      map[string]bool  // unlisted directories already asked about
+	dbs       *databases
+	replicaMu sync.Mutex      // one copy at a time
+	checked   map[string]bool // unlisted directories already asked about; guarded by mu
 	// archiveMu keeps a backup directory from being archived into while it is removed or read.
 	archiveMu sync.Mutex
 	// remoteMu keeps copying, fetching and deleting a backup apart. It is taken before archiveMu.
@@ -179,7 +172,7 @@ func New(c Config) *Agent {
 
 	c.Data = absData(c.Data)
 
-	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, versions: map[string]string{}, replicated: map[string]bool{}, moving: map[string]bool{}, compacting: map[string]bool{}, copied: map[string]time.Time{}, replicaError: map[string]string{}, epochs: map[string]int64{}, checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, dbs: newDatabases(), checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
 	if cp, ok := a.Control.(*agentapi.Client); ok {
 		cp.Capacity = a.capacity
 	}
@@ -272,20 +265,16 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 	seen := map[string]bool{}
 	for _, it := range items {
 		seen[it.ID] = true
-		a.versions[it.ID] = it.MqdbVersion
 		on := replicated(it)
+		a.dbs.list(it.ID, it.MqdbVersion, on, it.MoveTo != "", it.Epoch)
 		// A move makes its own copy, which the replica loop must leave alone. The drop also
 		// catches what was turned off while this agent was not running; not before the store is
-		// rebuilt, though, which may need the copy.
+		// rebuilt, though, which may need the copy. It comes after list: the replica loop keeps
+		// the copy of a database it still sees as replicated.
 		if !on && it.MoveTo == "" && a.storeEpoch(it.ID) == it.Epoch {
 			a.dropReplica(it.ID)
-			delete(a.copied, it.ID)
+			a.dbs.forgetCopy(it.ID)
 		}
-		a.replicated[it.ID], a.moving[it.ID] = on, it.MoveTo != ""
-		if a.epochs[it.ID] != it.Epoch {
-			delete(a.copied, it.ID)
-		}
-		a.epochs[it.ID] = it.Epoch
 
 		w := a.workers[it.ID]
 		if w == nil {
@@ -314,10 +303,7 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 	// An instance the control plane no longer lists is not ours to run; keep its data.
 	for id, w := range a.workers {
 		if !seen[id] {
-			delete(a.versions, id)
-			delete(a.replicated, id)
-			delete(a.moving, id)
-			delete(a.copied, id)
+			a.dbs.unlist(id)
 			w.sent = agentapi.Instance{ID: id, Run: "forgotten"}
 			w.set(w.sent)
 		}

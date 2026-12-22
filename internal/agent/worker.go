@@ -119,7 +119,7 @@ func (w *worker) loop(ctx context.Context) {
 			w.backoff = min(w.backoff*2, 30*time.Second)
 		case <-w.copied:
 			// Say how fresh the copy is, unless the instance is between states.
-			at := w.a.copiedAt(w.id)
+			at := w.a.dbs.get(w.id).copiedAt
 			said := func(r *agentapi.Report) { r.ReplicatedAt = &at }
 
 			switch {

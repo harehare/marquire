@@ -43,7 +43,7 @@ func (a *Agent) compact(ctx context.Context, bin string, op agentapi.Op) agentap
 		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database"}
 	}
 
-	if a.storeEpoch(id) != a.epochOf(id) {
+	if a.storeEpoch(id) != a.dbs.get(id).epoch {
 		return failed("the database is still being rebuilt on agent %s", a.ID)
 	}
 
@@ -51,9 +51,8 @@ func (a *Agent) compact(ctx context.Context, bin string, op agentapi.Op) agentap
 		return failed("mq-db is still running for the database; it has to stop first")
 	}
 
-	a.mu.Lock()
-	replicated, version := a.replicated[id], a.versions[id]
-	a.mu.Unlock()
+	db := a.dbs.get(id)
+	replicated, version := db.replicated, db.version
 
 	note, err := os.ReadFile(marker)
 	if err != nil {
@@ -104,15 +103,8 @@ func (a *Agent) catchUp(ctx context.Context, bin, id, version, storePath string,
 // vacuum runs mq-db vacuum with archiving paused and returns the store's size before. A failed
 // vacuum leaves the store as it was (mq-db replaces the file at the end).
 func (a *Agent) vacuum(ctx context.Context, bin, id, storePath string) (before int64, err error) {
-	a.mu.Lock()
-	a.compacting[id] = true
-	a.mu.Unlock()
-
-	defer func() {
-		a.mu.Lock()
-		delete(a.compacting, id)
-		a.mu.Unlock()
-	}()
+	a.dbs.setCompacting(id, true)
+	defer a.dbs.setCompacting(id, false)
 
 	a.archiveMu.Lock()
 	defer a.archiveMu.Unlock()
@@ -130,14 +122,6 @@ func (a *Agent) vacuum(ctx context.Context, bin, id, storePath string) (before i
 	}
 
 	return before, nil
-}
-
-// isCompacting says a compaction owns the database's log, so nothing else archives it now.
-func (a *Agent) isCompacting(id string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	return a.compacting[id]
 }
 
 // holdsProcess says whether an mq-db this agent started for the database may still be running.

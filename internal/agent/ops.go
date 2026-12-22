@@ -134,7 +134,7 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	if op.Kind == store.InstanceBackup && a.storeEpoch(op.DatabaseID) != a.epochOf(op.DatabaseID) {
+	if op.Kind == store.InstanceBackup && a.storeEpoch(op.DatabaseID) != a.dbs.get(op.DatabaseID).epoch {
 		return failed("the database is still being rebuilt on agent %s", a.ID)
 	}
 
@@ -348,19 +348,13 @@ func (a *Agent) archiveLoop(ctx context.Context) {
 }
 
 func (a *Agent) archiveAll(ctx context.Context) {
-	a.mu.Lock()
-
-	versions := make(map[string]string, len(a.versions))
-	for id, v := range a.versions {
-		versions[id] = v
-	}
-	a.mu.Unlock()
+	versions := a.dbs.versions()
 
 	for id, version := range versions {
 		bin, ok := a.Binaries[version]
 
 		storePath := filepath.Join(a.instDir(id), "store.mq-db")
-		if !ok || !exists(storePath) || a.isCompacting(id) {
+		if !ok || !exists(storePath) || a.dbs.get(id).compacting {
 			continue
 		}
 

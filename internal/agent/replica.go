@@ -61,15 +61,6 @@ func (a *Agent) dropReplica(databaseID string) {
 	}
 }
 
-// copiedAt is the time up to which a database's data is known to be off this host; zero if it
-// is not.
-func (a *Agent) copiedAt(databaseID string) time.Time {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	return a.copied[databaseID]
-}
-
 func (a *Agent) replicaLoop(ctx context.Context) {
 	every := a.ArchiveEvery
 	if every <= 0 {
@@ -90,23 +81,13 @@ func (a *Agent) replicaLoop(ctx context.Context) {
 }
 
 func (a *Agent) replicateAll(ctx context.Context) {
-	a.mu.Lock()
-	wanted := map[string]string{} // database -> mq-db version
-	for id, on := range a.replicated {
-		if on && !a.moving[id] { // the hand-over makes a moving database's copy
-			wanted[id] = a.versions[id]
-		}
-	}
-	a.mu.Unlock()
+	wanted := a.dbs.toReplicate()
 
 	marked, _ := filepath.Glob(filepath.Join(a.Dir, "backups", "*", "replica.remove"))
 	for _, m := range marked {
 		id := filepath.Base(filepath.Dir(m))
-		a.mu.Lock()
-		keep := a.replicated[id] || a.moving[id]
-		a.mu.Unlock()
-
-		if keep { // turned on again before it was removed, or needed for a move
+		// Turned on again before it was removed, or needed for a move.
+		if db := a.dbs.get(id); db.replicated || db.moving {
 			_ = os.Remove(m)
 			continue
 		}
@@ -125,27 +106,34 @@ func (a *Agent) replicateAll(ctx context.Context) {
 
 		err := a.replicate(ctx, id, version, false)
 
-		a.mu.Lock()
 		// Turned off means listed and not replicated. One that is no longer listed has gone to
 		// another agent, which may be reading this very copy.
-		on, listed := a.replicated[id]
-		if w := a.workers[id]; w != nil && err == nil && on {
-			select {
-			case w.copied <- struct{}{}:
-			default:
+		db := a.dbs.get(id)
+		if err == nil && db.replicated {
+			a.tellCopied(id)
+		}
+
+		if err == nil || ctx.Err() == nil {
+			if a.dbs.replicaResult(id, err) {
+				a.Log.Warn("cannot replicate a database; will retry", "database", id, "error", err)
 			}
 		}
-		switch {
-		case err == nil:
-			delete(a.replicaError, id)
-		case ctx.Err() == nil && a.replicaError[id] != err.Error():
-			a.replicaError[id] = err.Error()
-			a.Log.Warn("cannot replicate a database; will retry", "database", id, "error", err)
-		}
-		a.mu.Unlock()
 
-		if listed && !on && !a.isMoving(id) { // turned off while it was being copied
+		if db.listed && !db.replicated && !db.moving { // turned off while it was being copied
 			a.dropReplica(id)
+		}
+	}
+}
+
+// tellCopied wakes the database's worker, if it has one, to report the fresher copy.
+func (a *Agent) tellCopied(databaseID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if w := a.workers[databaseID]; w != nil {
+		select {
+		case w.copied <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -176,19 +164,12 @@ func (a *Agent) removeReplicas(ctx context.Context, databaseID string, dirs []st
 	return nil
 }
 
-func (a *Agent) isMoving(databaseID string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	return a.moving[databaseID]
-}
-
 // replicate brings one database's copy up to date; fresh makes it anew from a new base.
 func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh bool) error {
 	a.replicaMu.Lock()
 	defer a.replicaMu.Unlock()
 
-	if !fresh && a.isCompacting(databaseID) {
+	if !fresh && a.dbs.get(databaseID).compacting {
 		return nil // the compaction makes the copy anew when it is done
 	}
 
@@ -209,7 +190,7 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 
-	epoch := a.epochOf(databaseID)
+	epoch := a.dbs.get(databaseID).epoch
 	if a.storeEpoch(databaseID) != epoch {
 		return nil // a leftover store, not to be copied as this one
 	}
@@ -261,11 +242,7 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 		return err
 	}
 
-	a.mu.Lock()
-	if a.epochs[databaseID] == epoch {
-		a.copied[databaseID] = started
-	}
-	a.mu.Unlock()
+	a.dbs.copied(databaseID, epoch, started)
 
 	// Older bases go only once the newer one is wholly off this host.
 	old := slices.DeleteFunc(a.replicas(databaseID), func(d string) bool { return d == current })

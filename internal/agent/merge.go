@@ -105,15 +105,8 @@ func (a *Agent) merge(ctx context.Context, bin string, op agentapi.Op) agentapi.
 		return failed("mq-db is still running for the branch or its base; both have to stop first")
 	}
 
-	a.mu.Lock()
-	a.compacting[base] = true // nothing archives the base's log while it is written
-	a.mu.Unlock()
-
-	defer func() {
-		a.mu.Lock()
-		delete(a.compacting, base)
-		a.mu.Unlock()
-	}()
+	a.dbs.setCompacting(base, true) // nothing archives the base's log while it is written
+	defer a.dbs.setCompacting(base, false)
 
 	a.archiveMu.Lock()
 	defer a.archiveMu.Unlock()

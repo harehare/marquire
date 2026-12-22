@@ -22,13 +22,6 @@ import (
 
 const setAsideDir = "set-aside"
 
-func (a *Agent) epochOf(databaseID string) int64 {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	return a.epochs[databaseID]
-}
-
 // storeEpoch is the epoch the store on this host belongs to; 0 before any takeover.
 func (a *Agent) storeEpoch(databaseID string) int64 {
 	b, _ := os.ReadFile(filepath.Join(a.instDir(databaseID), "epoch"))
