@@ -7,8 +7,9 @@ import type { AuditEvent, Database, List, Usage } from "../api/types";
 import { useMe } from "../auth/session";
 import { DayChart, LimitNotices, Sparkline } from "../components/charts";
 import { useConfirm } from "../components/dialog";
-import { Badge, CopyButton, LoadError, Loading, PageHead, PageSub, Stat, useTitle } from "../components/ui";
+import { Badge, CopyButton, LoadError, Loading, PageHead, PageSub, Stat, useTitle, BranchBadge } from "../components/ui";
 import { fmt, human, DB_NAME_PATTERN } from "../lib/format";
+import { branchTree, type Listed } from "../lib/branches";
 import { useAction } from "../lib/hooks";
 import { databasePath, orgPath } from "../routes";
 
@@ -142,12 +143,13 @@ export function DatabasesPage() {
     }, `Deleting ${d.name}…`);
   };
 
-  const tile = (d: Database) => {
+  const tile = ({ db: d, source }: Listed) => {
     const m = mine.get(d.id), days = daily[list.indexOf(d)]?.data;
     const facts = m?.document_count == null ? "Size is measured while it runs" : `${m.document_count} document${m.document_count === 1 ? "" : "s"} · ${human(m.size_bytes || 0)}`;
     return (
-      <article className="tile" key={d.id}>
+      <article className={d.branch ? "tile branch" : "tile"} key={d.id}>
         <div className="tile-head"><Link className="tile-name" to={databasePath(me.org.id, d.id)}>{d.name}</Link><Badge state={d.state} /></div>
+        {d.branch && <div><BranchBadge /> <span className="muted">of {source ? <Link to={databasePath(me.org.id, source.id)}>{source.name}</Link> : "another database"}</span></div>}
         <div className="muted">{m?.document_count === 0 ? "No documents yet" : facts}</div>
         {d.serving && <div className="muted" title={SERVING_HINT[d.serving.state]}>{SERVING_LABEL[d.serving.state]}{d.serving.reclaimable_bytes ? ` · ${human(d.serving.reclaimable_bytes)} to reclaim` : ""}</div>}
         {days ? <Sparkline usage={days} /> : null}
@@ -172,7 +174,7 @@ export function DatabasesPage() {
             <Stat label="Queries this month" value={me.org.usage.queries_this_month} of={me.org.limits.max_queries_per_month} />
             <Stat label="Stored, with backups" value={human(me.org.usage.storage_bytes)} of={human(me.org.limits.max_storage_bytes)} />
           </div>
-          <div className="tiles">{list.map(tile)}</div>
+          <div className="tiles">{branchTree(list).map(tile)}</div>
           <div className="pair">
             {usage.data ? <div className="card"><h3>Queries per day, {usage.data.month}</h3><DayChart usage={usage.data} /></div> : null}
             {recent.data ? <ActivityCard events={recent.data} /> : null}

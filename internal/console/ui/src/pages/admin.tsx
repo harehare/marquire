@@ -167,7 +167,7 @@ function LimitsDialog({ org, plan, onClose }: { org: AdminOrg; plan?: Limits; on
         <div className="toolbar end">
           <button type="button" className="secondary" onClick={onClose}>Cancel</button>
           <button type="button" className="secondary" disabled={!overridden(org.limit_overrides)} onClick={() => void save({})}>Use the plan's</button>
-          <button type="submit">Save</button>
+          <button className="primary" type="submit">Save</button>
         </div>
       </form>
     </Modal>

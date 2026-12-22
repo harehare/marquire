@@ -78,8 +78,8 @@ export function MergePanel({ d }: { d: Database }) {
         {asking === ""
           ? <div className="toolbar wrap">
               <button className="primary" type="button" disabled={!can} onClick={() => setAsking("merge")}>Merge into source…</button>
-              <button type="button" disabled={!can} onClick={() => setAsking("reset")}>Reset to source…</button>
-              <button type="button" disabled={!can} onClick={() => setAsking("fork")}>Reset to where it was cut…</button>
+              <button className="secondary" type="button" disabled={!can} onClick={() => setAsking("reset")}>Reset to source…</button>
+              <button className="secondary" type="button" disabled={!can} onClick={() => setAsking("fork")}>Reset to where it was cut…</button>
             </div>
           : <div>
             {d.branch && <Preview source={d.branch.database_id} branch={d.id} verb={asking === "merge" ? "merging" : "resetting"} />}
@@ -87,7 +87,7 @@ export function MergePanel({ d }: { d: Database }) {
               {asking === "merge" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/merge`, undefined, "Merged. The branch is as it was: reset it to take what the source holds now.")}>Stop both and merge</button>}
               {asking === "reset" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/reset`, { to_fork: false }, "The branch is back to its source.")}>Discard {d.name}'s changes</button>}
               {asking === "fork" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/reset`, { to_fork: true }, "The branch is back to where it was cut.")}>Discard {d.name}'s changes</button>}
-              <button type="button" onClick={() => setAsking("")}>Cancel</button>
+              <button className="secondary" type="button" onClick={() => setAsking("")}>Cancel</button>
             </div></div>}
       </div>
     </div>

@@ -130,6 +130,18 @@ describe("console", () => {
   const posts = (suffix: string) => vi.mocked(fetch).mock.calls.filter(([u, i]) => String(u).endsWith(suffix) && i?.method === "POST").map(([, i]) => (i?.body ? JSON.parse(String(i.body)) : null));
   const backups = async () => { await userEvent.click(await screen.findByRole("tab", { name: "Backups" })); };
 
+  it("marks a branch and names its source, in the sidebar and on its page", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const source = dbs.items[0];
+    const branch = { ...source, id: "d9", name: "preview", branch: { database_id: source.id, expire_time: "2027-01-01T00:00:00Z" } };
+    mockApi({ ...plain, "GET /v1/databases": { items: [branch, source] }, "GET /v1/databases/d9": branch });
+    mount("/databases/d9");
+    expect(await screen.findByText(/This is a branch of/)).toBeInTheDocument();
+    const links = await screen.findByRole("navigation", { name: "Main" });
+    await waitFor(() => expect([...links.querySelectorAll(".side-dbs a")].map((a) => a.textContent)).toEqual([source.name, "preview (branch)"]));
+    expect(links.querySelector("a.branch")).toHaveAttribute("title", `preview, a branch of ${source.name}`);
+  });
+
   it("protects a database, and says so once it is", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "PATCH /v1/databases/d1": { id: "op1", state: "pending" } });

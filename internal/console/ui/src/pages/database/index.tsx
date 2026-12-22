@@ -2,9 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, idempotencyKey, request } from "../../api/client";
+import { useDatabases } from "../../api/hooks";
 import type { Database, Usage } from "../../api/types";
 import { useMe } from "../../auth/session";
-import { Badge, CopyButton, LoadError, Loading, PageHead, useTitle } from "../../components/ui";
+import { Badge, CopyButton, LoadError, Loading, PageHead, useTitle, BranchBadge } from "../../components/ui";
 import { DB_NAME_PATTERN, fmt, human } from "../../lib/format";
 import { databasePath, orgPath } from "../../routes";
 import { putDocument } from "../../api/docs";
@@ -189,12 +190,12 @@ function Compact({ d }: { d: Database }) {
         <p className="muted">After deleting a lot, the store stays as big as it was. Compacting rewrites it without the unused space and takes a new backup of the result (it counts against this database's backups).
           {" "}{d.name} is stopped while this runs and answers queries again shortly after; the next query starts it.</p>
         {!sure
-          ? <button type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Compact…</button>
+          ? <button className="secondary" type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Compact…</button>
           : <div className="row">
               <button type="button" className="primary" onClick={async () => {
                 if (await run(() => api("POST", `/databases/${d.id}/compact`, undefined, idempotencyKey()), "Compacting started. The database is stopped until it is done.")) setSure(false);
               }}>Stop {d.name} and compact it</button>
-              <button type="button" onClick={() => setSure(false)}>Cancel</button>
+              <button className="secondary" type="button" onClick={() => setSure(false)}>Cancel</button>
             </div>}
       </div>
     </div>
@@ -214,12 +215,12 @@ function Detach({ d }: { d: Database }) {
         <p className="muted">{d.name} is a branch that reads most of its pages from its source. That is why it was made at once, and why it cannot be backed up or compacted, and why its source cannot be compacted or deleted while it lives.
           {" "}Making it standalone copies those pages into it, gives it a backup, and keeps it: it no longer expires, and counts as a database, not a branch. It is stopped while this runs.</p>
         {!sure
-          ? <button type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Make standalone…</button>
+          ? <button className="secondary" type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Make standalone…</button>
           : <div className="row">
               <button type="button" className="primary" onClick={async () => {
                 if (await run(() => api("POST", `/databases/${d.id}/detach`, undefined, idempotencyKey()), "Started. The branch is stopped until it is done.")) setSure(false);
               }}>Stop {d.name} and make it standalone</button>
-              <button type="button" onClick={() => setSure(false)}>Cancel</button>
+              <button className="secondary" type="button" onClick={() => setSure(false)}>Cancel</button>
             </div>}
       </div>
     </div>
@@ -242,6 +243,7 @@ function DatabaseView({ id }: { id: string }) {
   const [restoring, setRestoring] = useState<string | null>(null);
   const [sampled, setSampled] = useState(false);
   useTitle(db.data?.name ?? "Database");
+  const source = useDatabases().data?.items.find((x) => x.id === db.data?.branch?.database_id);
   // Opening the editor is a sign a query is coming: start the database now, so it is up by the time it is typed.
   const active = db.data?.state === "active";
   useEffect(() => {
@@ -272,7 +274,13 @@ function DatabaseView({ id }: { id: string }) {
 
   return (
     <div>
-      <PageHead title={<span>{d.name} <Badge state={d.state} /></span>} />
+      <PageHead title={<span>{d.name} <Badge state={d.state} />{d.branch && <> <BranchBadge /></>}</span>} />
+      {d.branch && (
+        <div className="notice">
+          This is a branch of <Link to={databasePath(me.org.id, d.branch.database_id)}>{source?.name ?? d.branch.database_id.slice(0, 8) + "…"}</Link>.
+          Changes here do not reach it{d.branch.shares_pages ? " until you merge" : ""}. It is deleted by itself on {fmt(d.branch.expire_time)}.
+        </div>
+      )}
       <div className="card grid meta">
         <div><div className="muted">ID</div><div className="idline"><code>{d.id}</code><CopyButton text={d.id} /></div></div>
         <div title={mine?.measured_time ? "As of " + fmt(mine.measured_time) : "Read from the running database about once a minute"}>
@@ -281,9 +289,6 @@ function DatabaseView({ id }: { id: string }) {
         <div><div className="muted">Documents</div>{String(mine?.document_count ?? "—")}</div>
         <div><div className="muted">mq-db version</div><code>{d.mqdb_version}</code></div>
         <div><div className="muted">Created</div>{fmt(d.create_time)}</div>
-        {d.branch && (
-          <div><div className="muted">Branch of</div><Link to={databasePath(me.org.id, d.branch.database_id)}>{d.branch.database_id.slice(0, 8)}…</Link>, deleted {fmt(d.branch.expire_time)}</div>
-        )}
         {d.restored_from && (
           <div><div className="muted">Restored from</div><code>{d.restored_from.backup_id.slice(0, 8)}…</code> of <Link to={databasePath(me.org.id, d.restored_from.database_id)}>{d.restored_from.database_id.slice(0, 8)}…</Link></div>
         )}

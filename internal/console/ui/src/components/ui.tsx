@@ -7,6 +7,11 @@ export const Badge = ({ state, children }: { state?: string; children?: ReactNod
 export const PageHead = ({ title, children }: { title: ReactNode; children?: ReactNode }) => (
   <div className="page-head"><h1>{title}</h1><div className="page-actions">{children}</div></div>
 );
+export const BranchIcon = () => (
+  <svg className="branch-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1v10M9 1v2c0 3-6 2-6 5" /></svg>
+);
+export const BranchBadge = () => <span className="badge branch"><BranchIcon />branch</span>;
+
 export const PageSub = ({ children }: { children: ReactNode }) => <p className="page-sub">{children}</p>;
 
 export const Loading = () => <p className="muted loading" role="status">Loading…</p>;

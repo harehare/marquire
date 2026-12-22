@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 import { api } from "../api/client";
 import { useDatabases } from "../api/hooks";
 import type { Me } from "../api/types";
 import { useMe, useSession } from "../auth/session";
+import { branchTree } from "../lib/branches";
 import { useAction } from "../lib/hooks";
 import { ADMIN, databasePath, inSettings, locate, NAV, orgPath, routePath, SETTINGS, type Route } from "../routes";
 import { SiteFooter, StatusLink } from "./chrome";
 import { Flash } from "./flash";
-import { cx } from "./ui";
+import { BranchIcon, cx } from "./ui";
 
 // The frame around every signed-in screen: sidebar, top bar, the account menu and the footer.
 export function Shell() {
@@ -82,9 +83,12 @@ function SideNav({ me }: { me: Me }) {
       {item(first)}
       {dbs.length > 0 && (
         <div className="side-dbs">
-          {dbs.map((d) => (
-            <Link key={d.id} to={databasePath(me.org.id, d.id)} aria-current={detail === d.id ? "page" : undefined} title={d.name}>
-              <span className={"dot " + d.state} aria-hidden="true" /><span className="name">{d.name}</span>
+          {branchTree(dbs).map(({ db: d, depth, source }) => (
+            <Link key={d.id} to={databasePath(me.org.id, d.id)} aria-current={detail === d.id ? "page" : undefined}
+              className={d.branch ? "branch" : undefined} style={d.branch ? { "--depth": depth } as CSSProperties : undefined}
+              title={d.branch ? `${d.name}, a branch of ${source?.name ?? "another database"}` : d.name}>
+              {d.branch && <BranchIcon />}<span className={"dot " + d.state} aria-hidden="true" /><span className="name">{d.name}</span>
+              {d.branch && <span className="visually-hidden"> (branch)</span>}
             </Link>
           ))}
         </div>

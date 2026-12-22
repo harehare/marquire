@@ -42,6 +42,11 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .side-nav .side-dbs a{font:13px var(--mono);padding:var(--s1) var(--s3)}
 .side-dbs .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{flex:none;width:6px;height:6px;background:var(--info)}.dot.active{background:var(--ok)}.dot.failed{background:var(--error)}
+/* A branch sits under the database it was made from, one step in for each level. */
+.side-nav .side-dbs a.branch{margin-left:calc(var(--depth) * var(--s4))}
+.branch-icon{flex:none;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.5}
+.badge.branch{display:inline-flex;align-items:center;gap:var(--s1);color:var(--accent);background:var(--accent-dim)}
+.tile.branch{border-left:4px solid var(--accent)}
 .side-title{font:600 12px var(--sans);color:var(--faint);padding:var(--s5) var(--s3) var(--s2)}
 .navtoggle{display:none;background:none;border:1px solid var(--line);color:var(--ink);padding:var(--s1) var(--s3);min-height:32px;font:500 13px var(--sans);cursor:pointer}
 
@@ -82,6 +87,7 @@ th{text-align:left;font:500 12px var(--sans);color:var(--dim);padding:var(--s2) 
 td{padding:var(--s3);border-bottom:1px solid var(--line);vertical-align:middle}tr:last-child td{border-bottom:0}
 td.actions{text-align:right;white-space:nowrap}td.actions>*{margin-left:var(--s2)}
 .card>table{margin:calc(var(--s2) * -1) 0}
+.card>table.gap-top{margin-top:var(--s4)}
 .card:has(table){overflow-x:auto}
 .gap-top{margin-top:var(--s4)}.gap-bottom{margin-bottom:var(--s3)}.flush{margin-top:0}
 .scroll{overflow:auto;max-height:420px}
@@ -272,7 +278,7 @@ a.btn.secondary{background:none;color:var(--accent)}a.btn.secondary:hover{backgr
 
 /* The sections of a database, and the document preview. */
 .page-tabs{margin-top:var(--s5)}.page-tabs button{flex:0 1 auto;padding:var(--s3) var(--s4)}
-.tabpanel h2:first-child{margin-top:0}
+.tabpanel>h2:first-child,.tabpanel>:first-child>h2:first-child{margin-top:0}
 table.docs td{padding:var(--s2) var(--s3)}table.docs td.mono{overflow-wrap:anywhere}table.docs button.link{text-align:left;font:13px var(--mono)}
 .preview{max-height:55vh;overflow:auto;margin:0 0 var(--s4);background:var(--base);border:1px solid var(--line);padding:var(--s4);overflow-wrap:anywhere}
 .preview pre{margin:0 0 var(--s3);white-space:pre-wrap}.preview blockquote{margin:0 0 var(--s3);padding-left:var(--s3);border-left:2px solid var(--line);color:var(--dim);white-space:pre-wrap}
