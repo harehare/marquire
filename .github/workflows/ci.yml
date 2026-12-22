@@ -46,6 +46,10 @@ jobs:
       - name: Console tests
         run: npm test
         working-directory: internal/console/ui
+      - name: TypeScript client tests
+        run: |
+          go build -o "$RUNNER_TEMP/marquire" ./cmd/marquire
+          cd sdk/typescript && npm ci && MARQUIRE_BIN="$RUNNER_TEMP/marquire" npm test
       - name: Python client tests
         run: python3 -m unittest discover -s tests -t .
         working-directory: sdk/python

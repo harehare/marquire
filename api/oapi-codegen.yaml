@@ -1,5 +1,8 @@
 package: gen
 output: api.gen.go
+# The data API is served by the gateway, not by the generated server.
+output-options:
+  exclude-tags: [data]
 generate:
   models: true
   std-http-server: true

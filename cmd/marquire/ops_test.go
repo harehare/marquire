@@ -49,3 +49,23 @@ func TestListingsAndPolicies(t *testing.T) {
 		t.Fatal("locked itself out")
 	}
 }
+
+func TestOrgsAndMaintenance(t *testing.T) {
+	startService(t)
+
+	if out := must(t, maintenanceCmd, "show"); !strings.Contains(out, "any time") {
+		t.Fatalf("show: %q", out)
+	}
+	must(t, maintenanceCmd, "set", "sat,sun", "03:00", "-for", "90m")
+
+	if out := must(t, maintenanceCmd, "show"); !strings.Contains(out, "03:00 UTC for 1h30m0s") {
+		t.Fatalf("show: %q", out)
+	}
+	must(t, maintenanceCmd, "clear")
+
+	must(t, orgCmd, "create", "second-org")
+
+	if out := must(t, orgCmd, "ls"); !strings.Contains(out, "second-org") {
+		t.Fatalf("org ls: %q", out)
+	}
+}

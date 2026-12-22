@@ -36,6 +36,8 @@ user commands:
   token      ls | create | rm
   session    ls | rm <id> | rm-others   (where you are signed in)
   backup     ls <db> | create <db> | restore <db> <backup-id> <new-name> | download <db> <backup-id> | rm <db> <backup-id> | policy <db> [-every 24h -keep 7 | -off]
+  org        ls | create <name>   (the organizations you belong to)
+  maintenance  show | set <days> <HH:MM> [-for 2h] [-auto-compact] | clear   (when scheduled work may run, UTC)
   op         ls [db] | cancel <id>   (what the service is doing to your databases)
   mfa        enable | disable | recovery-codes
   ip-allowlist  show | set <cidr>... | clear   (where the organization's tokens work from)

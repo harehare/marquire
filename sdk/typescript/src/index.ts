@@ -162,6 +162,15 @@ export class MarquireError extends Error {
   }
 }
 
+/** A weekly window in UTC. */
+export interface MaintenanceWindow {
+  days: ("sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat")[];
+  /** HH:MM */
+  start: string;
+  duration_minutes: number;
+  auto_compact?: boolean;
+}
+
 export interface Options {
   baseUrl: string;
   token?: string;
@@ -495,6 +504,34 @@ export class Marquire {
     const { data: op } = await this.request<Operation>("DELETE", `/v1/databases/${id}${opts.purge ? "?purge=true" : ""}`, undefined,
       { "If-Match": headers.get("ETag") ?? "", "Idempotency-Key": newKey() });
     await this.wait(op.id);
+  }
+
+  /** The organizations the caller belongs to. A token works in one of them. */
+  async listOrgs(): Promise<Org[]> {
+    return (await this.request<{ items: Org[] }>("GET", "/v1/orgs?page_size=100")).data.items;
+  }
+
+  /** Makes an organization the caller owns. */
+  async createOrg(name: string): Promise<Org> {
+    return (await this.request<Org>("POST", "/v1/orgs", { name })).data;
+  }
+
+  /** When scheduled work may run; undefined if no window is set, and it then runs at any time. */
+  async getMaintenanceWindow(orgId: string): Promise<MaintenanceWindow | undefined> {
+    try {
+      return (await this.request<MaintenanceWindow>("GET", `/v1/orgs/${orgId}/maintenance-window`)).data;
+    } catch (e) {
+      if (e instanceof MarquireError && e.status === 404) return undefined;
+      throw e;
+    }
+  }
+
+  async setMaintenanceWindow(orgId: string, window: MaintenanceWindow): Promise<void> {
+    await this.request("PUT", `/v1/orgs/${orgId}/maintenance-window`, window);
+  }
+
+  async deleteMaintenanceWindow(orgId: string): Promise<void> {
+    await this.request("DELETE", `/v1/orgs/${orgId}/maintenance-window`);
   }
 
   /** The databases that were deleted and can still be brought back. */

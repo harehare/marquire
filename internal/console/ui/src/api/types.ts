@@ -23,13 +23,15 @@ export interface Me {
 
 export interface TokenResult { token: { id: string }; secret: string }
 
-export type DatabaseState = "creating" | "active" | "deleting" | string;
+export type DatabaseState = "creating" | "active" | "deleting" | string | "deleted";
 export interface Database {
   id: string;
   name: string;
   state: DatabaseState;
   mqdb_version: string;
   create_time: string;
+  delete_time?: string;
+  purge_time?: string;
   restored_from?: { backup_id: string; database_id: string };
   branch?: { database_id: string; expire_time: string; from_time?: string; shares_pages?: boolean };
   config?: { replicated?: boolean; idle_after_s?: number; protected?: boolean };

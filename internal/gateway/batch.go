@@ -40,7 +40,7 @@ type BatchResponse struct {
 
 // sqlBatch runs several SQL statements in one request, in order, on one connection to the
 // database. It saves the round trips through the gateway, which is what dominates a run of small
-// statements. It is not a transaction: mq-db has none, so statements that succeeded before a
+// statements. It is not a transaction (see sqlTransaction): statements that succeeded before a
 // failure stay done. Each statement is a query for the monthly allowance and the usage report,
 // and is run with the key the caller's scopes allow, so a reader's writes are refused by mq-db.
 func (g *Gateway) sqlBatch(w http.ResponseWriter, r *http.Request, orgID ids.OrgID, t target) (failed bool) {

@@ -23,7 +23,7 @@ function mockApi(extra: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
     calls.push(key);
-    const body = routes[key];
+    const body = routes[`${init?.method ?? "GET"} ${url}`] ?? routes[key];
 
     if (body === undefined) return new Response(JSON.stringify({ title: "not found" }), { status: 404 });
     return new Response(JSON.stringify(body), { status: 200 });
@@ -50,6 +50,17 @@ describe("console", () => {
     mount("/databases");
     expect(await screen.findByLabelText("Email")).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toBeInTheDocument();
+  });
+
+  it("restores a deleted database", async () => {
+    const calls = mockApi({
+      "GET /v1/databases?deleted=true&page_size=100": { items: [{ ...dbs.items[0], id: "d9", name: "gone", state: "deleted", purge_time: "2026-01-08T00:00:00Z" }] },
+      "POST /v1/databases/d9/undelete": { ...dbs.items[0], id: "d9", name: "gone" },
+    });
+    sessionStorage.setItem("marquire.token", "s3");
+    mount("/databases");
+    await userEvent.click(await screen.findByRole("button", { name: "restore gone" }));
+    await waitFor(() => expect(calls).toContain("POST /v1/databases/d9/undelete"));
   });
 
   it("signs in and lists databases", async () => {

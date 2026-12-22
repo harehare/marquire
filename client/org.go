@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/url"
 	"strconv"
 )
@@ -156,4 +158,63 @@ func (c *Client) Usage(ctx context.Context, month string) (json.RawMessage, erro
 	_, err := c.do(ctx, "GET", q, nil, nil, &out)
 
 	return out, err
+}
+
+// ListOrgs lists the organizations the caller belongs to. A token works in one of them: sign in
+// with Login and its ID to work in another.
+func (c *Client) ListOrgs(ctx context.Context) ([]Org, error) {
+	var page struct {
+		Items []Org `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/orgs?page_size=100", nil, nil, &page)
+
+	return page.Items, err
+}
+
+// CreateOrg makes an organization the caller owns. Needs a verified email address.
+func (c *Client) CreateOrg(ctx context.Context, name string) (Org, error) {
+	var o Org
+	_, err := c.do(ctx, "POST", "/v1/orgs", map[string]string{"name": name}, nil, &o)
+
+	return o, err
+}
+
+// MaintenanceWindow is when the service may do scheduled work on an organization's databases,
+// weekly, in UTC.
+type MaintenanceWindow struct {
+	Days []string `json:"days"` // sun to sat
+	// Start is HH:MM.
+	Start           string `json:"start"`
+	DurationMinutes int    `json:"duration_minutes"`
+	// AutoCompact lets it compact stopped databases that would shrink enough.
+	AutoCompact bool `json:"auto_compact"`
+}
+
+// GetMaintenanceWindow reads the window; nil if none is set, and work then runs at any time.
+func (c *Client) GetMaintenanceWindow(ctx context.Context, orgID string) (*MaintenanceWindow, error) {
+	var w MaintenanceWindow
+	_, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/maintenance-window", nil, nil, &w)
+
+	var e *Error
+	if errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &w, nil
+}
+
+// SetMaintenanceWindow replaces the window.
+func (c *Client) SetMaintenanceWindow(ctx context.Context, orgID string, w MaintenanceWindow) error {
+	_, err := c.do(ctx, "PUT", "/v1/orgs/"+orgID+"/maintenance-window", w, nil, nil)
+	return err
+}
+
+// DeleteMaintenanceWindow removes it.
+func (c *Client) DeleteMaintenanceWindow(ctx context.Context, orgID string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/orgs/"+orgID+"/maintenance-window", nil, nil, nil)
+	return err
 }

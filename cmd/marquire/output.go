@@ -79,7 +79,7 @@ var asJSON bool
 
 // jsonCommands are the commands --json means something to.
 var jsonCommands = map[string]bool{"db": true, "docs": true, "search": true, "token": true, "session": true, "backup": true, "op": true,
-	"member": true, "invite": true, "webhook": true, "activity": true, "ip-allowlist": true, "whoami": true}
+	"member": true, "invite": true, "webhook": true, "activity": true, "ip-allowlist": true, "org": true, "maintenance": true, "whoami": true}
 
 // takeJSONFlag removes --json from a command's arguments, wherever it is before a "--".
 func takeJSONFlag(cmd string, args []string) []string {

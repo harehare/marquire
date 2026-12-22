@@ -68,6 +68,45 @@ function StartCard() {
   );
 }
 
+// The databases that were deleted and can still be brought back. Nothing is shown without one.
+function RecentlyDeleted() {
+  const me = useMe();
+  const run = useAction();
+  const ask = useConfirm();
+  const q = useQuery({ queryKey: ["databases", "deleted"], queryFn: () => api<List<Database>>("GET", "/databases?deleted=true&page_size=100").catch(() => null) });
+  const list = q.data?.items.filter((d) => d.state === "deleted") ?? [];
+
+  if (!list.length) return null;
+
+  const restore = (d: Database) => run(() => api("POST", `/databases/${d.id}/undelete`, {}), `${d.name} is back`);
+  const purge = async (d: Database) => {
+    if (!(await ask(`Remove ${d.name} for good?`, "Its data and backups are removed now. This cannot be undone.", "Remove for good"))) return;
+    await run(() => api("POST", `/databases/${d.id}/purge`, undefined, idempotencyKey()), `Removing ${d.name}…`);
+  };
+
+  return (
+    <div className="card">
+      <h3>Recently deleted</h3>
+      <p className="muted">They still count against your storage until they are removed.</p>
+      <table>
+        <thead><tr><th>Name</th><th>Removed on</th><th /></tr></thead>
+        <tbody>
+          {list.map((d) => (
+            <tr key={d.id}>
+              <td>{d.name}</td>
+              <td>{d.purge_time ? fmt(d.purge_time) : ""}</td>
+              <td>
+                <button className="small" aria-label={"restore " + d.name} disabled={!me.user.email_verified} onClick={() => void restore(d)}>Restore</button>{" "}
+                <button className="danger small" aria-label={"remove " + d.name + " for good"} disabled={!me.user.email_verified} onClick={() => void purge(d)}>Remove now</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function DatabasesPage() {
   useTitle("Databases");
   const me = useMe();
@@ -96,7 +135,7 @@ export function DatabasesPage() {
   const total = (k: "document_count" | "size_bytes") => list.reduce((n, d) => n + (mine.get(d.id)?.[k] || 0), 0);
 
   const remove = async (d: Database) => {
-    if (!(await ask(`Delete ${d.name}?`, "It stops serving now. Where this service keeps deleted databases, an admin can bring it back for a while (marquire db undelete); after that its data and backups are removed.", "Delete database"))) return;
+    if (!(await ask(`Delete ${d.name}?`, "It stops serving now. Where this service keeps deleted databases, it can be restored from “Recently deleted” for a while; after that its data and backups are removed.", "Delete database"))) return;
     await run(async () => {
       const cur = await request<Database>("GET", "/databases/" + d.id);
       await api("DELETE", "/databases/" + d.id, undefined, { "If-Match": cur.headers.get("ETag") ?? "", ...idempotencyKey() });
@@ -151,6 +190,7 @@ export function DatabasesPage() {
           <CreateForm />
         </div>
       )}
+      <RecentlyDeleted />
     </div>
   );
 }

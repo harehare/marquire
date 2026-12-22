@@ -112,6 +112,10 @@ func main() {
 		err = backupCmd(args)
 	case "usage":
 		err = usageCmd(args)
+	case "org":
+		err = orgCmd(args)
+	case "maintenance":
+		err = maintenanceCmd(args)
 	case "op":
 		err = opCmd(args)
 	case "mfa":

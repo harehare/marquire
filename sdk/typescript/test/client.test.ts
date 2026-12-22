@@ -160,6 +160,12 @@ test("webhooks", async () => {
   assert.equal((await c.testWebhook(org.id, made.webhook.id)).event_type, "webhook.test");
   assert.equal((await c.webhookDeliveries(org.id, made.webhook.id)).length, 1);
   await c.deleteWebhook(org.id, made.webhook.id);
+
+  assert.equal(await c.getMaintenanceWindow(org.id), undefined);
+  await c.setMaintenanceWindow(org.id, { days: ["sun"], start: "03:00", duration_minutes: 60 });
+  assert.equal((await c.getMaintenanceWindow(org.id))?.start, "03:00");
+  await c.deleteMaintenanceWindow(org.id);
+  assert.ok((await c.listOrgs()).some((o) => o.id === org.id));
 });
 
 test("verifyWebhookSignature", async () => {

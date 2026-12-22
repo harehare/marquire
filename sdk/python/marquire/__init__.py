@@ -400,6 +400,46 @@ class Marquire:
     def revoke_token(self, token_id: str) -> None:
         self._request("DELETE", f"/v1/tokens/{token_id}")
 
+    # ---- organizations
+
+    def list_orgs(self) -> list[dict]:
+        return self._request("GET", "/v1/orgs?page_size=100")[0]["items"]
+
+    def create_org(self, name: str) -> dict:
+        return self._request("POST", "/v1/orgs", {"name": name})[0]
+
+    def list_members(self, org_id: str) -> list[dict]:
+        return self._request("GET", f"/v1/orgs/{org_id}/members?page_size=100")[0]["items"]
+
+    def remove_member(self, org_id: str, user_id: str) -> None:
+        self._request("DELETE", f"/v1/orgs/{org_id}/members/{user_id}")
+
+    def invite(self, org_id: str, email: str, role: str = "member") -> dict:
+        """Mails an invitation. role is "member", "admin" or "owner"."""
+        return self._request("POST", f"/v1/orgs/{org_id}/invitations", {"email": email, "role": role})[0]
+
+    def list_invitations(self, org_id: str) -> list[dict]:
+        return self._request("GET", f"/v1/orgs/{org_id}/invitations?page_size=100")[0]["items"]
+
+    def revoke_invitation(self, org_id: str, invitation_id: str) -> None:
+        self._request("DELETE", f"/v1/orgs/{org_id}/invitations/{invitation_id}")
+
+    # ---- webhooks
+
+    def list_webhooks(self, org_id: str) -> list[dict]:
+        return self._request("GET", f"/v1/orgs/{org_id}/webhooks")[0]["items"]
+
+    def create_webhook(self, org_id: str, url: str, events: Iterable[str] = ("*",), description: str = "") -> dict:
+        """Returns {"webhook": ..., "secret": ...}. The signing secret is shown only here."""
+        body = {"url": url, "events": list(events), "description": description}
+        return self._request("POST", f"/v1/orgs/{org_id}/webhooks", body)[0]
+
+    def set_webhook_enabled(self, org_id: str, webhook_id: str, enabled: bool) -> dict:
+        return self._request("PATCH", f"/v1/orgs/{org_id}/webhooks/{webhook_id}", {"enabled": enabled})[0]
+
+    def delete_webhook(self, org_id: str, webhook_id: str) -> None:
+        self._request("DELETE", f"/v1/orgs/{org_id}/webhooks/{webhook_id}")
+
     def usage(self, month: str = "") -> dict:
         """Monthly usage: queries, data, running seconds and cold starts. month is "YYYY-MM"."""
         return self._request("GET", "/v1/usage" + (f"?month={urllib.parse.quote(month)}" if month else ""))[0]

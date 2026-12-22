@@ -322,3 +322,108 @@ func webhookCmd(args []string) error {
 
 	return fmt.Errorf("unknown webhook command %q", args[0])
 }
+
+const orgUsage = "usage: marquire org ls | create <name>"
+
+// orgCmd lists and makes organizations.
+func orgCmd(args []string) error {
+	if len(args) == 0 || (args[0] == "ls" && len(args) != 1) || (args[0] == "create" && len(args) != 2) || (args[0] != "ls" && args[0] != "create") {
+		return errors.New(orgUsage)
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Second)
+	defer cancel()
+
+	if args[0] == "create" {
+		o, err := c.CreateOrg(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		say(o.ID)
+		fprintf(os.Stderr, "to work in it: marquire login -email <you> -org %s\n", o.ID)
+
+		return nil
+	}
+
+	orgs, err := c.ListOrgs(ctx)
+	if err != nil {
+		return err
+	}
+
+	if asJSON {
+		return writeJSON(orgs)
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tID\tPLAN\tROLE")
+
+	for _, o := range orgs {
+		fprintf(w, "%s\t%s\t%s\t%s\n", o.Name, o.ID, o.Plan, o.Role)
+	}
+
+	return w.Flush()
+}
+
+const windowUsage = "usage: marquire maintenance show | set <days> <HH:MM> [-for 2h] [-auto-compact] | clear"
+
+// maintenanceCmd manages when scheduled work may run, in UTC.
+func maintenanceCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New(windowUsage)
+	}
+
+	fs := newFlags("maintenance")
+	length := fs.Duration("for", 2*time.Hour, "how long the window is open (15m to 24h)")
+	compact := fs.Bool("auto-compact", false, "compact stopped databases that would shrink enough")
+
+	if err := fs.Parse(reorder(args[1:], "for")); err != nil {
+		return errors.New(windowUsage)
+	}
+
+	if (args[0] == "set" && fs.NArg() != 2) || (args[0] != "set" && fs.NArg() != 0) || (args[0] != "set" && args[0] != "show" && args[0] != "clear") {
+		return errors.New(windowUsage)
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Second)
+	defer cancel()
+
+	id, err := orgID(ctx, c)
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "set":
+		return c.SetMaintenanceWindow(ctx, id, client.MaintenanceWindow{Days: strings.Split(fs.Arg(0), ","), Start: fs.Arg(1),
+			DurationMinutes: int(length.Minutes()), AutoCompact: *compact})
+	case "clear":
+		return c.DeleteMaintenanceWindow(ctx, id)
+	}
+
+	w, err := c.GetMaintenanceWindow(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if asJSON {
+		return writeJSON(w)
+	}
+
+	if w == nil {
+		say("none: scheduled work runs at any time")
+		return nil
+	}
+	printf("%s from %s UTC for %s, auto-compact %v\n", strings.Join(w.Days, ","), w.Start, time.Duration(w.DurationMinutes)*time.Minute, w.AutoCompact)
+
+	return nil
+}
