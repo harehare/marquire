@@ -86,11 +86,7 @@ type Agent struct {
 	workers map[string]*worker
 	wg      sync.WaitGroup
 
-	// claimMu guards owned: the databases this agent owns or is claiming. It is filled from
-	// the data directory the first time it is needed, since a restarted agent owns what is there.
-	claimMu sync.Mutex
-	owned   map[string]bool
-
+	claims    claims
 	dbs       *databases
 	replicaMu sync.Mutex      // one copy at a time
 	checked   map[string]bool // unlisted directories already asked about; guarded by mu
@@ -98,13 +94,11 @@ type Agent struct {
 	archiveMu sync.Mutex
 	// remoteMu keeps copying, fetching and deleting a backup apart. It is taken before archiveMu.
 	remoteMu sync.Mutex
-	unsent   map[string]string // last copy failure per directory, so a steady one is logged once
 	syncNow  chan struct{}
-	warned   map[string]string // last archive problem per directory, so a steady one is logged once
+	// The last failures to copy a backup off this host and to archive a log, by directory.
+	copyFailures, archiveFailures failures
 
-	opMu   sync.Mutex
-	opBusy map[string]bool // ops being run now, by id
-	opSem  chan struct{}   // limits how many run at once
+	ops *opRunner
 
 	dataTransport http.RoundTripper
 }
@@ -172,7 +166,7 @@ func New(c Config) *Agent {
 
 	c.Data = absData(c.Data)
 
-	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, dbs: newDatabases(), checked: map[string]bool{}, warned: map[string]string{}, unsent: map[string]string{}, syncNow: make(chan struct{}, 1), opBusy: map[string]bool{}, opSem: make(chan struct{}, 2)}
+	a := &Agent{Config: c, dataTransport: newDataTransport(c.Data), workers: map[string]*worker{}, dbs: newDatabases(), checked: map[string]bool{}, syncNow: make(chan struct{}, 1), ops: newOpRunner()}
 	if cp, ok := a.Control.(*agentapi.Client); ok {
 		cp.Capacity = a.capacity
 	}
@@ -355,40 +349,4 @@ func (a *Agent) measureEvery() time.Duration {
 	}
 
 	return a.MeasureEvery
-}
-
-// reserve says whether the agent may take database id: it already owns it, or it has room. A
-// true answer counts id as owned until release.
-func (a *Agent) reserve(id string) bool {
-	a.claimMu.Lock()
-	defer a.claimMu.Unlock()
-
-	if a.owned == nil {
-		a.owned = map[string]bool{}
-		if es, err := os.ReadDir(a.Dir); err == nil {
-			for _, e := range es {
-				if e.IsDir() && e.Name() != "backups" && e.Name() != setAsideDir {
-					a.owned[e.Name()] = true
-				}
-			}
-		}
-	}
-
-	if a.owned[id] {
-		return true
-	}
-
-	if a.MaxDatabases > 0 && len(a.owned) >= a.MaxDatabases {
-		return false
-	}
-	a.owned[id] = true
-
-	return true
-}
-
-// release forgets a database the agent does not own: it was refused, or it was deleted.
-func (a *Agent) release(id string) {
-	a.claimMu.Lock()
-	defer a.claimMu.Unlock()
-	delete(a.owned, id)
 }

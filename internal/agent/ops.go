@@ -47,23 +47,18 @@ func (a *Agent) runOps(ctx context.Context, ops []agentapi.Op) {
 		// One asked for again is new work, even while the last try is still being wound up.
 		key := op.ID + "@" + strconv.FormatInt(op.Asked, 10)
 
-		a.opMu.Lock()
-		busy := a.opBusy[key]
-		a.opBusy[key] = true
-		a.opMu.Unlock()
-
-		if busy {
+		if !a.ops.start(key) {
 			continue
 		}
 
 		a.wg.Add(1)
 		go func() {
 			defer a.wg.Done()
-			defer func() { a.opMu.Lock(); delete(a.opBusy, key); a.opMu.Unlock() }()
+			defer a.ops.done(key)
 
 			select {
-			case a.opSem <- struct{}{}:
-				defer func() { <-a.opSem }()
+			case a.ops.slots <- struct{}{}:
+				defer func() { <-a.ops.slots }()
 			case <-ctx.Done():
 				return
 			}
@@ -386,9 +381,8 @@ func (a *Agent) archive(ctx context.Context, bin, storePath, dir string) {
 	out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{dir}}, bin, filepath.Dir(storePath), "wal", "archive", "--db", storePath, "--to", dir)
 	switch {
 	case err == nil:
-		delete(a.warned, dir)
-	case a.warned[dir] != out:
-		a.warned[dir] = out
+		a.archiveFailures.clear(dir)
+	case a.archiveFailures.news(dir, out):
 		a.Log.Warn("cannot archive the write-ahead log", "backup", dir, "error", out)
 	}
 }

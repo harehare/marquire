@@ -72,15 +72,12 @@ func (a *Agent) syncAll(ctx context.Context) {
 			continue
 		}
 		err := a.syncBackup(ctx, filepath.Base(filepath.Dir(dir)), filepath.Base(dir))
-		a.remoteMu.Lock()
 		switch {
 		case err == nil:
-			delete(a.unsent, dir)
-		case ctx.Err() == nil && a.unsent[dir] != err.Error():
-			a.unsent[dir] = err.Error()
+			a.copyFailures.clear(dir)
+		case ctx.Err() == nil && a.copyFailures.news(dir, err.Error()):
 			a.Log.Warn("cannot copy a backup off this host; will retry", "backup", dir, "error", err)
 		}
-		a.remoteMu.Unlock()
 	}
 }
 

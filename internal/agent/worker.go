@@ -201,7 +201,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 			w.log().Error("cannot remove data", "error", err)
 			return later(5 * time.Second), false
 		}
-		w.a.release(w.id)
+		w.a.claims.release(w.id)
 
 		if !w.report(ctx, in, store.PhaseAbsent, "", "") {
 			w.unsent, w.resend = nil, nil // the retry here also ends the worker
@@ -212,7 +212,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 	}
 
 	if !w.claimed {
-		if !w.a.reserve(w.id) {
+		if !w.a.claims.reserve(w.id, w.a.Dir, w.a.MaxDatabases) {
 			w.log().Info("at capacity, leaving it for another agent", "max_databases", w.a.MaxDatabases)
 			return later(10 * time.Second), false
 		}
@@ -221,12 +221,12 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		case err == nil:
 			w.claimed = true
 		case errors.Is(err, agentapi.ErrConflict), errors.Is(err, agentapi.ErrGone):
-			w.a.release(w.id)
+			w.a.claims.release(w.id)
 			w.log().Info("not ours", "reason", err)
 
 			return nil, true
 		default:
-			w.a.release(w.id)
+			w.a.claims.release(w.id)
 			return later(2 * time.Second), false
 		}
 	}

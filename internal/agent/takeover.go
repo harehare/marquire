@@ -81,7 +81,7 @@ func (a *Agent) forget(ctx context.Context, databaseID string) {
 		a.Log.Error("cannot set data aside", "database", databaseID, "error", err)
 		return
 	}
-	a.release(databaseID)
+	a.claims.release(databaseID)
 }
 
 // rebuild makes sure this host's store is the one of the database's current epoch, making it
