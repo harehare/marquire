@@ -21,27 +21,27 @@ func TestPruneDropsWhatCanNoLongerBeUsed(t *testing.T) {
 	}
 	g.release("db1")
 
-	if len(g.inflight) != 0 {
-		t.Errorf("inflight keeps idle databases: %v", g.inflight)
+	if len(g.inflight.perDB) != 0 {
+		t.Errorf("inflight keeps idle databases: %v", g.inflight.perDB)
 	}
 
 	if _, err := g.key("sealed1"); err != nil {
 		t.Fatal(err)
 	}
-	g.touched["db1"] = now
+	g.touched.due("db1", now)
 	g.mem.putDB("org", store.Database{ID: "db1"}, now)
 	g.mem.putInst(store.Instance{DatabaseID: "db1"}, now)
 
 	g.prune()
 
-	if len(g.touched) != 1 || len(g.keys) != 1 || len(g.mem.dbs) != 1 || len(g.mem.insts) != 1 {
-		t.Fatalf("pruned fresh entries: touched=%d keys=%d dbs=%d insts=%d", len(g.touched), len(g.keys), len(g.mem.dbs), len(g.mem.insts))
+	if len(g.touched.last) != 1 || len(g.keys.m) != 1 || len(g.mem.dbs) != 1 || len(g.mem.insts) != 1 {
+		t.Fatalf("pruned fresh entries: touched=%d keys=%d dbs=%d insts=%d", len(g.touched.last), len(g.keys.m), len(g.mem.dbs), len(g.mem.insts))
 	}
 
 	now = now.Add(g.StaleFor)
 	g.prune()
 
-	if len(g.touched)+len(g.keys)+len(g.mem.dbs)+len(g.mem.insts) != 0 {
-		t.Errorf("stale entries remain: touched=%d keys=%d dbs=%d insts=%d", len(g.touched), len(g.keys), len(g.mem.dbs), len(g.mem.insts))
+	if len(g.touched.last)+len(g.keys.m)+len(g.mem.dbs)+len(g.mem.insts) != 0 {
+		t.Errorf("stale entries remain: touched=%d keys=%d dbs=%d insts=%d", len(g.touched.last), len(g.keys.m), len(g.mem.dbs), len(g.mem.insts))
 	}
 }

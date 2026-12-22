@@ -88,18 +88,10 @@ type Gateway struct {
 	disks    diskWatch
 	meter    *meter
 	breakers breakers
-	total    int
 	proxy    *httputil.ReverseProxy
-	mu       sync.Mutex
-	keys     map[string]cachedKey // by sealed value
-	touched  map[ids.DatabaseID]time.Time
-	inflight map[ids.DatabaseID]int
-	maxBody  int64
-}
-
-type cachedKey struct {
-	plain string
-	used  time.Time
+	keys     keyCache
+	touched  activity
+	inflight inflight
 }
 
 // touchEvery is how often, at most, a database's activity is written to the store.
@@ -169,7 +161,6 @@ func (g *Gateway) init() {
 		g.shares = newOrgShares()
 		g.meter = newMeter()
 		g.storage = newStorageMeter()
-		g.keys, g.touched, g.inflight = map[string]cachedKey{}, map[ids.DatabaseID]time.Time{}, map[ids.DatabaseID]int{}
 		g.proxy = &httputil.ReverseProxy{
 			Rewrite: func(*httputil.ProxyRequest) {}, // set per request; see serve
 			Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, ResponseHeaderTimeout: g.UpstreamTimeout, MaxIdleConnsPerHost: g.MaxInflightPerDB, IdleConnTimeout: 30 * time.Second,
@@ -644,16 +635,7 @@ func (g *Gateway) begin(id ids.DatabaseID) bool {
 }
 
 func (g *Gateway) beginWithoutTouch(id ids.DatabaseID) bool {
-	g.mu.Lock()
-	if g.inflight[id] >= g.MaxInflightPerDB || g.total >= g.MaxInflight {
-		g.mu.Unlock()
-		return false
-	}
-	g.inflight[id]++
-	g.total++
-	g.mu.Unlock()
-
-	return true
+	return g.inflight.acquire(id, g.MaxInflightPerDB, g.MaxInflight)
 }
 
 func (g *Gateway) end(id ids.DatabaseID) {
@@ -661,35 +643,15 @@ func (g *Gateway) end(id ids.DatabaseID) {
 	g.touch(id)
 }
 
-func (g *Gateway) release(id ids.DatabaseID) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	g.total--
-	if g.inflight[id]--; g.inflight[id] <= 0 {
-		delete(g.inflight, id)
-	}
-}
+func (g *Gateway) release(id ids.DatabaseID) { g.inflight.release(id) }
 
 // prune drops cache entries that can no longer make a difference, so that the gateway does not
 // keep something for every database and every rotated key it has ever seen.
 func (g *Gateway) prune() {
 	now := g.Now()
 
-	g.mu.Lock()
-	for id, at := range g.touched {
-		if now.Sub(at) >= touchEvery {
-			delete(g.touched, id)
-		}
-	}
-
-	for sealed, k := range g.keys {
-		if now.Sub(k.used) >= g.StaleFor {
-			delete(g.keys, sealed)
-		}
-	}
-	g.mu.Unlock()
-
+	g.touched.prune(now)
+	g.keys.prune(now, g.StaleFor)
 	g.mem.prune(now, g.StaleFor)
 	g.pruneShares(now)
 }
@@ -697,15 +659,9 @@ func (g *Gateway) prune() {
 // touch records activity, at most every two seconds per database, to spare the store.
 func (g *Gateway) touch(id ids.DatabaseID) {
 	now := g.Now()
-	g.mu.Lock()
-
-	last := g.touched[id]
-	if now.Sub(last) < touchEvery {
-		g.mu.Unlock()
+	if !g.touched.due(id, now) {
 		return
 	}
-	g.touched[id] = now
-	g.mu.Unlock()
 
 	if err := g.Store.TouchInstance(context.Background(), id, now); err != nil {
 		g.Log.Warn("gateway: touch", "database", id, "error", err)
@@ -714,24 +670,15 @@ func (g *Gateway) touch(id ids.DatabaseID) {
 
 func (g *Gateway) key(sealed string) (string, error) {
 	now := g.Now()
-	g.mu.Lock()
-	c, ok := g.keys[sealed]
-	if ok {
-		g.keys[sealed] = cachedKey{c.plain, now}
-	}
-	g.mu.Unlock()
-
-	if ok {
-		return c.plain, nil
+	if plain, ok := g.keys.get(sealed, now); ok {
+		return plain, nil
 	}
 
 	plain, err := g.Unseal(sealed)
 	if err != nil {
 		return "", err
 	}
-	g.mu.Lock()
-	g.keys[sealed] = cachedKey{plain, now}
-	g.mu.Unlock()
+	g.keys.put(sealed, plain, now)
 
 	return plain, nil
 }
@@ -872,11 +819,7 @@ func (g *Gateway) ReapOnce(ctx context.Context) int {
 	}
 
 	for _, in := range idle {
-		g.mu.Lock()
-		busy := g.inflight[in.DatabaseID] > 0
-		g.mu.Unlock()
-
-		if busy {
+		if g.inflight.busy(in.DatabaseID) {
 			continue
 		}
 
