@@ -442,7 +442,7 @@ func (s *Server) UpdateAdminUser(ctx context.Context, req gen.UpdateAdminUserReq
 		}
 		user.Suspended = req.Body.Suspended
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, action, "users/"+u.ID, u.Email)
+		return s.audit(ctx, tx, p.OrgID, p.UserID, action, "users/"+u.ID, "")
 	})
 	if err != nil {
 		return nil, err

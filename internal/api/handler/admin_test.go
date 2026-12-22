@@ -353,6 +353,13 @@ func TestAdminSuspendsAUser(t *testing.T) {
 	if r := e.do("GET", "/me", session, nil); r.Status != 200 {
 		t.Fatalf("after the suspension is lifted: %d %s", r.Status, r.Body)
 	}
+	// Both changes are recorded against the user's id, without their address.
+	for _, action := range []string{"user.suspend", "user.resume"} {
+		log := e.do("GET", "/orgs/"+string(boss.OrgID)+"/audit-log?action="+action, boss.Token, nil)
+		if body := string(log.Body); !strings.Contains(body, "users/"+cust.ID) || strings.Contains(body, cust.Email) {
+			t.Fatalf("the %s entry: %s", action, body)
+		}
+	}
 }
 
 func TestAdminUserLookupsAreLimited(t *testing.T) {

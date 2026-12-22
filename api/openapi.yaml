@@ -1736,7 +1736,7 @@ components:
       properties:
         seq: {type: integer, format: int64, description: 'Position in the hash-chained log'}
         time: {type: string, format: date-time}
-        actor: {type: string, description: 'A user id, or system'}
+        actor: {type: string, description: 'A user id; system for the service itself, operator for a command run on the server, anonymous for a failed sign-in'}
         action: {type: string, example: token.create}
         target: {type: string, example: 'tokens/0192f3b0-7c1e-7a4b-9d3e-5f6a7b8c9d0e'}
         detail: {type: string, description: 'A short note; never a secret'}
