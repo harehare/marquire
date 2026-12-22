@@ -210,3 +210,72 @@ func TestAuditLogTamperingIsDetected(t *testing.T) {
 		t.Fatal("a deleted entry went unnoticed")
 	}
 }
+
+func TestAReportSignalsOnlyWhatWaitersCanSee(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlstore.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now()
+	id := ids.NewDatabaseID()
+	if err := s.PutInstance(ctx, store.Instance{DatabaseID: id, OrgID: ids.NewOrgID(), MqdbVersion: "1", Generation: 1, DataKey: "k", Run: store.RunRunning, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ClaimInstance(ctx, id, "a1"); err != nil {
+		t.Fatal(err)
+	}
+
+	signals := func(r store.InstanceReport) bool {
+		t.Helper()
+		changed := s.Changed()
+		now = now.Add(time.Second)
+
+		if err := s.ReportInstance(ctx, id, "a1", r, now); err != nil {
+			t.Fatal(err)
+		}
+
+		select {
+		case <-changed:
+			return true
+		default:
+			return false
+		}
+	}
+
+	running := store.InstanceReport{ObservedGeneration: 1, Phase: store.PhaseRunning, Addr: "h:1"}
+	if !signals(running) {
+		t.Error("a new phase did not signal")
+	}
+
+	if signals(running) {
+		t.Error("the same report signalled again")
+	}
+
+	if got, err := s.GetInstance(ctx, id); err != nil || got.ReportedAt == nil || !got.ReportedAt.Equal(now.Truncate(time.Microsecond)) {
+		t.Errorf("a repeated report must still be recorded: %v %v", got.ReportedAt, err)
+	}
+
+	first, later := now, now.Add(time.Minute)
+	running.ReplicatedAt = &first
+	if !signals(running) {
+		t.Error("the first copy did not signal")
+	}
+
+	running.ReplicatedAt = &later
+	if signals(running) {
+		t.Error("a fresher copy signalled")
+	}
+
+	running.Message = "cannot move"
+	if !signals(running) {
+		t.Error("a new message did not signal")
+	}
+
+	if err := s.ReportInstance(ctx, id, "a2", running, now); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("another agent's report: %v", err)
+	}
+}

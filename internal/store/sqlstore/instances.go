@@ -161,10 +161,21 @@ func (s *Store) moved(res sql.Result, err error) error {
 }
 
 func (s *Store) ReportInstance(ctx context.Context, id ids.DatabaseID, agentID string, r store.InstanceReport, at time.Time) error {
+	// Waiters are signalled only when what they look at differs. Every agent is woken by a
+	// signal, and most reports only say that nothing has changed.
 	res, err := s.execChange(ctx, `UPDATE instances SET observed_generation = ?, observed_key_epoch = ?, phase = ?, addr = ?, message = ?, reported_at = ?
-		WHERE database_id = ? AND agent_id = ? AND epoch = ?`, r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message, micros(at), id, agentID, r.Epoch)
+		WHERE database_id = ? AND agent_id = ? AND epoch = ? AND (observed_generation <> ? OR observed_key_epoch <> ? OR phase <> ? OR addr <> ? OR message <> ?)`,
+		r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message, micros(at), id, agentID, r.Epoch,
+		r.ObservedGeneration, r.ObservedKeyEpoch, r.Phase, r.Addr, r.Message)
 	if err != nil {
 		return err
+	}
+
+	if n, _ := res.RowsAffected(); n == 0 {
+		res, err = s.exec(ctx, `UPDATE instances SET reported_at = ? WHERE database_id = ? AND agent_id = ? AND epoch = ?`, micros(at), id, agentID, r.Epoch)
+		if err != nil {
+			return err
+		}
 	}
 
 	if n, _ := res.RowsAffected(); n > 0 {
@@ -180,7 +191,7 @@ func (s *Store) ReportInstance(ctx context.Context, id ids.DatabaseID, agentID s
 		}
 
 		if err == nil && r.ReplicatedAt != nil {
-			_, err = s.exec(ctx, `UPDATE instances SET replicated_at = ?, replica_epoch = epoch WHERE database_id = ?`, micros(*r.ReplicatedAt), id)
+			err = s.replicatedAt(ctx, id, *r.ReplicatedAt)
 		}
 
 		return err
@@ -191,6 +202,22 @@ func (s *Store) ReportInstance(ctx context.Context, id ids.DatabaseID, agentID s
 	}
 
 	return store.ErrConflict
+}
+
+// replicatedAt records how fresh the copy of a database is. The first copy of an epoch changes
+// the work list, so it is signalled; a fresher one of the same epoch does not.
+func (s *Store) replicatedAt(ctx context.Context, id ids.DatabaseID, at time.Time) error {
+	res, err := s.execChange(ctx, `UPDATE instances SET replicated_at = ?, replica_epoch = epoch WHERE database_id = ? AND (replicated_at IS NULL OR replica_epoch <> epoch)`, micros(at), id)
+	if err != nil {
+		return err
+	}
+
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	_, err = s.exec(ctx, `UPDATE instances SET replicated_at = ? WHERE database_id = ?`, micros(at), id)
+
+	return err
 }
 
 func (s *Store) ListOrgInstances(ctx context.Context, orgID ids.OrgID) ([]store.Instance, error) {
