@@ -23,6 +23,8 @@ type worker struct {
 	a  *Agent
 	id string
 	in chan agentapi.Instance
+	// sent is what was last put into in; guarded by Agent.mu.
+	sent agentapi.Instance
 
 	claimed bool
 	cur     agentapi.Instance // the desired state last taken from in; it outlives a restart
@@ -32,6 +34,10 @@ type worker struct {
 	backoff time.Duration
 	copied  chan struct{} // the database was copied off the host again
 	moveErr string        // why a move asked for has not happened, told with each report
+	// unsent is the latest report if it did not arrive; resend is when to try it again.
+	unsent         *agentapi.Report
+	resend         <-chan time.Time
+	reportFailures int
 }
 
 func newWorker(a *Agent, id string) *worker {
@@ -130,6 +136,10 @@ func (w *worker) loop(ctx context.Context) {
 					w.report(ctx, w.cur, store.PhaseRunning, w.proc.addr, "", size)
 				}
 			}
+		case <-w.resend:
+			if w.unsent != nil {
+				w.send(ctx, *w.unsent)
+			}
 		case <-retry:
 			var done bool
 			if retry, done = w.converge(ctx, w.cur); done {
@@ -148,12 +158,29 @@ func (w *worker) report(ctx context.Context, in agentapi.Instance, phase store.I
 		f(&rep)
 	}
 
+	return w.send(ctx, rep)
+}
+
+// send delivers rep. One that does not arrive is sent again until a newer one replaces it: an
+// unchanged work list brings no other report.
+func (w *worker) send(ctx context.Context, rep agentapi.Report) bool {
+	w.unsent, w.resend = nil, nil
+
 	err := w.a.Control.Report(ctx, w.id, rep)
-	if err != nil && ctx.Err() == nil {
-		w.log().Warn("report failed", "phase", phase, "error", err)
+	if err == nil {
+		w.reportFailures = 0
+		return true
 	}
 
-	return err == nil
+	// A refusal is an answer: the instance is gone, or no longer this agent's.
+	if ctx.Err() != nil || errors.Is(err, agentapi.ErrConflict) || errors.Is(err, agentapi.ErrGone) {
+		return false
+	}
+	w.log().Warn("report failed", "phase", rep.Phase, "error", err)
+	w.reportFailures++
+	w.unsent, w.resend = &rep, time.After(w.a.ControlWait(w.reportFailures))
+
+	return false
 }
 
 // converge makes reality match in. It returns a retry channel when it should be tried again
@@ -164,6 +191,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		trace.WithAttributes(attribute.String("instance.run", string(in.Run))))
 	defer span.End()
 	later := func(d time.Duration) <-chan time.Time { return time.After(d) }
+	w.unsent, w.resend = nil, nil // what is true now replaces what could not be told
 
 	if in.Run == store.RunAbsent {
 		w.stop()
@@ -176,6 +204,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		w.a.release(w.id)
 
 		if !w.report(ctx, in, store.PhaseAbsent, "", "") {
+			w.unsent, w.resend = nil, nil // the retry here also ends the worker
 			return later(5 * time.Second), false
 		}
 
@@ -273,9 +302,10 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 			// Not a reason to restart: the process is given its new limits where it runs.
 			if err := w.proc.group.Update(limitsOf(in)); err != nil {
 				w.log().Warn("cannot change the limits of a database", "error", err)
+				retry = later(time.Minute)
 			}
 			w.report(ctx, in, store.PhaseRunning, w.proc.addr, "") // same spec: only the generation moved
-			return nil, false
+			return retry, false
 		}
 	}
 	w.stop()

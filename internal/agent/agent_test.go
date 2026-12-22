@@ -60,6 +60,9 @@ type rig struct {
 	agent *agent.Agent
 	// down makes the control plane answer 503, as if it were failing.
 	down atomic.Bool
+	// loseReports makes that many of the next reports fail; reports counts those that arrive, by path.
+	loseReports atomic.Int32
+	reports     sync.Map
 	// max is the agent's MaxDatabases.
 	max int
 	// measureEvery is the agent's MeasureEvery; zero is 50ms.
@@ -85,6 +88,14 @@ func newRig(t *testing.T, id string, bins map[string]string) *rig {
 		if r.down.Load() {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
+		}
+		if strings.HasSuffix(q.URL.Path, "/report") {
+			if r.loseReports.Add(-1) >= 0 {
+				http.Error(w, "lost", http.StatusInternalServerError)
+				return
+			}
+			n, _ := r.reports.LoadOrStore(q.URL.Path, new(atomic.Int32))
+			n.(*atomic.Int32).Add(1)
 		}
 		h.ServeHTTP(w, q)
 	}))
@@ -788,4 +799,46 @@ func TestAMoveThatCannotCopyKeepsServing(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.until(string(in.DatabaseID), "called off", func(in store.Instance) bool { return in.Message == "" && in.Phase == store.PhaseRunning })
+}
+
+func (r *rig) reportsFor(id string) int32 {
+	n, ok := r.reports.Load("/agent/v1/instances/" + id + "/report")
+	if !ok {
+		return 0
+	}
+
+	return n.(*atomic.Int32).Load()
+}
+
+// quiet starts the agent again without size readings, which are reports of their own.
+func (r *rig) quiet(id string) {
+	r.shutdown()
+	r.measureEvery = -1
+	r.start(id, bins(r.t))
+}
+
+func TestAChangeToOneDatabaseDoesNotMakeTheOthersReport(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	r.quiet("a1")
+	first := r.put("running", 1, store.DatabaseConfig{})
+	r.until(string(first.DatabaseID), "running", phase(store.PhaseRunning))
+	before := r.reportsFor(string(first.DatabaseID))
+
+	for range 3 {
+		other := r.put("running", 1, store.DatabaseConfig{})
+		r.until(string(other.DatabaseID), "running", phase(store.PhaseRunning))
+	}
+
+	if got := r.reportsFor(string(first.DatabaseID)); got != before {
+		t.Fatalf("an unchanged database reported %d more times", got-before)
+	}
+}
+
+func TestALostReportIsSentAgain(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	r.quiet("a1")
+	r.loseReports.Store(3) // starting, running, and running sent again
+	in := r.put("running", 1, store.DatabaseConfig{})
+
+	r.until(string(in.DatabaseID), "running", phase(store.PhaseRunning))
 }

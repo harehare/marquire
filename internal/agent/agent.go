@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -303,7 +304,12 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 				a.mu.Unlock()
 			}()
 		}
-		w.set(it)
+		// Only what differs: converging again would report again, for every database at each
+		// change to any one of them, and would cut short the wait before a retry.
+		if !reflect.DeepEqual(w.sent, it) {
+			w.set(it)
+			w.sent = it
+		}
 	}
 	// An instance the control plane no longer lists is not ours to run; keep its data.
 	for id, w := range a.workers {
@@ -312,7 +318,8 @@ func (a *Agent) sync(ctx context.Context, items []agentapi.Instance) {
 			delete(a.replicated, id)
 			delete(a.moving, id)
 			delete(a.copied, id)
-			w.set(agentapi.Instance{ID: id, Run: "forgotten"})
+			w.sent = agentapi.Instance{ID: id, Run: "forgotten"}
+			w.set(w.sent)
 		}
 	}
 	// Nor is one left on disk from before this agent started.
