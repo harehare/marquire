@@ -1,0 +1,363 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/harehare/marquire/client"
+)
+
+func queryCmd(args []string) error {
+	fs := newFlags("query")
+
+	file := fs.String("f", "", "read the query from a file (- for stdin)")
+	if err := fs.Parse(reorder(args, "f")); err != nil {
+		return err
+	}
+
+	rest := fs.Args()
+	if len(rest) < 1 || (*file == "" && len(rest) != 2) {
+		return errors.New(`usage: marquire query <db> "<query>" | marquire query <db> -f <file>`)
+	}
+	q := ""
+
+	switch {
+	case *file == "-":
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		q = string(b)
+	case *file != "":
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		q = string(b)
+	default:
+		q = rest[1]
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, rest[0])
+	if err != nil {
+		return err
+	}
+
+	out, err := c.SQL(ctx, d.ID, q)
+	if err != nil {
+		return err
+	}
+	printJSON(out)
+
+	return nil
+}
+
+// maxDocBytes mirrors the console: the gateway refuses request bodies over 1 MiB, JSON escaping included.
+const maxDocBytes = 900 * 1024
+
+func uploadCmd(args []string) error {
+	flags := newFlags("upload")
+	prefix := flags.String("prefix", "", "prepend this to every document path")
+
+	dry := flags.Bool("n", false, "list what would be uploaded without uploading")
+	if err := flags.Parse(reorder(args, "prefix")); err != nil {
+		return err
+	}
+
+	rest := flags.Args()
+	if len(rest) < 2 {
+		return errors.New("usage: marquire upload [-prefix p/] [-n] <db> <dir|file>...")
+	}
+	type item struct{ file, doc string }
+	var items []item
+
+	for _, root := range rest[1:] {
+		info, err := os.Stat(root)
+		if err != nil {
+			return err
+		}
+
+		if !info.IsDir() {
+			items = append(items, item{root, *prefix + filepath.Base(root)})
+			continue
+		}
+
+		err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			if d.IsDir() {
+				if p != root && strings.HasPrefix(d.Name(), ".") {
+					return filepath.SkipDir
+				}
+
+				return nil
+			}
+
+			if ext := strings.ToLower(filepath.Ext(p)); ext != ".md" && ext != ".markdown" {
+				return nil
+			}
+			// A link could point at any file of this computer, such as a key, under a name ending in .md.
+			if !d.Type().IsRegular() {
+				fprintf(os.Stderr, "%s: not a regular file (symbolic links are not followed)\n", p)
+				return nil
+			}
+			rel, _ := filepath.Rel(root, p)
+			items = append(items, item{p, *prefix + filepath.ToSlash(rel)})
+
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	if len(items) == 0 {
+		return errors.New("no Markdown files found")
+	}
+
+	if *dry {
+		for _, it := range items {
+			say(it.doc)
+		}
+
+		return nil
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, rest[0])
+	if err != nil {
+		return err
+	}
+	// Files are sent in batches, each one request, instead of one request per document.
+	i, tooBig := 0, 0
+	next := func() (client.File, bool, error) {
+		for i < len(items) {
+			it := items[i]
+			i++
+
+			b, err := os.ReadFile(it.file)
+			if err != nil {
+				return client.File{}, false, err
+			}
+
+			if len(b) > maxDocBytes {
+				tooBig++
+				fprintf(os.Stderr, "%s: %d bytes is over the %d byte limit\n", it.doc, len(b), maxDocBytes)
+				continue
+			}
+
+			return client.File{Path: it.doc, Content: b}, true, nil
+		}
+
+		return client.File{}, false, nil
+	}
+
+	res, err := c.ImportFilesBatched(ctx, d.ID, next, func(done int) { fprintf(os.Stderr, "%d/%d\r", done+tooBig, len(items)) })
+	if err != nil {
+		return err
+	}
+
+	return report(res, tooBig)
+}
+
+// report prints what an import did, and fails if any file did not make it.
+func report(res client.ImportResult, alsoSkipped int) error {
+	printf("imported %d documents\n", res.Imported)
+
+	for _, x := range res.Skipped {
+		fprintf(os.Stderr, "skipped %s: %s\n", x.Path, x.Reason)
+	}
+
+	for _, x := range res.Failed {
+		fprintf(os.Stderr, "failed %s: %s\n", x.Path, x.Reason)
+	}
+
+	if res.Truncated {
+		fmt.Fprintln(os.Stderr, "stopped at the service's limit (5000 files or 128 MiB unpacked): import the rest separately")
+	}
+
+	if n := res.SkippedCount + res.FailedCount + alsoSkipped; n > 0 || res.Truncated {
+		return fmt.Errorf("%d files were not imported", n)
+	}
+
+	return nil
+}
+
+func importCmd(args []string) error {
+	fs := newFlags("import")
+	strip := fs.Int("strip", 0, "drop this many leading directories from every path (a GitHub archive wraps everything in one)")
+
+	prefix := fs.String("prefix", "", "put this in front of every document path")
+	if err := fs.Parse(reorder(args, "strip", "prefix")); err != nil {
+		return err
+	}
+
+	if fs.NArg() != 2 {
+		return errors.New("usage: marquire import [-strip n] [-prefix p/] <db> <archive.zip|archive.tar.gz>")
+	}
+
+	f, err := os.Open(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	if info, err := f.Stat(); err == nil && info.Size() > 32<<20 {
+		return fmt.Errorf("%s is %d MiB; the limit is 32 MiB: split it, or use `marquire upload` on the unpacked folder", fs.Arg(1), info.Size()>>20)
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	res, err := c.Import(ctx, d.ID, f, client.ImportOptions{Strip: *strip, Prefix: *prefix})
+	if err != nil {
+		return err
+	}
+
+	return report(res, 0)
+}
+
+func rmDocCmd(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: marquire rm-doc <db> <path>")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, args[0])
+	if err != nil {
+		return err
+	}
+
+	return c.DeleteDocument(ctx, d.ID, args[1])
+}
+
+func docsCmd(args []string) error {
+	fs := newFlags("docs")
+	n := fs.Int("n", 100, "at most this many documents (up to 1000)")
+
+	after := fs.String("after", "", "only paths after this one, to page through")
+	if err := fs.Parse(reorder(args, "n", "after")); err != nil {
+		return err
+	}
+
+	if fs.NArg() < 1 || fs.NArg() > 2 {
+		return errors.New("usage: marquire docs <db> [prefix] [-n 100] [-after path]")
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	prefix := ""
+	if fs.NArg() == 2 {
+		prefix = fs.Arg(1)
+	}
+
+	docs, err := c.ListDocuments(ctx, d.ID, prefix, *after, *n)
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PATH\tTITLE\tTAGS")
+
+	for _, x := range docs {
+		fprintf(w, "%s\t%s\t%s\n", x.Path, x.Title, x.Tags)
+	}
+
+	return w.Flush()
+}
+
+func searchCmd(args []string) error {
+	fs := newFlags("search")
+
+	n := fs.Int("n", 20, "at most this many matches (up to 1000)")
+	if err := fs.Parse(reorder(args, "n")); err != nil {
+		return err
+	}
+
+	if fs.NArg() != 2 {
+		return errors.New(`usage: marquire search <db> "words" [-n 20]`)
+	}
+
+	c, err := api()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(2 * time.Minute)
+	defer cancel()
+
+	d, err := c.FindDatabase(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	hits, err := c.Search(ctx, d.ID, fs.Arg(1), *n)
+	if err != nil {
+		return err
+	}
+
+	for _, h := range hits {
+		text := strings.Join(strings.Fields(h.Content), " ")
+		if r := []rune(text); len(r) > 100 {
+			text = string(r[:100]) + "…"
+		}
+		printf("%s  [%s]  %s\n", h.Path, h.BlockType, text)
+	}
+
+	if len(hits) == 0 {
+		fmt.Fprintln(os.Stderr, "no matches")
+	}
+
+	return nil
+}
