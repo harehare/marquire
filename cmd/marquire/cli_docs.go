@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,13 +20,17 @@ func queryCmd(args []string) error {
 	fs := newFlags("query")
 
 	file := fs.String("f", "", "read the query from a file (- for stdin)")
-	if err := fs.Parse(reorder(args, "f")); err != nil {
+	var params listFlag
+	fs.Var(&params, "p", "a value for $1, $2, ... in order; repeat it. Read as JSON where it is a number, true, false or null, else as text")
+	tx := fs.Bool("tx", false, "run the file or argument as a JSON array of statements that take effect together or not at all")
+
+	if err := fs.Parse(reorder(args, "f", "p")); err != nil {
 		return err
 	}
 
 	rest := fs.Args()
-	if len(rest) < 1 || (*file == "" && len(rest) != 2) {
-		return errors.New(`usage: marquire query <db> "<query>" | marquire query <db> -f <file>`)
+	if len(rest) < 1 || (*file == "" && len(rest) != 2) || (*tx && len(params) > 0) {
+		return errors.New(`usage: marquire query <db> "<query>" [-p value]... | -f <file> | -tx '["INSERT ...", {"query": "...", "params": []}]'`)
 	}
 	q := ""
 
@@ -58,13 +64,76 @@ func queryCmd(args []string) error {
 		return err
 	}
 
-	out, err := c.SQL(ctx, d.ID, q)
+	out, err := runQuery(ctx, c, d.ID, q, params, *tx)
 	if err != nil {
 		return err
 	}
 	printJSON(out)
 
 	return nil
+}
+
+// listFlag is a flag that may be given several times.
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, " ") }
+
+func (l *listFlag) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
+func runQuery(ctx context.Context, c *client.Client, dbID, q string, params []string, tx bool) (json.RawMessage, error) {
+	if tx {
+		var raw []json.RawMessage
+		if err := json.Unmarshal([]byte(q), &raw); err != nil {
+			return nil, fmt.Errorf("-tx takes a JSON array of statements: %w", err)
+		}
+		stmts := make([]client.Statement, len(raw))
+
+		for i, r := range raw {
+			if json.Unmarshal(r, &stmts[i].Query) == nil {
+				continue
+			}
+
+			if err := json.Unmarshal(r, &stmts[i]); err != nil {
+				return nil, fmt.Errorf("-tx: statement %d is neither text nor {\"query\", \"params\"}: %w", i+1, err)
+			}
+		}
+
+		return c.Transaction(ctx, dbID, stmts...)
+	}
+
+	if len(params) == 0 {
+		return c.SQL(ctx, dbID, q)
+	}
+	values := make([]any, len(params))
+
+	for i, p := range params {
+		values[i] = paramValue(p)
+	}
+
+	return c.SQLParams(ctx, dbID, q, values...)
+}
+
+// paramValue is a -p as the value it names: a JSON number, boolean or null as such, and anything
+// else as text. A number keeps its digits, however many.
+func paramValue(s string) any {
+	var v any
+
+	d := json.NewDecoder(strings.NewReader(s))
+	d.UseNumber()
+
+	if d.Decode(&v) != nil || d.InputOffset() != int64(len(s)) {
+		return s
+	}
+
+	switch v.(type) {
+	case json.Number, bool, nil:
+		return v
+	}
+
+	return s
 }
 
 // maxDocBytes mirrors the console: the gateway refuses request bodies over 1 MiB, JSON escaping included.
@@ -307,6 +376,9 @@ func docsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	if asJSON {
+		return writeJSON(docs)
+	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "PATH\tTITLE\tTAGS")
 
@@ -345,6 +417,10 @@ func searchCmd(args []string) error {
 	hits, err := c.Search(ctx, d.ID, fs.Arg(1), *n)
 	if err != nil {
 		return err
+	}
+
+	if asJSON {
+		return writeJSON(hits)
 	}
 
 	for _, h := range hits {

@@ -13,28 +13,29 @@ import (
 
 // dbCommands are what follows `marquire db`. Each gets the arguments from its own name on.
 var dbCommands = map[string]func(context.Context, *client.Client, []string) error{
-	"ls":        dbLs,
-	"create":    dbCreate,
-	"protect":   dbProtect,
-	"unprotect": dbProtect,
-	"branch":    dbBranch,
-	"merge":     dbMerge,
-	"reset":     dbReset,
-	"compact":   dbCompact,
-	"detach":    dbDetach,
-	"wake":      dbWake,
-	"diff":      dbDiff,
-	"insights":  dbInsights,
-	"metrics":   dbMetrics,
-	"rm":        dbRm,
-	"deleted":   dbDeleted,
-	"undelete":  dbUndelete,
-	"purge":     dbPurge,
+	"ls":         dbLs,
+	"create":     dbCreate,
+	"protect":    dbProtect,
+	"unprotect":  dbProtect,
+	"branch":     dbBranch,
+	"merge":      dbMerge,
+	"reset":      dbReset,
+	"compact":    dbCompact,
+	"detach":     dbDetach,
+	"wake":       dbWake,
+	"diff":       dbDiff,
+	"insights":   dbInsights,
+	"metrics":    dbMetrics,
+	"rm":         dbRm,
+	"deleted":    dbDeleted,
+	"undelete":   dbUndelete,
+	"purge":      dbPurge,
+	"rotate-key": dbRotateKey,
 }
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>")
 	}
 
 	c, err := api()
@@ -58,6 +59,9 @@ func dbLs(ctx context.Context, c *client.Client, args []string) error {
 	dbs, err := c.ListDatabases(ctx)
 	if err != nil {
 		return err
+	}
+	if asJSON {
+		return writeJSON(dbs)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tID\tSTATE\tCREATED\tBRANCH OF")
@@ -196,6 +200,9 @@ func dbDeleted(ctx context.Context, c *client.Client, args []string) error {
 	list, err := c.ListDeletedDatabases(ctx)
 	if err != nil {
 		return err
+	}
+	if asJSON {
+		return writeJSON(list)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tNAME\tREMOVED AT")

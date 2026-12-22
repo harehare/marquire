@@ -26,8 +26,8 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rm <db>
-  query      run SQL (or -mq) against a database: marquire query <db> "SELECT ..."
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>
+  query      run SQL against a database: marquire query <db> "SELECT ... WHERE x = $1" [-p value]... | -f <file> | -tx '[...]'
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
   docs       list documents: marquire docs <db> [prefix] [-n 100]
@@ -35,7 +35,10 @@ user commands:
   rm-doc     delete a document: marquire rm-doc <db> <path>
   token      ls | create | rm
   session    ls | rm <id> | rm-others   (where you are signed in)
-  backup     ls <db> | create <db> | restore <db> <backup-id> <new-name>
+  backup     ls <db> | create <db> | restore <db> <backup-id> <new-name> | download <db> <backup-id> | rm <db> <backup-id> | policy <db> [-every 24h -keep 7 | -off]
+  op         ls [db] | cancel <id>   (what the service is doing to your databases)
+  mfa        enable | disable | recovery-codes
+  ip-allowlist  show | set <cidr>... | clear   (where the organization's tokens work from)
   usage      show this month's usage
   activity   the organization's audit log, newest first: marquire activity [-action token.] [-n 50]
   webhook    ls | create <url> [-events a,b] | test <id> | log <id> | pause <id> | resume <id> | rm <id>
@@ -43,6 +46,8 @@ user commands:
   sso        show | set <issuer> -client-id <id> | require | unrequire | unlink | rm   (the organization's own OpenID Connect provider)
   member     ls | rm <user-id>
   invite     create <email> [-role member|admin|owner] | ls | rm <id> | accept <token>
+
+Lists print as JSON with --json.
 
 <db> is a database name or ID.`
 

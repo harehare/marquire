@@ -134,6 +134,10 @@ func dbDiff(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 
+	if asJSON {
+		return writeJSON(d)
+	}
+
 	for _, x := range d.Added {
 		printf("+ %s (%d blocks)\n", x.Path, x.BlocksAfter)
 	}

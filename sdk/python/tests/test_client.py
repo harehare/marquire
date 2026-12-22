@@ -1,3 +1,4 @@
+import io
 import json
 import threading
 import unittest
@@ -249,6 +250,27 @@ class ClientTest(unittest.TestCase):
             {"required": True},
             {"required": False},
         ])
+
+    def test_reading_documents_quotes_what_it_is_given(self):
+        Fake.script = {("POST", "/v1/databases/d/sql"): [(200, [], {})]}
+        self.c.list_documents("d", "a_'%", after="b'", limit=5000)
+        self.c.search("d", "it's")
+        listing, search = (call[2]["query"] for call in Fake.calls)
+        self.assertIn("LIKE 'a\\_''\\%%' ESCAPE '\\' AND path > 'b''' ORDER BY path LIMIT 1000", listing)
+        self.assertIn("match(b.content, 'it''s')", search)
+
+    def test_tokens_and_backups(self):
+        Fake.script = {
+            ("POST", "/v1/tokens"): [(201, {"token": {"id": "t"}, "secret": "s"}, {})],
+            ("POST", "/v1/backups/b/export"): [(202, {"state": "pending"}, {})],
+            ("GET", "/v1/backups/b/export"): [(200, {"state": "ready"}, {})],
+            ("GET", "/v1/backups/b/download"): [(200, {"archive": 1}, {})],
+        }
+        self.assertEqual(self.c.create_token("ci", ["db:read"], allowed_cidrs=["10.0.0.0/8"])["secret"], "s")
+        self.assertEqual(Fake.calls[0][2], {"name": "ci", "scopes": ["db:read"], "allowed_cidrs": ["10.0.0.0/8"]})
+        out = io.BytesIO()
+        self.assertEqual(self.c.download_backup("b", out), len(out.getvalue()))
+        self.assertEqual(json.loads(out.getvalue()), {"archive": 1})
 
 
 class URLTest(unittest.TestCase):

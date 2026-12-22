@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,5 +42,30 @@ func TestSavedTokenStaysWithItsService(t *testing.T) {
 
 	if got := loadConfig().Token; got != "given" {
 		t.Errorf("token = %q", got)
+	}
+}
+
+func TestJSONOutput(t *testing.T) {
+	args := []string{"ls", "--json"}
+	if got := takeJSONFlag("db", args); !asJSON || len(got) != 1 || got[0] != "ls" {
+		t.Fatalf("args = %v, asJSON = %v", got, asJSON)
+	}
+	asJSON = false
+
+	if got := takeJSONFlag("query", args); asJSON || len(got) != 2 {
+		t.Fatalf("query: %v", got)
+	}
+
+	if got := escapeControls("\"a\u009b\u202e\"\n"); got != "\"a\\u009b\\u202e\"\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParamValue(t *testing.T) {
+	for in, want := range map[string]any{"1": json.Number("1"), "12345678901234567890": json.Number("12345678901234567890"),
+		"true": true, "null": nil, "a b": "a b", "1 2": "1 2", `"x"`: `"x"`, "[1]": "[1]", "": "", "007": "007"} {
+		if got := paramValue(in); got != want {
+			t.Errorf("paramValue(%q) = %#v, want %#v", in, got, want)
+		}
 	}
 }

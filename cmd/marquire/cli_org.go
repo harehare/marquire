@@ -67,6 +67,9 @@ func memberCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		if asJSON {
+			return writeJSON(ms)
+		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "EMAIL\tROLE\tUSER ID\tJOINED")
 
@@ -143,6 +146,9 @@ func inviteCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		if asJSON {
+			return writeJSON(is)
+		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "EMAIL\tROLE\tID\tEXPIRES")
 
@@ -188,6 +194,9 @@ func activityCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	if asJSON {
+		return writeJSON(evs)
+	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "TIME\tACTION\tACTOR\tTARGET\tDETAIL")
 
@@ -228,6 +237,9 @@ func webhookCmd(args []string) error {
 		ws, err := c.ListWebhooks(ctx, org)
 		if err != nil {
 			return err
+		}
+		if asJSON {
+			return writeJSON(ws)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "ID\tENABLED\tEVENTS\tURL")
@@ -279,6 +291,9 @@ func webhookCmd(args []string) error {
 		ds, err := c.WebhookDeliveries(ctx, org, id)
 		if err != nil {
 			return err
+		}
+		if asJSON {
+			return writeJSON(ds)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "TIME\tEVENT\tSTATE\tTRIES\tSTATUS\tERROR")

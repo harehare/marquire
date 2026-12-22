@@ -71,5 +71,63 @@ func printJSON(raw json.RawMessage) {
 		return
 	}
 	b, _ := json.MarshalIndent(v, "", "  ")
-	fmt.Println(cleanLines(string(b)))
+	fmt.Println(escapeControls(string(b)))
+}
+
+// asJSON is set by --json: what a command would list in a table is printed as JSON instead.
+var asJSON bool
+
+// jsonCommands are the commands --json means something to.
+var jsonCommands = map[string]bool{"db": true, "docs": true, "search": true, "token": true, "session": true, "backup": true, "op": true,
+	"member": true, "invite": true, "webhook": true, "activity": true, "ip-allowlist": true, "whoami": true}
+
+// takeJSONFlag removes --json from a command's arguments, wherever it is before a "--".
+func takeJSONFlag(cmd string, args []string) []string {
+	if !jsonCommands[cmd] {
+		return args
+	}
+
+	for i, a := range args {
+		if a == "--" {
+			break
+		}
+
+		if a == "--json" {
+			asJSON = true
+			return append(args[:i:i], args[i+1:]...)
+		}
+	}
+
+	return args
+}
+
+// writeJSON prints v. An empty list is [], not null.
+func writeJSON(v any) error {
+	if r := reflect.ValueOf(v); r.Kind() == reflect.Slice && r.IsNil() {
+		v = []any{}
+	}
+
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(escapeControls(string(b)))
+
+	return nil
+}
+
+// escapeControls writes the control characters a JSON encoder leaves as they are as \u escapes,
+// which means the same to a program and nothing to a terminal. The newlines of the layout stay.
+func escapeControls(s string) string {
+	var b strings.Builder
+
+	for _, r := range s {
+		if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+
+	return b.String()
 }

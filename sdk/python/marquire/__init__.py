@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Iterable, Optional
+from typing import IO, Any, Iterable, Optional
 
 __all__ = ["Marquire", "MarquireError"]
 
@@ -83,7 +83,9 @@ class Marquire:
             h["Authorization"] = "Bearer " + self.token
         data = None
 
-        if body is not None:
+        if isinstance(body, bytes):  # sent as it is; the caller says what it is
+            data = body
+        elif body is not None:
             data = json.dumps(body).encode()
             h["Content-Type"] = "application/json"
         h.update(headers or {})
@@ -317,6 +319,87 @@ class Marquire:
     def delete_document(self, db_id: str, path: str) -> None:
         self._data("DELETE", f"/v1/databases/{db_id}/documents?path={urllib.parse.quote(path)}")
 
+    # ---- reading documents
+
+    def list_documents(self, db_id: str, prefix: str = "", *, after: str = "", limit: int = 100) -> list[dict]:
+        """Documents whose path starts with prefix, ordered by path: {"path", "title", "tags"}. At most
+        1000 at once; pass the last path as after for the next ones."""
+        like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        q = f"SELECT path, title, tags FROM documents WHERE path LIKE {_quote(like)} ESCAPE '\\'"
+        if after:
+            q += f" AND path > {_quote(after)}"
+        return self.sql(db_id, q + f" ORDER BY path LIMIT {_clamp(limit)}")
+
+    def search(self, db_id: str, query: str, *, limit: int = 20) -> list[dict]:
+        """Blocks that match a full-text query: {"path", "block_type", "content"}. At most 1000."""
+        return self.sql(db_id, "SELECT d.path AS path, b.block_type AS block_type, b.content AS content "
+                        "FROM blocks b JOIN documents d ON d.id = b.document_id "
+                        f"WHERE match(b.content, {_quote(query)}) ORDER BY d.path, b.pre LIMIT {_clamp(limit)}")
+
+    def import_archive(self, db_id: str, archive: bytes, *, prefix: str = "", strip: int = 0) -> dict:
+        """Puts the Markdown files of a .zip or .tar.gz into the database. The answer says how many
+        were imported, skipped and failed; "truncated" means the archive was over the service's limit."""
+        query = urllib.parse.urlencode({k: v for k, v in (("prefix", prefix), ("strip", strip)) if v})
+        path = f"/v1/databases/{db_id}/import" + ("?" + query if query else "")
+        return self._request("POST", path, archive, {"Content-Type": "application/gzip"})[0]
+
+    # ---- backups
+
+    def list_backups(self, db_id: str) -> list[dict]:
+        """The latest 100 backups of a database."""
+        return self._request("GET", f"/v1/databases/{db_id}/backups?page_size=100")[0]["items"]
+
+    def create_backup(self, db_id: str) -> None:
+        """Takes a backup and waits for it."""
+        self.wait(self._request("POST", f"/v1/databases/{db_id}/backups", None, {"Idempotency-Key": _key()})[0]["id"])
+
+    def delete_backup(self, backup_id: str) -> None:
+        self._request("DELETE", f"/v1/backups/{backup_id}")
+
+    def download_backup(self, backup_id: str, out: IO[bytes]) -> int:
+        """Asks for a copy of the backup, waits for it and writes it to out: a gzipped tar that
+        mq-db restore reads. Returns the bytes written."""
+        export = self._request("POST", f"/v1/backups/{backup_id}/export")[0]
+        deadline = time.monotonic() + self.timeout
+        while export["state"] == "pending":
+            if time.monotonic() > deadline:
+                raise MarquireError(504, "timed out waiting for the export", backup_id)
+            time.sleep(self.poll_interval)
+            export = self._request("GET", f"/v1/backups/{backup_id}/export")[0]
+        if export["state"] == "failed":
+            raise MarquireError(409, "export failed", export.get("message") or "")
+
+        req = urllib.request.Request(f"{self.base_url}/v1/backups/{backup_id}/download",
+                                     headers={"Authorization": "Bearer " + self.token})
+        written = 0
+        try:
+            with _opener.open(req, timeout=self.request_timeout) as resp:
+                while chunk := resp.read(1 << 20):
+                    written += out.write(chunk)
+        except urllib.error.HTTPError as e:
+            raise _problem(e) from None
+        return written
+
+    # ---- tokens
+
+    def list_tokens(self) -> list[dict]:
+        return self._request("GET", "/v1/tokens?page_size=100")[0]["items"]
+
+    def create_token(self, name: str, scopes: Iterable[str], *, expires_in_days: int = 0,
+                     database_ids: Optional[Iterable[str]] = None, allowed_cidrs: Optional[Iterable[str]] = None) -> dict:
+        """Returns {"token": ..., "secret": ...}. The secret is shown only here."""
+        body: dict[str, Any] = {"name": name, "scopes": list(scopes)}
+        if expires_in_days:
+            body["expires_in_days"] = expires_in_days
+        if database_ids:
+            body["database_ids"] = list(database_ids)
+        if allowed_cidrs:
+            body["allowed_cidrs"] = list(allowed_cidrs)
+        return self._request("POST", "/v1/tokens", body)[0]
+
+    def revoke_token(self, token_id: str) -> None:
+        self._request("DELETE", f"/v1/tokens/{token_id}")
+
     def usage(self, month: str = "") -> dict:
         """Monthly usage: queries, data, running seconds and cold starts. month is "YYYY-MM"."""
         return self._request("GET", "/v1/usage" + (f"?month={urllib.parse.quote(month)}" if month else ""))[0]
@@ -349,6 +432,14 @@ class Marquire:
     def unlink_sso(self, org_id: str) -> None:
         """Unlinks the caller's account from the organization's provider."""
         self._data("DELETE", f"/v1/sso/{org_id}/link")
+
+
+def _quote(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+def _clamp(limit: int) -> int:
+    return max(1, min(int(limit), 1000))
 
 
 def _key() -> str:

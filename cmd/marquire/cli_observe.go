@@ -34,6 +34,9 @@ func dbInsights(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 
+	if asJSON {
+		return writeJSON(items)
+	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "QUERIES\tERRORS\tTOTAL\tAVG\tMAX\tSTATEMENT")
 
@@ -68,6 +71,9 @@ func dbMetrics(ctx context.Context, c *client.Client, args []string) error {
 		return nil
 	}
 
+	if asJSON {
+		return writeJSON(m)
+	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "TIME\tCPU\tMEMORY\tSTORE\tDOCUMENTS")
 

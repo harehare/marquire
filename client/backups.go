@@ -120,3 +120,33 @@ func (c *Client) DownloadBackup(ctx context.Context, backupID string, w io.Write
 
 	return io.Copy(w, res.Body)
 }
+
+// DeleteBackup removes a backup.
+func (c *Client) DeleteBackup(ctx context.Context, backupID string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/backups/"+backupID, nil, nil, nil)
+
+	return err
+}
+
+// BackupPolicy is when a database is backed up by itself.
+type BackupPolicy struct {
+	Enabled         bool  `json:"enabled"`
+	IntervalSeconds int64 `json:"interval_seconds"`
+	// Retain is how many scheduled backups are kept.
+	Retain int `json:"retain"`
+}
+
+// GetBackupPolicy reads the policy; a database without one has it disabled.
+func (c *Client) GetBackupPolicy(ctx context.Context, dbID string) (BackupPolicy, error) {
+	var p BackupPolicy
+	_, err := c.do(ctx, "GET", "/v1/databases/"+dbID+"/backup-policy", nil, nil, &p)
+
+	return p, err
+}
+
+// SetBackupPolicy replaces the policy.
+func (c *Client) SetBackupPolicy(ctx context.Context, dbID string, p BackupPolicy) error {
+	_, err := c.do(ctx, "PUT", "/v1/databases/"+dbID+"/backup-policy", p, nil, nil)
+
+	return err
+}

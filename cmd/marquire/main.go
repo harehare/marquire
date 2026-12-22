@@ -62,6 +62,7 @@ func main() {
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		cmd, args = args[0], args[1:]
 	}
+	args = takeJSONFlag(cmd, args)
 	var err error
 
 	switch cmd {
@@ -111,6 +112,12 @@ func main() {
 		err = backupCmd(args)
 	case "usage":
 		err = usageCmd(args)
+	case "op":
+		err = opCmd(args)
+	case "mfa":
+		err = mfaCmd(args)
+	case "ip-allowlist":
+		err = allowlistCmd(args)
 	case "webhook":
 		err = webhookCmd(args)
 	case "activity":

@@ -94,6 +94,10 @@ func whoami() error {
 	if err != nil {
 		return err
 	}
+
+	if asJSON {
+		return writeJSON(me)
+	}
 	printf("%s  org %s (%s, %s)  mfa=%v\n", me.User.Email, me.Org.Name, me.Org.Plan, me.Role, me.MFAEnabled)
 
 	return nil
@@ -117,6 +121,9 @@ func tokenCmd(args []string) error {
 		ts, err := c.ListTokens(ctx)
 		if err != nil {
 			return err
+		}
+		if asJSON {
+			return writeJSON(ts)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "NAME\tID\tPREFIX\tSCOPES\tEXPIRES\tFROM")
@@ -202,6 +209,9 @@ func sessionCmd(args []string) error {
 		ss, err := c.ListSessions(ctx)
 		if err != nil {
 			return err
+		}
+		if asJSON {
+			return writeJSON(ss)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "ID\tCLIENT\tADDRESS\tSIGNED IN\tLAST USED\t")

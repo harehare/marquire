@@ -1,16 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
 	"time"
+
+	"github.com/harehare/marquire/client"
 )
 
 func backupCmd(args []string) error {
 	if len(args) < 2 {
-		return errors.New("usage: marquire backup ls <db> | create <db> | restore <db> <backup-id> <new-name> | download <db> <backup-id> [-o file.tar.gz]")
+		return errors.New("usage: marquire backup ls <db> | create <db> | restore <db> <backup-id> <new-name> | download <db> <backup-id> [-o file.tar.gz] | rm <db> <backup-id> | policy <db> [-every 24h -keep 7 | -off]")
 	}
 
 	c, err := api()
@@ -32,6 +35,9 @@ func backupCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		if asJSON {
+			return writeJSON(bs)
+		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "ID\tKIND\tSTATE\tBYTES\tCREATED")
 
@@ -42,6 +48,14 @@ func backupCmd(args []string) error {
 		return w.Flush()
 	case "create":
 		return c.CreateBackup(ctx, d.ID)
+	case "rm":
+		if len(args) != 3 {
+			return errors.New("usage: marquire backup rm <db> <backup-id>")
+		}
+
+		return c.DeleteBackup(ctx, args[2])
+	case "policy":
+		return backupPolicy(ctx, c, d.ID, args[2:])
 	case "download":
 		fs := newFlags("backup download")
 
@@ -93,4 +107,40 @@ func backupCmd(args []string) error {
 	}
 
 	return fmt.Errorf("unknown backup command %q", args[0])
+}
+
+// backupPolicy shows when a database is backed up by itself, or changes it.
+func backupPolicy(ctx context.Context, c *client.Client, dbID string, args []string) error {
+	fs := newFlags("backup policy")
+	every := fs.Duration("every", 0, "back up this often (1h to 720h)")
+	keep := fs.Int("keep", 0, "how many scheduled backups to keep")
+	off := fs.Bool("off", false, "stop backing up by itself")
+
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || (*every > 0) != (*keep > 0) || (*off && *every > 0) {
+		return errors.New("usage: marquire backup policy <db> [-every 24h -keep 7 | -off]")
+	}
+
+	p, err := c.GetBackupPolicy(ctx, dbID)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case *off:
+		p.Enabled = false
+		// A policy never set has no interval or count, which the service does not take.
+		p.IntervalSeconds, p.Retain = max(p.IntervalSeconds, 3600), max(p.Retain, 1)
+
+		return c.SetBackupPolicy(ctx, dbID, p)
+	case *every > 0:
+		return c.SetBackupPolicy(ctx, dbID, client.BackupPolicy{Enabled: true, IntervalSeconds: int64(every.Seconds()), Retain: *keep})
+	}
+
+	if !p.Enabled {
+		say("off")
+		return nil
+	}
+	printf("every %s, keeping %d\n", time.Duration(p.IntervalSeconds)*time.Second, p.Retain)
+
+	return nil
 }

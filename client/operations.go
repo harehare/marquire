@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -63,4 +65,27 @@ func (c *Client) Wait(ctx context.Context, opID string) error {
 // (503), or the service had no room for it (429). Neither ran it.
 func retryable(status int) bool {
 	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
+}
+
+// ListOperations lists the organization's latest operations, newest first. A database ID that
+// is not "" narrows them to that database.
+func (c *Client) ListOperations(ctx context.Context, dbID string, limit int) ([]Operation, error) {
+	q := url.Values{"page_size": {strconv.Itoa(min(max(limit, 1), 200))}}
+	if dbID != "" {
+		q.Set("target", "databases/"+dbID)
+	}
+
+	var page struct {
+		Items []Operation `json:"items"`
+	}
+	_, err := c.do(ctx, "GET", "/v1/operations?"+q.Encode(), nil, nil, &page)
+
+	return page.Items, err
+}
+
+// CancelOperation cancels an operation that can still be.
+func (c *Client) CancelOperation(ctx context.Context, opID string) error {
+	_, err := c.do(ctx, "POST", "/v1/operations/"+url.PathEscape(opID)+"/cancel", nil, nil, nil)
+
+	return err
 }
