@@ -1,0 +1,44 @@
+name: Marquire preview
+description: Put a pull request's documents on a branch of a Marquire database and comment what differs
+inputs:
+  url:
+    description: The address of the Marquire service
+    required: true
+  token:
+    description: A token with db:read and db:write (db:admin to delete the branch on close), best limited to the database
+    required: false
+  database:
+    description: The database to branch
+    required: true
+  directory:
+    description: The folder of Markdown files
+    default: docs
+  version:
+    description: The marquire release to use, such as v0.1.0
+    required: true
+  ttl:
+    description: How long the branch lives
+    default: 168h
+  github-token:
+    description: Used to comment on the pull request; empty posts no comment
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Install marquire
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: '"$GITHUB_ACTION_PATH/install.sh"'
+    - name: Preview
+      shell: bash
+      env:
+        MARQUIRE_URL: ${{ inputs.url }}
+        MARQUIRE_TOKEN: ${{ inputs.token }}
+        DATABASE: ${{ inputs.database }}
+        DIRECTORY: ${{ inputs.directory }}
+        TTL: ${{ inputs.ttl }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_ACTION: ${{ github.event.action }}
+      run: '"$GITHUB_ACTION_PATH/preview.sh"'

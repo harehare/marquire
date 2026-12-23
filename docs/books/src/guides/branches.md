@@ -67,19 +67,45 @@ marquire db protect myproject      # unprotect to undo
 
 ## In CI
 
-Make a branch per pull request, publish the changed docs to it, check them, and delete it when the pull request closes. The TTL cleans up after a workflow that never got to the last step.
+The preview action keeps one branch per pull request, named `<database>-pr-<number>`. It makes the branch mirror the folder (`upload -prune`), comments on the pull request with the documents that differ, and deletes the branch when the pull request closes.
+
+```yaml
+name: docs-preview
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths: ["docs/**"]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency: docs-preview-${{ github.event.number }}
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: harehare/marquire/actions/preview@v0.1.0
+        with:
+          url: https://marquire.example.com
+          token: ${{ secrets.MARQUIRE_PREVIEW_TOKEN }}
+          database: myproject
+          version: v0.1.0
+```
+
+- Limit the token to the database: `marquire token create -name preview -scope db:read,db:write,db:admin -db myproject -days 90`. It reaches the database and its branches. `db:admin` is only for deleting the branch on close; without it the branch expires by itself (`ttl`, 7 days). Note that `db:admin` also allows deleting the database itself: [protect it](#protect-a-database), or leave the scope out.
+- A pull request from a fork is given no secrets, so it gets no preview.
+- `version` is the [release](https://github.com/harehare/marquire/releases) whose binary is downloaded.
+- Publishing what was merged is the job of the [workflow on `main`](knowledge-base.md#keep-it-up-to-date-from-ci).
+
+To do it with your own steps, the commands are:
 
 ```yaml
 - run: marquire db branch docs "pr-${{ github.event.number }}" -ttl 168h
-- run: marquire upload "pr-${{ github.event.number }}" ./docs
+- run: marquire upload -prune "pr-${{ github.event.number }}" ./docs
 - run: marquire query "pr-${{ github.event.number }}" -f scripts/check-docs.sql
 ```
 
-and, once the pull request is merged, publish the branch's documents on the database instead of uploading them again:
-
-```yaml
-- run: marquire db merge "pr-${{ github.event.number }}"
-```
+and, once the pull request is merged, `marquire db merge "pr-${{ github.event.number }}"` publishes the branch's documents on the database instead of uploading them again.
 
 ## API
 
