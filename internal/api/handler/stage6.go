@@ -272,7 +272,7 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 		now := s.cfg.Now()
 
 		cfg := src.Config
-		cfg.Protected = nil // the copy is a database of its own
+		cfg.Protected, cfg.RequireReview, cfg.ReviewByAdmins = nil, nil, nil // the copy is a database of its own
 
 		d := store.Database{ID: ids.NewDatabaseID(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: src.MqdbVersion, State: store.DatabaseCreating, Config: cfg,
 			Version: 1, Generation: 1, RestoredFromDatabase: src.ID, RestoredFromBackup: bk.ID, RestoredToTime: toTime, CreatedAt: now, UpdatedAt: now}

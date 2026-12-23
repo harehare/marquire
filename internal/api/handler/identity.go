@@ -77,16 +77,16 @@ func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (g
 // issueToken stores a new token and returns it with its one-time secret.
 // A session also records where it came from, so its owner can recognize it in the session list.
 func (s *Server) issueToken(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, cidrs ...string) (gen.TokenCreated, error) {
-	return s.issueTokenVia(ctx, st, kind, userID, orgID, name, scopes, databaseIDs, expires, false, cidrs...)
+	return s.issueTokenVia(ctx, st, kind, userID, orgID, name, scopes, databaseIDs, expires, false, false, cidrs...)
 }
 
 // issueTokenVia is issueToken that says whether the sign-in was made with the organization's own
 // identity provider.
-func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, sso bool, cidrs ...string) (gen.TokenCreated, error) {
+func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, sso, person bool, cidrs ...string) (gen.TokenCreated, error) {
 	secret, prefix := auth.NewToken()
 
 	t := store.Token{ID: ids.New(), UserID: userID, OrgID: orgID, Name: name, Prefix: prefix, Hash: s.cfg.Hasher.Hash(secret),
-		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databaseIDs), CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind, SSO: sso, AllowedCIDRs: cidrs}
+		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databaseIDs), CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind, SSO: sso, Person: person, AllowedCIDRs: cidrs}
 	if kind == store.TokenSession {
 		t.UserAgent, t.IP = userAgent(ctx), clientIP(ctx)
 	}
@@ -192,7 +192,7 @@ func (s *Server) startSession(ctx context.Context, st store.Store, user store.Us
 
 func (s *Server) startSessionVia(ctx context.Context, st store.Store, user store.User, org store.OrgMembership, sso bool) (gen.TokenCreated, error) {
 	exp := s.cfg.Now().AddDate(0, 0, loginTokenDays)
-	return s.issueTokenVia(ctx, st, store.TokenSession, user.ID, org.ID, "login", roleScopes(org.Role), nil, &exp, sso)
+	return s.issueTokenVia(ctx, st, store.TokenSession, user.ID, org.ID, "login", roleScopes(org.Role), nil, &exp, sso, true)
 }
 
 // holdsTo says whether a person's role in an organization is held to the requirement that they

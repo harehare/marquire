@@ -50,6 +50,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 			}
 			ctx = withPrincipal(ctx, p)
 		}
+		// A client may name a type for a body it does not send; where the body is optional, that
+		// is not sending one.
+		if r.ContentLength == 0 {
+			r.Header.Del("Content-Type")
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 
 		in := &openapi3filter.RequestValidationInput{

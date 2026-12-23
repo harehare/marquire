@@ -112,7 +112,30 @@ function Protection({ d }: { d: Database }) {
         onClick={() => void run(() => patchDatabase(d.id, { config: { protected: !on } }), on ? "Protection is being turned off." : "Protection is being turned on.")}>
         {on ? "Unprotect" : "Protect"}
       </button>
+      <ReviewRequirement d={d} />
     </div>
+  );
+}
+
+// A database that requires review takes a branch only once another member approved it.
+function ReviewRequirement({ d }: { d: Database }) {
+  const run = useAction();
+  const me = useMe();
+  const on = !!d.config?.require_review;
+  const set = (config: { require_review: boolean; review_by_admins?: boolean }, ok: string) => void run(() => patchDatabase(d.id, { config }), ok);
+  const can = d.state === "active" && me.user.email_verified && me.role !== "member";
+  return (
+    <>
+      <p>{on
+        ? `Review required: a branch is merged here once ${d.config?.review_by_admins ? "an owner or admin" : "another member"} has approved it, and nothing writes here directly.`
+        : "Branches can be merged without review. Requiring it also refuses every direct write."}</p>
+      <button className="secondary" type="button" disabled={!can} onClick={() => set({ require_review: !on, review_by_admins: false }, on ? "Review is no longer required." : "Review is being required.")}>
+        {on ? "Stop requiring review" : "Require review"}
+      </button>
+      {on && <> <button className="secondary" type="button" disabled={!can} onClick={() => set({ require_review: true, review_by_admins: !d.config?.review_by_admins }, "Who can approve is being changed.")}>
+        {d.config?.review_by_admins ? "Let any member approve" : "Only admins approve"}
+      </button></>}
+    </>
   );
 }
 

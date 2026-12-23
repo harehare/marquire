@@ -38,7 +38,7 @@ func errPrecondition() *Error {
 
 func toDatabase(d store.Database) gen.Database {
 	out := gen.Database{Id: string(d.ID), Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
-		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected},
+		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected, RequireReview: d.Config.RequireReview, ReviewByAdmins: d.Config.ReviewByAdmins},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.BranchedFrom != "" && d.ExpiresAt != nil {
 		out.Branch = &struct {
@@ -96,6 +96,14 @@ func fromConfig(c *gen.DatabaseConfig, base store.DatabaseConfig) store.Database
 
 	if c.Protected != nil {
 		base.Protected = c.Protected
+	}
+
+	if c.RequireReview != nil {
+		base.RequireReview = c.RequireReview
+	}
+
+	if c.ReviewByAdmins != nil {
+		base.ReviewByAdmins = c.ReviewByAdmins
 	}
 
 	return base
@@ -268,9 +276,15 @@ func (s *Server) UpdateDatabase(ctx context.Context, req gen.UpdateDatabaseReque
 			d.MqdbVersion = *b.MqdbVersion
 		}
 		// Whoever may write may not lift what stops writes: protection is the administrators'.
-		if b.Config != nil && b.Config.Protected != nil && *b.Config.Protected != d.Config.IsProtected() {
+		if b.Config != nil && b.Config.Protected != nil && *b.Config.Protected != d.Config.ProtectionOn() {
 			if _, err := need(ctx, gen.DbAdmin); err != nil {
 				return operationResult{}, err
+			}
+		}
+		// Nor may a token made for code lift the review that stands between it and the database.
+		if c := b.Config; c != nil && (c.RequireReview != nil && *c.RequireReview != d.Config.ReviewRequired() || c.ReviewByAdmins != nil && *c.ReviewByAdmins != d.Config.AdminsReview()) {
+			if !p.signedIn() || !p.manages() {
+				return operationResult{}, errForbidden("only an owner or admin who is signed in can change what review a database requires")
 			}
 		}
 		d.Config = fromConfig(b.Config, d.Config)
@@ -321,7 +335,7 @@ func (s *Server) DeleteDatabase(ctx context.Context, req gen.DeleteDatabaseReque
 			return operationResult{}, err
 		}
 		if d.Config.IsProtected() {
-			return operationResult{}, errConflict("the database is protected; turn protection off first")
+			return operationResult{}, errConflict("the database is protected or requires review; turn that off first")
 		}
 
 		if err := tx.LockOrg(ctx, p.OrgID); err != nil {

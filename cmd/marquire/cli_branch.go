@@ -38,9 +38,10 @@ func dbMerge(ctx context.Context, c *client.Client, args []string) error {
 	fs := newFlags("db merge")
 	dry := fs.Bool("n", false, "only show what differs between the source and the branch; change nothing")
 	patch := fs.Bool("p", false, "with -n, also show what changed in each document")
+	bypass := fs.Bool("bypass-review", false, "merge without the approval the source requires (owners and admins)")
 
 	if err := fs.Parse(reorder(args[1:], "")); err != nil || fs.NArg() != 1 {
-		return errors.New("usage: marquire db merge <branch> [-n [-p]]  (it is published on the database it was made from)")
+		return errors.New("usage: marquire db merge <branch> [-n [-p]] [-bypass-review]  (it is published on the database it was made from)")
 	}
 
 	d, err := c.FindDatabase(ctx, fs.Arg(0))
@@ -54,7 +55,12 @@ func dbMerge(ctx context.Context, c *client.Client, args []string) error {
 
 	fmt.Fprintln(os.Stderr, "merging; the branch and the database it was made from are stopped until it is done")
 
-	if err := c.Merge(ctx, d.ID); err != nil {
+	merge := c.Merge
+	if *bypass {
+		merge = c.MergeWithoutReview
+	}
+
+	if err := merge(ctx, d.ID); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "merged. The branch is as it was: db reset it to take what the source now holds")

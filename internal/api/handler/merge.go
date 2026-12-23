@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/ids"
@@ -58,7 +59,37 @@ func idle(ctx context.Context, tx store.Store, d store.Database, in store.Instan
 
 // MergeBranch publishes a branch's changes on the database it was cut from.
 func (s *Server) MergeBranch(ctx context.Context, req gen.MergeBranchRequestObject) (gen.MergeBranchResponseObject, error) {
-	op, err := s.onBase(ctx, req.Id, req.Params.IdempotencyKey, "mergeBranch/", store.OpMergeBranch, store.AuditDatabaseMerge, "onto ")
+	bypass := req.Body != nil && req.Body.BypassReview != nil && *req.Body.BypassReview
+
+	op, err := s.onBase(ctx, req.Id, req.Params.IdempotencyKey, "mergeBranch/", store.OpMergeBranch, store.AuditDatabaseMerge, "onto ", bypass,
+		func(ctx context.Context, tx store.Store, p *principal, branch ids.DatabaseID, base store.Database, opID string) (string, error) {
+			r, err := openReview(ctx, tx, p.OrgID, branch)
+			open := err == nil
+
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return "", err
+			}
+			note := ""
+
+			switch {
+			case !base.Config.ReviewRequired():
+			case bypass:
+				if !p.signedIn() || !p.manages() {
+					return "", errForbidden("only an owner or admin who is signed in can merge without a review")
+				}
+				note = ", bypassing review"
+			case !open || !r.Approved():
+				return "", errConflict(base.Name + " requires review: the branch needs an approval of what it holds now")
+			default:
+				note = ", as approved"
+			}
+
+			if open {
+				return note, tx.UseReview(ctx, branch, opID)
+			}
+
+			return note, nil
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +99,15 @@ func (s *Server) MergeBranch(ctx context.Context, req gen.MergeBranchRequestObje
 
 // RevertMerge undoes the newest of those.
 func (s *Server) RevertMerge(ctx context.Context, req gen.RevertMergeRequestObject) (gen.RevertMergeResponseObject, error) {
-	op, err := s.onBase(ctx, req.Id, req.Params.IdempotencyKey, "revertMerge/", store.OpRevertMerge, store.AuditDatabaseMergeRevert, "on ")
+	op, err := s.onBase(ctx, req.Id, req.Params.IdempotencyKey, "revertMerge/", store.OpRevertMerge, store.AuditDatabaseMergeRevert, "on ", false,
+		func(_ context.Context, _ store.Store, p *principal, _ ids.DatabaseID, base store.Database, _ string) (string, error) {
+			// It changes the database without a review of its own.
+			if base.Config.ReviewRequired() && (!p.signedIn() || !p.manages()) {
+				return "", errForbidden(base.Name + " requires review: only an owner or admin who is signed in can undo a merge into it")
+			}
+
+			return "", nil
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -76,15 +115,19 @@ func (s *Server) RevertMerge(ctx context.Context, req gen.RevertMergeRequestObje
 	return gen.RevertMerge202JSONResponse{OperationAcceptedJSONResponse: accepted(op)}, nil
 }
 
+// onBaseCheck says whether the operation may go ahead as far as review goes, and what to add to
+// its audit entry.
+type onBaseCheck func(ctx context.Context, tx store.Store, p *principal, branch ids.DatabaseID, base store.Database, opID string) (string, error)
+
 // onBase accepts an operation that writes a branch's source. Both are stopped while it runs, so it
 // asks to be the only thing changing either.
-func (s *Server) onBase(ctx context.Context, branch, key, name string, typ store.OperationType, action store.AuditAction, detail string) (gen.Operation, error) {
+func (s *Server) onBase(ctx context.Context, branch, key, name string, typ store.OperationType, action store.AuditAction, detail string, request any, check onBaseCheck) (gen.Operation, error) {
 	p, err := need(ctx, gen.DbWrite)
 	if err != nil {
 		return gen.Operation{}, err
 	}
 
-	return s.idempotent(ctx, p.OrgID, key, name+branch, struct{}{}, func(tx store.Store) (operationResult, error) {
+	return s.idempotent(ctx, p.OrgID, key, name+branch, request, func(tx store.Store) (operationResult, error) {
 		id := ids.DatabaseID(branch)
 		if !p.mayUse(id) {
 			return operationResult{}, errNotFound("database")
@@ -130,8 +173,22 @@ func (s *Server) onBase(ctx context.Context, branch, key, name string, typ store
 		// (mq-db keeps what they read), so they do not stop it.
 		now := s.cfg.Now()
 
+		if err := tx.LockOrg(ctx, p.OrgID); err != nil {
+			return operationResult{}, err
+		}
+
 		op := newOperation(ctx, p.OrgID, typ, d.ID.Resource(), d.ID.Resource(), now)
-		if err := s.audit(ctx, tx, p.OrgID, p.UserID, action, d.ID.Resource(), detail+"databases/"+string(base.ID)); err != nil {
+
+		note, err := check(ctx, tx, p, d.ID, base, op.ID)
+		if err != nil {
+			return operationResult{}, err
+		}
+		// What the source takes is a write to it, should it be a branch under review itself.
+		if err := tx.WriteReviewed(ctx, base.ID, 0); err != nil {
+			return operationResult{}, err
+		}
+
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, action, d.ID.Resource(), detail+"databases/"+string(base.ID)+note); err != nil {
 			return operationResult{}, err
 		}
 
@@ -159,6 +216,15 @@ func (s *Server) ResetBranch(ctx context.Context, req gen.ResetBranchRequestObje
 		}
 
 		if err := idle(ctx, tx, d, in); err != nil {
+			return operationResult{}, err
+		}
+
+		if d.Config.ReviewRequired() {
+			return operationResult{}, errConflict("the database requires review; it cannot be reset")
+		}
+
+		// A reset changes the branch as any write does.
+		if err := tx.WriteReviewed(ctx, d.ID, 0); err != nil {
 			return operationResult{}, err
 		}
 

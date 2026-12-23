@@ -302,7 +302,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 
 	id := ids.DatabaseID(r.PathValue("id"))
 
-	staleDB, protected, no := g.checkDatabase(r, rt, *caller, id)
+	staleDB, db, no := g.checkDatabase(r, rt, *caller, id)
 	if no != nil {
 		refuse(no)
 		return
@@ -311,7 +311,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	// A protected database takes no write from here, whatever the token: documents are refused, and
 	// SQL runs with the reader's key, so the database itself refuses anything that changes it.
 	// Merging a branch into it is how it changes, and that does not pass through here.
-	if protected {
+	if db.Config.IsProtected() {
 		if rt.path != "/sql" && rt.scope == gen.DbWrite {
 			result = "protected"
 			g.Auth.Problem(w, r, http.StatusForbidden, problem.DatabaseProtected, "Forbidden", "the database is protected: change it by merging a branch, or turn protection off", 0)
@@ -322,6 +322,35 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		if rt.path == "/sql" {
 			w.Header().Set("X-Marquire-Protected", "true")
 
+			caller = readOnly(caller)
+		}
+	}
+
+	// A branch under review: SQL only reads, so that what is merged is what was looked at, and
+	// documents can change, which leaves an approval behind.
+	if db.BranchedFrom != "" {
+		write := rt.path != "/sql" && rt.scope == gen.DbWrite
+
+		reviewed, merging, err := g.underReview(r.Context(), caller.OrgID, id)
+
+		switch {
+		case write && err != nil:
+			refuse(refuseStoreUnavailable)
+			return
+		case write && merging:
+			refuse(&refusal{"merging", http.StatusConflict, problem.Conflict, "Conflict", "the branch is being merged; retry when that is done", time.Second})
+			return
+		case write:
+			done, no := g.beginReviewedWrite(r.Context(), caller.OrgID, id, reviewed)
+			if no != nil {
+				refuse(no)
+				return
+			}
+			defer done()
+		case rt.path == "/sql" && (reviewed || err != nil):
+			if reviewed {
+				w.Header().Set("X-Marquire-In-Review", "true")
+			}
 			caller = readOnly(caller)
 		}
 	}
@@ -449,24 +478,24 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller *
 }
 
 // checkDatabase says whether the caller may send this kind of request to this database.
-func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids.DatabaseID) (stale, protected bool, no *refusal) {
+func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids.DatabaseID) (stale bool, db store.Database, no *refusal) {
 	if !caller.Can(rt.scope) {
-		return false, false, &refusal{"forbidden", http.StatusForbidden, problem.Forbidden, "Forbidden", "token lacks scope " + string(rt.scope), 0}
+		return false, db, &refusal{"forbidden", http.StatusForbidden, problem.Forbidden, "Forbidden", "token lacks scope " + string(rt.scope), 0}
 	}
 
 	if !uuidRe.MatchString(string(id)) {
-		return false, false, refuseNotFound
+		return false, db, refuseNotFound
 	}
 
 	// A limited token cannot tell a database it may not use from one that does not exist.
 	if caller.CanUseDatabase != nil && !caller.CanUseDatabase(id) {
-		return false, false, refuseNotFound
+		return false, db, refuseNotFound
 	}
 
 	// Scoped to the caller's org: another tenant's database is indistinguishable from a missing one.
 	db, err := g.Store.GetDatabase(r.Context(), caller.OrgID, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return false, false, refuseNotFound
+		return false, db, refuseNotFound
 	}
 
 	if err != nil {
@@ -474,7 +503,7 @@ func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids
 
 		remembered, ok := g.mem.db(caller.OrgID, id, g.Now(), g.StaleFor)
 		if !ok {
-			return false, false, refuseStoreUnavailable
+			return false, db, refuseStoreUnavailable
 		}
 		db, stale = remembered, true
 	} else {
@@ -482,10 +511,10 @@ func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids
 	}
 
 	if db.State != store.DatabaseActive {
-		return stale, false, &refusal{"not_active", http.StatusConflict, problem.DatabaseNotActive, "Conflict", "database is " + string(db.State), 0}
+		return stale, db, &refusal{"not_active", http.StatusConflict, problem.DatabaseNotActive, "Conflict", "database is " + string(db.State), 0}
 	}
 
-	return stale, db.Config.IsProtected(), nil
+	return stale, db, nil
 }
 
 // route finds the running instance, starting it if need be, and the key to present to it.

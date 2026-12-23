@@ -6,6 +6,7 @@ import { useAction } from "../../lib/hooks";
 import { useMe } from "../../auth/session";
 import { diffDatabases, diffIsEmpty, type Diff } from "../../lib/diff";
 import { diffDocument, hunks } from "../../lib/docdiff";
+import { ReviewPanel, useReview } from "./review-panel";
 
 interface Operation { id: string; state: string; error?: { detail?: string } }
 
@@ -66,8 +67,8 @@ function Paths({ sign, rows, what, source, branch }: { sign: string; rows: Row[]
 
 // What differs between the source and the branch, read just before the person decides. A merge
 // publishes the branch's side of it; a reset throws it away (and takes what the source changed since).
-function Preview({ source, branch, verb }: { source: string; branch: string; verb: string }) {
-  const q = useQuery({ queryKey: ["branch-diff", source, branch], queryFn: () => diffDatabases(source, branch), staleTime: 0, gcTime: 0, retry: false });
+function Preview({ source, branch, verb, revision = 0 }: { source: string; branch: string; verb: string; revision?: number }) {
+  const q = useQuery({ queryKey: ["branch-diff", source, branch, revision], queryFn: () => diffDatabases(source, branch), staleTime: 0, gcTime: 0, retry: false });
 
   if (q.isPending) return <p className="muted" role="status">Comparing the documents…</p>;
 
@@ -94,12 +95,21 @@ export function MergePanel({ d }: { d: Database }) {
   const me = useMe();
   const [asking, setAsking] = useState<"" | "merge" | "reset" | "fork" | "revert">("");
   const can = d.state === "active" && me.user.email_verified;
+  const review = useReview(d.id).data;
+  const source = useQuery({
+    queryKey: ["database", d.branch?.database_id], enabled: !!d.branch, retry: false,
+    queryFn: () => api<Database>("GET", `/databases/${d.branch!.database_id}`),
+  }).data;
+  // A source that requires review takes an unapproved branch only past it, by an owner or admin.
+  const gated = !!source?.config?.require_review && !review?.approved;
+  const bypass = gated && me.role !== "member";
   const go = async (path: string, body: unknown, ok: string) => {
     if (await act(() => run(path, body), ok)) setAsking("");
   };
   return (
     <div>
       <h2>Merge and reset</h2>
+      {d.branch && <ReviewPanel d={d} preview={(revision) => <Preview source={d.branch!.database_id} branch={d.id} verb="merging" revision={revision} />} />}
       <div className="card">
         <p className="muted">
           <b>Merge</b> publishes what {d.name} changed on the database it was made from, by document path: what the source changed on its own is kept.
@@ -117,7 +127,8 @@ export function MergePanel({ d }: { d: Database }) {
             {asking === "revert" && <p className="muted">Takes back what {d.name}'s newest merge changed on the source, and keeps what the source changed since. If a document the merge changed was changed again, nothing is undone.</p>}
             {d.branch && asking !== "revert" && <Preview source={d.branch.database_id} branch={d.id} verb={asking === "merge" ? "merging" : "resetting"} />}
             <div className="row">
-              {asking === "merge" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/merge`, undefined, "Merged. The branch is as it was: reset it to take what the source holds now.")}>Stop both and merge</button>}
+              {asking === "merge" && gated && <span className="muted">{source?.name} requires review: this branch is not approved.</span>}
+              {asking === "merge" && (!gated || bypass) && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/merge`, bypass ? { bypass_review: true } : undefined, "Merged. The branch is as it was: reset it to take what the source holds now.")}>{bypass ? "Merge without review" : "Stop both and merge"}</button>}
               {asking === "reset" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/reset`, { to_fork: false }, "The branch is back to its source.")}>Discard {d.name}'s changes</button>}
               {asking === "fork" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/reset`, { to_fork: true }, "The branch is back to where it was cut.")}>Discard {d.name}'s changes</button>}
               {asking === "revert" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/revert-merge`, undefined, "The merge is undone on the source.")}>Stop both and undo the merge</button>}

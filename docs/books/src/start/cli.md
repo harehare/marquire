@@ -8,6 +8,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `db ls \| create <name> \| rm <db>` | Databases |
 | `db branch <db> <name> [-ttl 72h]` | A branch that deletes itself, starting as the database is now: [branches](../guides/branches.md) |
 | `db detach <branch>` | Keep a branch that shares its source's pages: it becomes a database of its own |
+| `db review ls\|request\|show\|approve\|close`, `db require-review <db>` | [Review a branch before it is merged](../guides/branches.md#review-before-merging) |
 | `db revert <branch>` | Undo the branch's newest merge on the database it was made from, keeping what that database changed since. Both are stopped meanwhile |
 | `db diff <before> <after> [-p]` | Which documents differ between two databases, by their blocks. For a branch: the database it was made from, then the branch. It reads both with a query each, and sees documents only. `-p` also shows what changed in each document, the first 20, at a few queries each |
 | `db merge <branch>` | Publish a branch on the database it was made from, by document path. A conflict merges nothing and lists the paths: [branches](../guides/branches.md#merge-a-branch-and-reset-it) |

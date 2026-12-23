@@ -616,6 +616,10 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		cases[name] = fn
 	}
 
+	for name, fn := range reviewCases() {
+		cases[name] = fn
+	}
+
 	for name, fn := range ciTrustCases() {
 		cases[name] = fn
 	}

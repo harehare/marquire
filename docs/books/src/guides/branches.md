@@ -69,6 +69,29 @@ marquire db protect myproject      # unprotect to undo
 - **Who**: turning protection on or off needs `db:admin`. A token that can write cannot lift it.
 - It is the `protected` field of the database's config (`PATCH /v1/databases/{id}`, or at creation), `protect` and `unprotect` in the TypeScript SDK (`protect_database`, `unprotect_database` in Python), and a switch on the Backups tab in the console.
 
+## Review before merging
+
+Another member can look at a branch and approve it before it is merged, and a database can insist on it.
+
+```sh
+marquire db require-review myproject                 # an owner or admin; -admins-only limits who approves
+marquire db review request pr-142 -title "New setup guide"
+marquire db review ls                                # the reviewer, signed in
+marquire db review show pr-142 -p                    # what a merge would publish, and the revision
+marquire db review approve pr-142 -revision 3
+marquire db merge pr-142
+```
+
+The console has the same on the branch's Backups tab: **Request review**, the changes, **Approve what is shown**.
+
+- **Who approves.** A member with `db:write`, other than the one who asked for the review; with `-admins-only`, an owner or admin. It has to be a person who **signed in** (password, GitHub, Google or your identity provider): API tokens, CI workflows, applications over MCP, and sessions made with an API token cannot. The token `signup` gives is an API token, so sign in once after signing up.
+- **An approval is of what was looked at.** It names a revision, and any later change to the branch leaves it behind. A merge spends it.
+- **While a review is open** SQL on the branch only reads, so that nothing the merge takes can change unseen. Documents can still be changed, which takes the approval back. `marquire db review close pr-142` ends it.
+- **A database that requires review** takes no direct write, like a [protected](#protect-a-database) one (documents, imports and SQL that changes anything get `403`), and cannot be deleted or reset. So a workflow that uploads straight to it stops working: turn this on where changes come by branches.
+- **Past the review.** An owner or admin who is signed in can merge without an approval (`db merge -bypass-review`, **Merge without review**), or undo a merge. The audit log says so.
+- Only an owner or admin who is signed in can turn the requirement on or off.
+- What it does not stop: two members acting together. One who changed a branch can approve it if another asked for the review.
+
 ## In CI
 
 The preview action keeps one branch per pull request, named `<database>-pr-<number>`. It makes the branch mirror the folder (`upload -prune`), comments on the pull request with the documents that differ, and deletes the branch when the pull request closes.

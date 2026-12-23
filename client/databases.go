@@ -38,6 +38,11 @@ type DatabaseConfig struct {
 	// Protected refuses writes made directly to the database, and deleting it: it changes by
 	// merging a branch. Turning it on or off needs db:admin.
 	Protected *bool `json:"protected,omitempty"`
+	// RequireReview takes a branch's changes only once approved, and refuses direct writes.
+	// ReviewByAdmins leaves approving to owners and admins. Only an owner or admin who is signed
+	// in can change either.
+	RequireReview  *bool `json:"require_review,omitempty"`
+	ReviewByAdmins *bool `json:"review_by_admins,omitempty"`
 }
 
 // DatabaseSpec describes a database to create. Only Name is required.

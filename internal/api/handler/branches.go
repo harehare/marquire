@@ -71,7 +71,8 @@ func (s *Server) BranchDatabase(ctx context.Context, req gen.BranchDatabaseReque
 
 		// A branch is a scratch copy: it is neither replicated nor kept running.
 		cfg := src.Config
-		cfg.Replicated, cfg.IdleAfterS, cfg.Protected = nil, nil, nil // a scratch copy is for writing to
+		cfg.Replicated, cfg.IdleAfterS = nil, nil
+		cfg.Protected, cfg.RequireReview, cfg.ReviewByAdmins = nil, nil, nil // a scratch copy is for writing to
 
 		d := store.Database{ID: ids.NewDatabaseID(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: src.MqdbVersion, State: store.DatabaseCreating, Config: cfg,
 			Version: 1, Generation: 1, RestoredFromDatabase: src.ID,

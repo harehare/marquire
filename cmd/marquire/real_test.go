@@ -586,3 +586,34 @@ func TestRealRevertAfterAMergeWithTables(t *testing.T) {
 		t.Fatalf("an earlier merge was undone: %s", out)
 	}
 }
+
+// Asking, looking and closing from the command line. Approving takes a second member signing in,
+// which the service's own tests do.
+func TestRealReviewCommands(t *testing.T) {
+	startReal(t)
+	mustDB(t, "create", "docs")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": "# one\n"}))
+	mustDB(t, "branch", "docs", "pr")
+	must(t, uploadCmd, "pr", files(t, map[string]string{"a.md": "# two\n"}))
+	mustDB(t, "review", "request", "pr", "-title", "second edition")
+
+	out := mustDB(t, "review", "show", "pr", "-p")
+	for _, want := range []string{"second edition", "not approved", "~ a.md", "+# two", "db review approve pr -revision 1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q: %s", want, out)
+		}
+	}
+
+	if out := mustDB(t, "review", "ls"); !strings.Contains(out, "pr") {
+		t.Fatalf("ls: %s", out)
+	}
+
+	_, _, err := db(t, "review", "approve", "pr")
+	wantErr(t, err, "revision")
+	_, _, err = db(t, "review", "approve", "pr", "-revision", "1")
+	wantErr(t, err, "sign in")
+
+	mustDB(t, "review", "close", "pr")
+	_, _, err = db(t, "review", "show", "pr")
+	wantErr(t, err, "review not found")
+}

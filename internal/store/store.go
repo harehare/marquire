@@ -169,6 +169,9 @@ type Token struct {
 	UserAgent, IP, LastUsedIP string
 	// GrantID is the OAuth grant of a TokenOAuth.
 	GrantID string
+	// Person marks a session someone signed in to make, or one made from such a session. An API
+	// token can make a session too, which is not this.
+	Person bool
 	// SSO marks a session made by signing in with the organization's own identity provider.
 	SSO bool
 	// AllowedCIDRs limits where the token may be used from, on top of the organization's own list;
@@ -357,10 +360,25 @@ type DatabaseConfig struct {
 	// anything), whoever asks: the database changes by merging a branch, or after protection is
 	// turned off. It also cannot be deleted. A branch or a restore made from it is not protected.
 	Protected *bool `json:"protected,omitempty"`
+	// RequireReview takes a branch's changes only once another member has approved them, and,
+	// like Protected, refuses every direct write. ReviewByAdmins leaves approving to owners and
+	// admins.
+	RequireReview  *bool `json:"require_review,omitempty"`
+	ReviewByAdmins *bool `json:"review_by_admins,omitempty"`
 }
 
-// IsProtected says whether the database refuses direct writes.
-func (c DatabaseConfig) IsProtected() bool { return c.Protected != nil && *c.Protected }
+// IsProtected says whether the database refuses direct writes: one that takes changes only after
+// review does too.
+func (c DatabaseConfig) IsProtected() bool { return c.ProtectionOn() || c.ReviewRequired() }
+
+// ProtectionOn says whether protection itself is turned on.
+func (c DatabaseConfig) ProtectionOn() bool { return c.Protected != nil && *c.Protected }
+
+// ReviewRequired says whether a branch needs an approval to be merged into the database.
+func (c DatabaseConfig) ReviewRequired() bool { return c.RequireReview != nil && *c.RequireReview }
+
+// AdminsReview says whether only owners and admins may approve.
+func (c DatabaseConfig) AdminsReview() bool { return c.ReviewByAdmins != nil && *c.ReviewByAdmins }
 
 // IdleAfterColumn is how a config's idle time is kept beside it for queries: 0 for the default,
 // -1 for never, otherwise the seconds.
@@ -794,6 +812,18 @@ type Store interface {
 	GetTokenByPrefix(ctx context.Context, prefix string) (Token, error)
 	ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p Page) ([]Token, *Cursor, error)
 	RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error
+	// PutReview opens a request for the branch, replacing any there was.
+	PutReview(ctx context.Context, r Review) error
+	GetReview(ctx context.Context, orgID ids.OrgID, branchID ids.DatabaseID) (Review, error)
+	ListReviews(ctx context.Context, orgID ids.OrgID) ([]Review, error)
+	DeleteReview(ctx context.Context, orgID ids.OrgID, branchID ids.DatabaseID) error
+	// ApproveReview approves the revision the reviewer saw: ErrNotFound if written to since.
+	ApproveReview(ctx context.Context, branchID ids.DatabaseID, userID string, revision int64) error
+	// UseReview spends the approval on the merge made by opID.
+	UseReview(ctx context.Context, branchID ids.DatabaseID, opID string) error
+	// WriteReviewed notes a write to the branch, if it has a request: writing is +1 as one
+	// begins, -1 as it ends, 0 for one made at once.
+	WriteReviewed(ctx context.Context, branchID ids.DatabaseID, writing int) error
 	CreateCITrust(ctx context.Context, t CITrust) error
 	// GetCITrust returns it whatever its organization.
 	GetCITrust(ctx context.Context, id string) (CITrust, error)

@@ -320,6 +320,22 @@ describe("console", () => {
     expect(posts("/d1/reset")).toHaveLength(0); // looking is not doing
   });
 
+  it("approves the revision of a branch that was shown", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
+    mockApi({
+      ...plain, "GET /v1/databases/d1": branch,
+      "GET /v1/reviews": { items: [{ branch_id: "d1", title: "", requested_by: "b@example.com", revision: 7, approved: false, merging: false }] },
+      "POST /v1/databases/d0/sql": [], "POST /v1/databases/d1/sql": [{ type: "h1", path: "new.md", hash: "h" }],
+      "POST /v1/databases/d1/review/approve": {},
+    });
+    mount("/databases/d1");
+    await userEvent.click(await screen.findByRole("tab", { name: "Backups" }));
+    expect(await screen.findByLabelText("what differs")).toHaveTextContent("+ new.md");
+    await userEvent.click(screen.getByRole("button", { name: "Approve what is shown" }));
+    expect(posts("/d1/review/approve")).toHaveLength(1);
+  });
+
   it("leads an address without an organization to the current one's", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ "GET /v1/databases/d1": dbs.items[0] });

@@ -1116,6 +1116,9 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
       operationId: mergeBranch
+      requestBody:
+        required: false
+        content: {application/json: {schema: {$ref: '#/components/schemas/MergeRequest'}}}
       tags: [databases]
       summary: Publish a branch's changes on the database it was made from
       description: |
@@ -1133,11 +1136,65 @@ paths:
         The branch stays as it is, and is reset with `POST /databases/{id}/reset` to take what the source
         now holds. **Both databases are stopped while this runs** and answer `503` with `Retry-After`,
         which is seconds for a branch of documents. The operation is `merge_branch`. Requires `db:write`
-        for both databases. It refuses a database that is not a branch that shares its source's pages
+        for both databases. If the source has `require_review`, the branch needs an approved review
+        (`/databases/{id}/review`); an owner or admin who is signed in can merge without one by sending
+        `bypass_review`, which the audit log records. It refuses a database that is not a branch that shares its source's pages
         (one made from a copy cannot be merged), and one that, or whose source, is busy.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       responses:
         '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /reviews:
+    get:
+      operationId: listReviews
+      tags: [databases]
+      summary: The reviews that are open
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/ReviewList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/review:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getReview
+      tags: [databases]
+      summary: The open review of a branch
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Review'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: requestReview
+      tags: [databases]
+      summary: Ask for a branch to be reviewed
+      description: |
+        While a review is open, SQL on the branch can only read (documents can still be changed, which
+        leaves any approval behind). Requires `db:write`. One review per branch.
+      requestBody:
+        required: false
+        content: {application/json: {schema: {$ref: '#/components/schemas/ReviewRequest'}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Review'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: closeReview
+      tags: [databases]
+      summary: Close a review
+      description: For the one who asked for it, an owner or an admin.
+      responses:
+        '204': {description: Closed}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/review/approve:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: approveReview
+      tags: [databases]
+      summary: Approve a branch as it was looked at
+      description: |
+        Only for a signed-in person (not an API token, a CI workflow or an application) with `db:write`,
+        and not the one who asked for the review. `revision` is that of the review as read before
+        looking at the changes: if the branch has been written to since, this is refused.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Approval'}}}}
+      responses:
+        '200': {description: Approved, content: {application/json: {schema: {$ref: '#/components/schemas/Review'}}}}
         default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/revert-merge:
     parameters: [{$ref: '#/components/parameters/Id'}]
@@ -1897,6 +1954,38 @@ components:
       properties:
         trust_id: {type: string, maxLength: 64}
         id_token: {type: string, maxLength: 8192}
+    MergeRequest:
+      type: object
+      properties:
+        bypass_review: {type: boolean, description: 'Merge without the approval the source requires. Owners and admins, signed in'}
+    ReviewRequest:
+      type: object
+      properties:
+        title: {type: string, maxLength: 200}
+    Approval:
+      type: object
+      required: [revision]
+      properties:
+        revision: {type: integer, format: int64, minimum: 1}
+    Review:
+      type: object
+      required: [branch_id, branch, base_id, title, requested_by, revision, approved, merging, create_time]
+      properties:
+        branch_id: {$ref: '#/components/schemas/Uuid'}
+        branch: {type: string}
+        base_id: {$ref: '#/components/schemas/Uuid'}
+        title: {type: string}
+        requested_by: {type: string, description: 'An email address'}
+        revision: {type: integer, format: int64, description: 'Grows with each write to the branch'}
+        approved: {type: boolean, description: 'The branch as it is now is approved'}
+        approved_by: {type: string}
+        merging: {type: boolean}
+        create_time: {type: string, format: date-time}
+    ReviewList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Review'}}
     CiTrustCreate:
       type: object
       required: [repository, scopes, database_ids]
@@ -2046,6 +2135,13 @@ components:
         rate_limit_rps: {type: integer, minimum: 1, maximum: 10000}
         access_log: {type: boolean}
         replicated: {type: boolean, description: 'Keep a copy off the database''s host up to date, to rebuild it from if the host is lost'}
+        require_review:
+          type: boolean
+          description: |
+            A branch is merged into this database only once approved (`/databases/{id}/review`), and, as
+            with `protected`, direct writes and deletion are refused. Turning it on or off needs an owner or
+            admin who is signed in.
+        review_by_admins: {type: boolean, description: 'Only owners and admins may approve'}
         protected:
           type: boolean
           description: |

@@ -192,7 +192,8 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 				return errQuota("active tokens", limit)
 			}
 		}
-		tok, err = s.issueToken(ctx, tx, kind, p.UserID, orgID, req.Body.Name, scopes, dbIDs, exp, cidrs...)
+		// A session made from a session is as much a person's; one made with an API token is not.
+		tok, err = s.issueTokenVia(ctx, tx, kind, p.UserID, orgID, req.Body.Name, scopes, dbIDs, exp, false, kind == store.TokenSession && p.signedIn(), cidrs...)
 
 		return err
 	})

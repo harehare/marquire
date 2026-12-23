@@ -481,7 +481,7 @@ func (s *Store) ConsumeInvitation(ctx context.Context, hash string, now time.Tim
 
 // Tokens
 
-const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip, grant_id, sso, allowed_cidrs`
+const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip, grant_id, sso, allowed_cidrs, person`
 
 func scanToken(r scanner) (store.Token, error) {
 	var t store.Token
@@ -489,7 +489,7 @@ func scanToken(r scanner) (store.Token, error) {
 	var created int64
 
 	var exp, rev, used sql.NullInt64
-	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP, &t.GrantID, &t.SSO, &cidrs); err != nil {
+	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP, &t.GrantID, &t.SSO, &cidrs, &t.Person); err != nil {
 		return t, notFound(err)
 	}
 
@@ -512,9 +512,9 @@ func (s *Store) CreateToken(ctx context.Context, t store.Token) error {
 	if kind == "" {
 		kind = store.TokenAPI
 	}
-	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.UserID, t.OrgID, t.Name, t.Prefix, t.Hash, strings.Join(t.Scopes, ","), strings.Join(ids.Strings(t.DatabaseIDs), ","), micros(t.CreatedAt),
-		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID, t.SSO, strings.Join(t.AllowedCIDRs, ","))
+		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID, t.SSO, strings.Join(t.AllowedCIDRs, ","), t.Person)
 
 	return err
 }
