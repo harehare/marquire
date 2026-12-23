@@ -7,7 +7,7 @@ func TestDiffDocsSaysWhatABranchChanged(t *testing.T) {
 	after := map[string][]string{"keep.md": {"a", "b"}, "edit.md": {"a", "B", "c", "d"}, "new.md": {"n1", "n2"}, "move.md": {"q", "p"}}
 	d := diffDocs(before, after)
 
-	if d.Unchanged != 2 { // keep, and move (reordered only)
+	if d.Unchanged != 1 { // keep
 		t.Fatalf("unchanged: %d", d.Unchanged)
 	}
 
@@ -19,7 +19,7 @@ func TestDiffDocsSaysWhatABranchChanged(t *testing.T) {
 		t.Fatalf("removed: %+v", d.Removed)
 	}
 	// b became B and d is new: two blocks differ.
-	if len(d.Changed) != 3-2 || d.Changed[0].Path != "edit.md" || d.Changed[0].BlocksChanged != 2 {
+	if len(d.Changed) != 2 || d.Changed[0].Path != "edit.md" || d.Changed[0].BlocksChanged != 2 || d.Changed[1].Path != "move.md" || d.Changed[1].BlocksChanged != 1 {
 		t.Fatalf("changed: %+v", d.Changed)
 	}
 

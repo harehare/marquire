@@ -1,5 +1,5 @@
 import { ApiError, tokenStore } from "./client";
-import { extractTable } from "../lib/table";
+import { extractTable, toObjects } from "../lib/table";
 
 export interface QueryResult { status: number; ok: boolean; data: unknown; ms: number; cold: boolean }
 
@@ -32,4 +32,13 @@ export async function selectRows(id: string, q: string): Promise<unknown[][]> {
 
   if (!r.ok) throw new ApiError({ detail: failureText(r) }, r.status);
   return extractTable(r.data)?.rows || [];
+}
+
+// The rows by column name, for what must not depend on the order the columns come in.
+export async function selectObjects(id: string, q: string): Promise<Record<string, unknown>[]> {
+  const r = await runQuery(id, q);
+
+  if (!r.ok) throw new ApiError({ detail: failureText(r) }, r.status);
+  const t = extractTable(r.data);
+  return t ? toObjects(t) : [];
 }

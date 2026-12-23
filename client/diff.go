@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 )
 
-// blockHashes lists each document's path with the hash of each of its blocks, in order.
-const blockHashes = `SELECT d.path AS path, b.content_hash AS hash FROM blocks b JOIN documents d ON d.id = b.document_id ORDER BY d.path, b.id`
+// blockHashes lists each document's path with what each of its blocks is, in document order. The
+// hash alone is not enough: it covers a block's text, not its properties, where a link's address,
+// a heading's level, a code block's language and a task's checkbox are.
+const blockHashes = `SELECT d.path AS path, b.block_type AS type, b.content_hash AS hash, b.properties AS properties FROM blocks b JOIN documents d ON d.id = b.document_id ORDER BY d.path, b.pre`
 
 // DocChange is one document that differs between two databases.
 type DocChange struct {
@@ -32,7 +35,7 @@ type Diff struct {
 // Empty says whether the two databases hold the same documents.
 func (d Diff) Empty() bool { return len(d.Added)+len(d.Removed)+len(d.Changed) == 0 }
 
-// DiffDatabases compares the documents of two databases by the hash of their blocks: what a
+// DiffDatabases compares the documents of two databases by their blocks: what a
 // branch (after) has changed from the database it was made from (before). It reads both with a
 // query each, so it counts as two queries, and wakes both. It sees documents, not other tables.
 func (c *Client) DiffDatabases(ctx context.Context, before, after string) (Diff, error) {
@@ -56,18 +59,43 @@ func (c *Client) hashes(ctx context.Context, dbID string) (map[string][]string, 
 	}
 
 	var rows []struct {
-		Path string `json:"path"`
-		Hash string `json:"hash"`
+		Path       string          `json:"path"`
+		Type       string          `json:"type"`
+		Hash       string          `json:"hash"`
+		Properties json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, fmt.Errorf("unexpected answer: %w", err)
 	}
 	out := map[string][]string{}
 	for _, r := range rows {
-		out[r.Path] = append(out[r.Path], r.Hash)
+		out[r.Path] = append(out[r.Path], r.Type+" "+r.Hash+" "+canonicalJSON(r.Properties))
 	}
 
 	return out, nil
+}
+
+// canonicalJSON writes a block's properties the same way however the database ordered their
+// keys. They may come as JSON or as text holding JSON.
+func canonicalJSON(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return string(raw)
+	}
+
+	if s, ok := v.(string); ok {
+		var inner any
+		if json.Unmarshal([]byte(s), &inner) == nil {
+			v = inner
+		}
+	}
+
+	b, err := json.Marshal(v)
+	if err != nil {
+		return string(raw)
+	}
+
+	return string(b)
 }
 
 func diffDocs(before, after map[string][]string) Diff {
@@ -80,7 +108,9 @@ func diffDocs(before, after map[string][]string) Diff {
 			continue
 		}
 
-		if n := differing(hb, ha); n > 0 {
+		if !slices.Equal(hb, ha) {
+			// Blocks that only changed places are a change too: a merge publishes the new order.
+			n := max(differing(hb, ha), 1)
 			d.Changed = append(d.Changed, DocChange{Path: path, BlocksBefore: len(hb), BlocksAfter: len(ha), BlocksChanged: n})
 		} else {
 			d.Unchanged++
@@ -101,7 +131,7 @@ func diffDocs(before, after map[string][]string) Diff {
 }
 
 // differing counts the blocks that differ between two lists, taken as multisets so that a moved
-// block is not a change. A block turned into another is one: the larger of what only a has and
+// block is not counted. A block turned into another is one: the larger of what only a has and
 // what only b has.
 func differing(a, b []string) int {
 	count := map[string]int{}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -467,4 +468,32 @@ func TestRealUploadPrune(t *testing.T) {
 
 	_, _, err = run(t, uploadCmd, "-prune", "-prefix", "kb", "docs", dir)
 	wantErr(t, err, "folder")
+}
+
+// What the hash of a block leaves out is still a change: a merge would publish it, so the diff
+// has to show it.
+func TestRealDiffSeesWhatABlockHashDoesNot(t *testing.T) {
+	const doc = "## H\n\n[guide](https://old.example) and ![p](a.png)\n\n```sh\nls\n```\n\n- [ ] task\n\n1. first\n2. second\n"
+
+	startReal(t)
+	mustDB(t, "create", "docs")
+
+	for i, c := range []struct{ name, old, new string }{
+		{"link", "old.example", "new.example"},
+		{"image", "a.png", "b.png"},
+		{"depth", "## H", "### H"},
+		{"language", "```sh", "```bash"},
+		{"checkbox", "[ ] task", "[x] task"},
+		{"order", "1. first\n2. second", "1. second\n2. first"},
+	} {
+		must(t, uploadCmd, "docs", files(t, map[string]string{"d.md": doc}))
+		br := "b" + strconv.Itoa(i)
+		mustDB(t, "branch", "docs", br)
+		must(t, uploadCmd, br, files(t, map[string]string{"d.md": strings.Replace(doc, c.old, c.new, 1)}))
+
+		if out := mustDB(t, "diff", "docs", br); !strings.Contains(out, "~ d.md") {
+			t.Errorf("%s: %q", c.name, out)
+		}
+		mustDB(t, "rm", br)
+	}
 }
