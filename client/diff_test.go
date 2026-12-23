@@ -18,12 +18,29 @@ func TestDiffDocsSaysWhatABranchChanged(t *testing.T) {
 	if len(d.Removed) != 1 || d.Removed[0].Path != "gone.md" {
 		t.Fatalf("removed: %+v", d.Removed)
 	}
-	// b is gone, B and d are new: three blocks differ.
-	if len(d.Changed) != 3-2 || d.Changed[0].Path != "edit.md" || d.Changed[0].BlocksChanged != 3 {
+	// b became B and d is new: two blocks differ.
+	if len(d.Changed) != 3-2 || d.Changed[0].Path != "edit.md" || d.Changed[0].BlocksChanged != 2 {
 		t.Fatalf("changed: %+v", d.Changed)
 	}
 
 	if d.Empty() || !diffDocs(before, before).Empty() {
 		t.Fatal("Empty is wrong")
+	}
+}
+
+// The count of blocks that differ is never more than the document has, before or after.
+func TestARewrittenBlockCountsOnce(t *testing.T) {
+	for _, c := range []struct {
+		before, after []string
+		want          int
+	}{
+		{[]string{"a"}, []string{"b"}, 1},
+		{[]string{"a", "b"}, []string{"c"}, 2},
+		{[]string{"a"}, []string{"a", "a"}, 1},
+		{[]string{"a", "b"}, []string{"b", "a"}, 0},
+	} {
+		if got := differing(c.before, c.after); got != c.want {
+			t.Errorf("differing(%v, %v) = %d, want %d", c.before, c.after, got, c.want)
+		}
 	}
 }

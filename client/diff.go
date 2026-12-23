@@ -16,7 +16,8 @@ type DocChange struct {
 	// BlocksBefore and BlocksAfter are the document's block counts (0 where it is absent).
 	BlocksBefore int `json:"blocks_before"`
 	BlocksAfter  int `json:"blocks_after"`
-	// BlocksChanged is how many blocks differ, counting an added or removed one.
+	// BlocksChanged is how many blocks differ: a rewritten one counts once, as does an added or a
+	// removed one, so it is never more than the larger of the two counts.
 	BlocksChanged int `json:"blocks_changed"`
 }
 
@@ -99,27 +100,28 @@ func diffDocs(before, after map[string][]string) Diff {
 	return d
 }
 
-// differing counts the blocks that are in one list and not the other (as a multiset, so a moved
-// block is not a change but a block turned into another is two).
+// differing counts the blocks that differ between two lists, taken as multisets so that a moved
+// block is not a change. A block turned into another is one: the larger of what only a has and
+// what only b has.
 func differing(a, b []string) int {
 	count := map[string]int{}
 	for _, h := range a {
 		count[h]++
 	}
 
-	n := 0
+	added, removed := 0, 0
 
 	for _, h := range b {
 		if count[h] > 0 {
 			count[h]--
 		} else {
-			n++ // only in b
+			added++
 		}
 	}
 
 	for _, left := range count {
-		n += left // only in a
+		removed += left
 	}
 
-	return n
+	return max(added, removed)
 }

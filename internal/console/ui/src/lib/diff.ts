@@ -8,21 +8,22 @@ export interface Diff { added: DocChange[]; removed: DocChange[]; changed: DocCh
 
 export const diffIsEmpty = (d: Diff) => d.added.length + d.removed.length + d.changed.length === 0;
 
-// How many blocks are in one list and not the other, counting repeats: a moved block is no change,
-// a block turned into another is two.
+// How many blocks differ, counting repeats: a moved block is no change, and a block turned into
+// another is one (the larger of what only one list has).
 function differing(a: string[], b: string[]): number {
   const left = new Map<string, number>();
   for (const h of a) left.set(h, (left.get(h) ?? 0) + 1);
-  let n = 0;
+  let added = 0;
+  let removed = 0;
 
   for (const h of b) {
     const c = left.get(h) ?? 0;
 
-    if (c > 0) left.set(h, c - 1); else n++;
+    if (c > 0) left.set(h, c - 1); else added++;
   }
 
-  for (const c of left.values()) n += c;
-  return n;
+  for (const c of left.values()) removed += c;
+  return Math.max(added, removed);
 }
 
 export function diffDocs(before: Map<string, string[]>, after: Map<string, string[]>): Diff {
