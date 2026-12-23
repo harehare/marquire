@@ -5,7 +5,7 @@ inputs:
     description: The address of the Marquire service
     required: true
   token:
-    description: A token with db:read and db:write (db:admin to delete the branch on close), best limited to the database
+    description: A token with db:read and db:write, best limited to the database. db:admin also deletes the branch on close
     required: false
   database:
     description: The database to branch

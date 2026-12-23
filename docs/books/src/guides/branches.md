@@ -92,7 +92,7 @@ jobs:
           version: v0.1.0
 ```
 
-- Limit the token to the database: `marquire token create -name preview -scope db:read,db:write,db:admin -db myproject -days 90`. It reaches the database and its branches. `db:admin` is only for deleting the branch on close; without it the branch expires by itself (`ttl`, 7 days). Note that `db:admin` also allows deleting the database itself: [protect it](#protect-a-database), or leave the scope out.
+- Limit the token to the database: `marquire token create -name preview -scope db:read,db:write -db myproject -days 90`. It reaches the database and its branches, and the branch of a closed pull request expires by itself (`ttl`, 7 days). To delete it at once instead, the token also needs `db:admin`, which lets it delete the database or turn its protection off too.
 - A pull request from a fork is given no secrets, so it gets no preview.
 - `version` is the [release](https://github.com/harehare/marquire/releases) whose binary is downloaded.
 - Publishing what was merged is the job of the [workflow on `main`](knowledge-base.md#keep-it-up-to-date-from-ci).
