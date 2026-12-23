@@ -2,7 +2,8 @@
 // HTTP (see Handler). It speaks to the control plane through the public client, so it can do
 // nothing the caller's token cannot.
 //
-// By default it is read-only. Writing documents, deleting them and raw SQL need Options.Write.
+// By default it is read-only. Writing documents, deleting them, raw SQL and making a branch need
+// Options.Write. Nothing here merges a branch: that is left to a person, who can see what differs.
 // What a tool returns is text from the user's documents, which a model reads as context: it is
 // untrusted input, which is one more reason writing is opt-in.
 package mcpserver
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/harehare/marquire/client"
 )
@@ -27,7 +29,7 @@ const maxResult = 100_000
 type Options struct {
 	// Database pins every tool to one database (name or id). Empty lets tools name one.
 	Database string
-	// Write enables put_document, delete_document and query_sql.
+	// Write enables put_document, delete_document, query_sql and create_branch.
 	Write   bool
 	Version string
 }
@@ -135,17 +137,26 @@ func (s *Server) tools() []tool {
 		return map[string]any{"type": "object", "properties": props, "required": req}
 	}
 
+	// on adds the argument that points a tool at a branch of the database instead of at it.
+	on := func(props map[string]any) map[string]any {
+		props["branch"] = str("Act on this branch of the database (name or id) instead of on the database itself")
+		return props
+	}
+
 	ts := []tool{
 		{"list_databases", "List the databases you can use.", map[string]any{"type": "object", "properties": map[string]any{}}},
-		{"list_documents", "List documents (path, title, tags), optionally under a path prefix.", obj(nil, map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")})},
-		{"search", "Full-text search over document blocks. Returns matching blocks with their document path.", obj([]string{"query"}, map[string]any{"query": str("Words to match"), "limit": num("Default 20")})},
-		{"read_document", "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", obj([]string{"path"}, map[string]any{"path": str("Document path, e.g. notes/a.md")})},
+		{"list_documents", "List documents (path, title, tags), optionally under a path prefix.", obj(nil, on(map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")}))},
+		{"search", "Full-text search over document blocks. Returns matching blocks with their document path.", obj([]string{"query"}, on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")}))},
+		{"read_document", "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md")}))},
+		{"list_branches", "List the branches of a database: copies to try changes on, which expire.", obj(nil, map[string]any{})},
+		{"diff_branch", "Say which documents a branch adds, removes and changes compared with its database.", obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id")})},
 	}
 	if s.opt.Write {
 		ts = append(ts,
-			tool{"put_document", "Create or replace a Markdown document.", obj([]string{"path", "content"}, map[string]any{"path": str("Document path ending in .md"), "content": str("Markdown text")})},
-			tool{"delete_document", "Delete a document by path. This cannot be undone.", obj([]string{"path"}, map[string]any{"path": str("Document path")})},
-			tool{"query_sql", "Run a SQL statement against the database (tables: documents, blocks). It may modify data.", obj([]string{"query"}, map[string]any{"query": str("SQL")})},
+			tool{"create_branch", "Make a branch of the database: it starts as the database is now, and writes to it do not reach the database. Use it to propose changes for a person to review and merge.", obj([]string{"name"}, map[string]any{"name": str("Name of the new branch, unique in the organization"), "ttl_hours": num("Hours until it is deleted. Default 168, at most 720")})},
+			tool{"put_document", "Create or replace a Markdown document.", obj([]string{"path", "content"}, on(map[string]any{"path": str("Document path ending in .md"), "content": str("Markdown text")}))},
+			tool{"delete_document", "Delete a document by path. This cannot be undone.", obj([]string{"path"}, on(map[string]any{"path": str("Document path")}))},
+			tool{"query_sql", "Run a SQL statement against the database (tables: documents, blocks). It may modify data.", obj([]string{"query"}, on(map[string]any{"query": str("SQL")}))},
 		)
 	}
 
@@ -179,6 +190,30 @@ func (s *Server) database(ctx context.Context, name string) (string, error) {
 	return d.ID, nil
 }
 
+func branchRow(d client.Database) any {
+	row := struct{ ID, Name, State, Expires string }{ID: d.ID, Name: d.Name, State: d.State}
+	if d.Branch != nil {
+		row.Expires = d.Branch.ExpireTime
+	}
+
+	return row
+}
+
+// branch resolves a branch of the database source. Anything else is refused, so that a server
+// pinned to one database reaches no other through the argument.
+func (s *Server) branch(ctx context.Context, source, name string) (string, error) {
+	d, err := s.c.FindDatabase(ctx, name)
+	if err != nil {
+		return "", err
+	}
+
+	if d.Branch == nil || d.Branch.DatabaseID != source {
+		return "", fmt.Errorf("%q is not a branch of this database (see list_branches)", name)
+	}
+
+	return d.ID, nil
+}
+
 func asJSON(v any) (string, error) {
 	b, err := json.MarshalIndent(v, "", "  ")
 	return string(b), err
@@ -186,8 +221,9 @@ func asJSON(v any) (string, error) {
 
 func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	var a struct {
-		Database, Prefix, After, Query, Path, Content string
-		Limit                                         int
+		Database, Prefix, After, Query, Path, Content, Branch, Name string
+		Limit                                                       int
+		TTLHours                                                    int `json:"ttl_hours"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -212,13 +248,13 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 		return asJSON(out)
 	}
 
-	write := map[string]bool{"put_document": true, "delete_document": true, "query_sql": true}
+	write := map[string]bool{"put_document": true, "delete_document": true, "query_sql": true, "create_branch": true}
 	if write[name] && !s.opt.Write {
 		return "", fmt.Errorf("%s is disabled: add ?write=true to the server URL", name)
 	}
 
 	switch name {
-	case "list_documents", "search", "read_document", "put_document", "delete_document", "query_sql":
+	case "list_documents", "search", "read_document", "put_document", "delete_document", "query_sql", "list_branches", "diff_branch", "create_branch":
 	default:
 		return "", fmt.Errorf("unknown tool %q", name)
 	}
@@ -226,6 +262,56 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 	id, err := s.database(ctx, a.Database)
 	if err != nil {
 		return "", err
+	}
+
+	switch name {
+	case "create_branch":
+		if a.Name == "" {
+			return "", errors.New("name is required")
+		}
+
+		d, err := s.c.Branch(ctx, id, a.Name, time.Duration(a.TTLHours)*time.Hour)
+		if err != nil {
+			return "", err
+		}
+
+		return asJSON(branchRow(d))
+	case "list_branches":
+		ds, err := s.c.ListDatabases(ctx)
+		if err != nil {
+			return "", err
+		}
+		out := []any{}
+
+		for _, d := range ds {
+			if d.Branch != nil && d.Branch.DatabaseID == id {
+				out = append(out, branchRow(d))
+			}
+		}
+
+		return asJSON(out)
+	case "diff_branch":
+		if a.Branch == "" {
+			return "", errors.New("branch is required")
+		}
+
+		br, err := s.branch(ctx, id, a.Branch)
+		if err != nil {
+			return "", err
+		}
+
+		d, err := s.c.DiffDatabases(ctx, id, br)
+		if err != nil {
+			return "", err
+		}
+
+		return asJSON(d)
+	}
+
+	if a.Branch != "" {
+		if id, err = s.branch(ctx, id, a.Branch); err != nil {
+			return "", err
+		}
 	}
 
 	switch name {

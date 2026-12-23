@@ -112,7 +112,7 @@ func TestMCPServer(t *testing.T) {
 
 		return strings.Join(n, ",")
 	}
-	if got := names(p.call("tools/list", nil)); got != "list_databases,list_documents,search,read_document" {
+	if got := names(p.call("tools/list", nil)); got != "list_databases,list_documents,search,read_document,list_branches,diff_branch" {
 		t.Fatalf("tools = %s", got)
 	}
 

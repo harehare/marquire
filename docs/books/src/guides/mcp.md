@@ -55,7 +55,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 | Parameter | Effect |
 | --- | --- |
 | `db=NAME` | Serve only this database. Without it, every tool takes a `database` argument |
-| `write=true` | Also offer the tools that change data. The token needs `db:write` as well |
+| `write=true` | Also offer the tools that change data, `create_branch` among them. The token needs `db:write` as well |
 
 ## Tools
 
@@ -68,6 +68,19 @@ Another client needs the same two things: the URL and the `Authorization` header
 | `put_document` | Create or replace a Markdown document | `write=true` |
 | `delete_document` | Delete a document | `write=true` |
 | `query_sql` | Run SQL (`mq()` is available) | `write=true` |
+| `list_branches` | The [branches](branches.md) of a database | always |
+| `diff_branch` | The documents a branch adds, removes and changes | always |
+| `create_branch` | Make a branch of a database | `write=true` |
+
+The tools that list, search, read, write and query take an optional `branch`: the name of a branch of the database, to act on instead of the database. With `db=` it has to be a branch of that database.
+
+## Changes a person reviews
+
+Ask the assistant to make its changes on a branch. It calls `create_branch`, writes with `branch`, and shows `diff_branch`; you look and publish it with `marquire db merge <branch>` or in the console. No tool merges.
+
+Writing to the database itself stays possible with `write=true`, whatever the assistant was asked. To rule that out, [protect the database](branches.md#protect-a-database): then it changes only by a merge.
+
+The token needs access to the database; a [token limited to it](tokens.md) reaches its branches too.
 
 A result is cut at 100,000 bytes. Calls count against your monthly [limit](../reference/limits.md) like any other request.
 
