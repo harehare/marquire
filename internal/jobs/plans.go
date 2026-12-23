@@ -177,32 +177,6 @@ func dropBackup(ctx context.Context, tx store.Store, b store.Backup, at time.Tim
 	return err
 }
 
-// dropSnapshot forgets the backup a branch was copied from, and queues the removal of what it
-// stored. A snapshot that is already gone is not an error: the step may run twice.
-func dropSnapshot(ctx context.Context, e *stepEnv) error {
-	d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
-	if err != nil {
-		return err
-	}
-
-	if d.RestoredToTime != "" {
-		return nil // made from a backup the person has; it stays
-	}
-
-	return e.Store.Tx(ctx, func(tx store.Store) error {
-		b, err := tx.GetBackup(ctx, e.Op.OrgID, d.RestoredFromBackup)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil
-		}
-
-		if err != nil {
-			return err
-		}
-
-		return dropBackup(ctx, tx, b, e.Now(), "the copy of database "+string(b.DatabaseID)+" for a branch is no longer needed")
-	})
-}
-
 // failedRewrite is what a compaction or a detach does when it gives up. The hold is lifted, so the
 // database serves again, and the backup that was to hold its new base is accounted for:
 //
@@ -337,64 +311,22 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 			return e.Store.SetDatabaseStatus(ctx, dbID(e.Op), store.DatabaseFailed, nil, nil, e.Now())
 		},
 	},
-	// A branch is a restore of a backup made just now: snapshot the source, build the copy from
-	// the snapshot, then drop the snapshot. The source keeps serving throughout. A branch with no
-	// snapshot (RestoredFromBackup is empty) shares the source's pages instead, and skips both.
+	// A branch shares its source's pages: it is made at once, and the source keeps serving.
 	store.OpBranchDatabase: {
 		Steps: []opStep{
-			{Name: "snapshot",
+			{Name: "branch",
 				Do: func(ctx context.Context, e *stepEnv) error {
 					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
 					if err != nil {
 						return err
 					}
 
-					if d.RestoredFromBackup == "" || d.RestoredToTime != "" {
-						return nil // a copy-on-write branch needs no snapshot, nor does one made from a backup at a point in time
-					}
-
-					n, err := e.Prov.Backup(ctx, d.RestoredFromDatabase, d.RestoredFromBackup)
-					if err != nil {
-						return err
-					}
-
-					return e.Store.SetBackupStatus(ctx, e.Op.OrgID, d.RestoredFromBackup, store.BackupAvailable, n)
-				},
-				Undo: func(ctx context.Context, e *stepEnv) error {
-					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
-					if err != nil {
-						return err
-					}
-
-					if d.RestoredFromBackup == "" || d.RestoredToTime != "" {
-						return nil
-					}
-
-					return e.Prov.DeleteBackup(ctx, d.RestoredFromDatabase, d.RestoredFromBackup)
-				}},
-			{Name: "copy",
-				Do: func(ctx context.Context, e *stepEnv) error {
-					d, err := e.Store.GetDatabaseAny(ctx, dbID(e.Op))
-					if err != nil {
-						return err
-					}
-
-					if d.RestoredFromBackup == "" {
-						// Made at once, sharing the source's pages; no copy of the data.
-						return e.Prov.Branch(ctx, spec(d), d.RestoredFromDatabase)
-					}
-
-					return e.Prov.Restore(ctx, spec(d), d.RestoredFromDatabase, d.RestoredFromBackup, d.RestoredToTime)
+					return e.Prov.Branch(ctx, spec(d), d.RestoredFromDatabase)
 				},
 				Undo: func(ctx context.Context, e *stepEnv) error { return e.Prov.Destroy(ctx, dbID(e.Op)) }},
 			activate,
-			{Name: "cleanup", Do: dropSnapshot},
 		},
 		OnFail: func(ctx context.Context, e *stepEnv) error {
-			if err := dropSnapshot(ctx, e); err != nil {
-				return err
-			}
-
 			return e.Store.SetDatabaseStatus(ctx, dbID(e.Op), store.DatabaseFailed, nil, nil, e.Now())
 		},
 	},

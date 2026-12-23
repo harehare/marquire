@@ -251,7 +251,7 @@ test("a database is protected, unprotected and renamed; a protected one is not d
   await c.deleteDatabase(prod.id);
   await assert.rejects(c.getDatabase(prod.id), (e: MarquireError) => e.status === 404);
 
-  // A branch that shares no pages with its source (this one is a copy) is neither merged nor reset.
+  // A branch that shares no pages with its source (the fake provisioner starts no instance for this one) is neither merged nor reset.
   const src = await c.createDatabase("src");
   const br = await c.branch(src.id, "pr-1");
   await assert.rejects(c.mergeBranch(br.id), MarquireError);

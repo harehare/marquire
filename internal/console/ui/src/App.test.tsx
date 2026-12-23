@@ -262,28 +262,6 @@ describe("console", () => {
     expect(await screen.findByText("the branch has branches of its own")).toBeInTheDocument();
   });
 
-  it("branches a database as it was at a time", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
-    mockApi({
-      "GET /v1/databases/d1": dbs.items[0],
-      "GET /v1/databases/d1/backups": { items: [] },
-      "GET /v1/databases/d1/backup-policy": { enabled: false, interval_seconds: 86400, retain: 7 },
-      "POST /v1/databases/d1/branches": { id: "op1", state: "pending" },
-    });
-    mount("/databases/d1");
-    await userEvent.click(await screen.findByRole("tab", { name: "Backups" }));
-    await userEvent.type(screen.getByLabelText("branch name"), "then");
-    await userEvent.type(screen.getByLabelText("branch as of"), "2026-01-02T03:04");
-    await userEvent.click(screen.getByRole("button", { name: "Branch" }));
-    await waitFor(() => {
-      const post = vi.mocked(fetch).mock.calls.find(([u, i]) => String(u).endsWith("/d1/branches") && i?.method === "POST");
-      expect(post).toBeTruthy();
-      const body = JSON.parse(String(post![1]!.body));
-      expect(body.name).toBe("then");
-      expect(new Date(body.from_time).getTime()).toBe(new Date("2026-01-02T03:04").getTime());
-    });
-  });
-
   it("shows what a database used", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     const t = (m: number) => new Date(Date.UTC(2026, 0, 1, 10, m)).toISOString();

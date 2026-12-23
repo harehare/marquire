@@ -53,7 +53,7 @@ All layers can live in one process (`marquire serve`) or the agent can run elsew
 - Users see only that. Inside, the instance cycles `stopped`, `starting`, `ready`, `idle` and `stopping`. After `--idle-after` without queries the gateway asks for `stopped`. The next query asks for `running` and waits up to 30 seconds (a cold start, marked by `X-Marquire-Cold-Start: true`).
 - `generation` is the desired spec, `observed_generation` the one actually applied. The gap is drift, and the reconcile loop closes it.
 - Restore always creates a new database. It never changes the source.
-- A branch is a restore of a backup taken just now (kind `branch`, hidden from the backup list and removed when the copy is ready) into a database with `branched_from` and `expires_at`. The scheduler deletes expired branches through the ordinary delete operation. Branches do not count in `max_databases`; `max_branches` limits them.
+- A branch is a copy-on-write database (mq-db `branch`) with `branched_from` and `expires_at`: it reads its source's pages, so it runs on the source's host, and the source is not compacted, deleted, moved or upgraded while it has one. The scheduler deletes expired branches through the ordinary delete operation. Branches do not count in `max_databases`; `max_branches` limits them.
 - `config.idle_after_s` gives a database its own idle time (0: always on, limited by `max_always_on_databases`). The gateway's reaper stops what is idle by its own time and restarts always-on databases that are stopped. `POST /databases/{id}/wake` starts one ahead of a query.
 
 ## 5. Jobs

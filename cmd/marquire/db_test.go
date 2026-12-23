@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harehare/marquire/internal/app"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -177,13 +176,6 @@ func TestDbBranch(t *testing.T) {
 	_, _, err := db(t, "branch", "docs", "pr-2", "-ttl", "1s")
 	wantErr(t, err)
 
-	_, _, err = db(t, "branch", "docs", "pr-3", "-at", "yesterday-ish")
-	wantErr(t, err)
-
-	// Asking for a time before any backup says so rather than making a branch.
-	_, _, err = db(t, "branch", "docs", "then", "-at", "36h")
-	wantErr(t, err)
-
 	if got, _ := s.c.ListDatabases(t.Context()); len(got) != 2 {
 		t.Fatalf("%d databases, want the source and one branch", len(got))
 	}
@@ -237,7 +229,7 @@ func TestDbInsightsPrintsItsHeader(t *testing.T) {
 
 func cowBranchViaTheCLI(t *testing.T) (s *service, src, br string) {
 	t.Helper()
-	s = startService(t, func(s *app.Settings) { s.BranchCOW = true })
+	s = startService(t)
 	src = mustDB(t, "create", "docs")
 	br = mustDB(t, "branch", "docs", "pr-1")
 

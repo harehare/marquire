@@ -11,31 +11,25 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-// branch makes the rows the API makes for a branch of src: the snapshot, the database and the operation.
-func (e *env) branch(src store.Database, name string, ttl time.Duration) (store.Database, store.Operation, store.Backup) {
+// branch makes the rows the API makes for a branch of src: the database and the operation.
+func (e *env) branch(src store.Database, name string, ttl time.Duration) (store.Database, store.Operation) {
 	e.t.Helper()
 	now := e.clk.Now()
-	snap := store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: src.ID, Kind: store.BackupBranch, State: store.BackupPending, CreatedAt: now}
-	must(e.t, e.st.CreateBackup(ctx, snap))
 
 	exp := now.Add(ttl)
 	d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: name, MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
-		RestoredFromDatabase: src.ID, RestoredFromBackup: snap.ID, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
+		RestoredFromDatabase: src.ID, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
 	must(e.t, e.st.CreateDatabase(ctx, d))
 
-	return d, e.op("branch_database", d.ID, d.ID.Resource()), snap
+	return d, e.op("branch_database", d.ID, d.ID.Resource())
 }
 
-func TestBranchCopiesTheSourceAndDropsItsSnapshot(t *testing.T) {
+func TestABranchSharesItsSourcesPages(t *testing.T) {
 	e := newEnv(t)
-	src, op := e.database("docs")
+	src, _ := e.database("docs")
 	e.drain(e.worker("w1"))
 
-	if got := e.get(op); got.State != "succeeded" {
-		t.Fatalf("source: %+v", got)
-	}
-
-	br, bop, snap := e.branch(src, "preview", time.Hour)
+	br, bop := e.branch(src, "preview", time.Hour)
 	e.drain(e.worker("w1"))
 
 	if got := e.get(bop); got.State != "succeeded" {
@@ -46,12 +40,12 @@ func TestBranchCopiesTheSourceAndDropsItsSnapshot(t *testing.T) {
 		t.Fatalf("branch: %+v", got)
 	}
 
-	if e.prov.RestoredFrom(br.ID) == nil {
-		t.Fatal("the branch holds nothing of the source")
+	if e.prov.BranchedFrom(br.ID) != src.ID || e.prov.RestoredFrom(br.ID) != nil {
+		t.Fatalf("made by %q, restored: %v", e.prov.BranchedFrom(br.ID), e.prov.RestoredFrom(br.ID))
 	}
-	// The snapshot is not the person's to keep: its record is gone, and what it stored is queued for removal.
-	if _, err := e.st.GetBackup(ctx, e.org.ID, snap.ID); err != store.ErrNotFound {
-		t.Fatalf("the snapshot is still there: %v", err)
+
+	if bs, _, err := e.st.ListBackups(ctx, e.org.ID, src.ID, store.Page{Size: 10}); err != nil || len(bs) != 0 {
+		t.Fatalf("a backup of the source was taken: %+v %v", bs, err)
 	}
 	// The source was not touched.
 	if got := e.db(src); got.State != "active" || got.Generation != src.Generation {
@@ -59,13 +53,13 @@ func TestBranchCopiesTheSourceAndDropsItsSnapshot(t *testing.T) {
 	}
 }
 
-func TestAFailedBranchIsMarkedFailedAndLeavesNoSnapshot(t *testing.T) {
+func TestAFailedBranchIsMarkedFailed(t *testing.T) {
 	e := newEnv(t)
 	src, _ := e.database("docs")
 	e.drain(e.worker("w1"))
 
-	e.prov.Inject("Restore", provision.ErrPermanent)
-	br, bop, snap := e.branch(src, "preview", time.Hour)
+	e.prov.Inject("Branch", provision.ErrPermanent)
+	br, bop := e.branch(src, "preview", time.Hour)
 	e.drain(e.worker("w1"))
 
 	if got := e.get(bop); got.State != "failed" {
@@ -75,10 +69,6 @@ func TestAFailedBranchIsMarkedFailedAndLeavesNoSnapshot(t *testing.T) {
 	if got := e.db(br); got.State != "failed" {
 		t.Fatalf("branch: %+v", got)
 	}
-
-	if _, err := e.st.GetBackup(ctx, e.org.ID, snap.ID); err != store.ErrNotFound {
-		t.Fatalf("the snapshot is still there: %v", err)
-	}
 }
 
 func TestBranchesPastTheirTimeAreDeleted(t *testing.T) {
@@ -86,8 +76,8 @@ func TestBranchesPastTheirTimeAreDeleted(t *testing.T) {
 	src, _ := e.database("docs")
 	e.drain(e.worker("w1"))
 
-	br, _, _ := e.branch(src, "preview", time.Hour)
-	long, _, _ := e.branch(src, "long", 24*time.Hour)
+	br, _ := e.branch(src, "preview", time.Hour)
+	long, _ := e.branch(src, "long", 24*time.Hour)
 	e.drain(e.worker("w1"))
 
 	sch := jobs.NewScheduler(e.st, e.log)
@@ -128,65 +118,14 @@ func TestBranchesPastTheirTimeAreDeleted(t *testing.T) {
 	}
 }
 
-// A branch with no snapshot shares the source's pages: the job asks for no backup, and the branch
-// is made by Branch, not Restore.
-func TestACopyOnWriteBranchIsMadeWithoutASnapshot(t *testing.T) {
-	e := newEnv(t)
-	src, _ := e.database("docs")
-	e.drain(e.worker("w1"))
-
-	now := e.clk.Now()
-	exp := now.Add(time.Hour)
-	d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "preview", MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
-		RestoredFromDatabase: src.ID, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
-	must(t, e.st.CreateDatabase(ctx, d))
-	bop := e.op("branch_database", d.ID, d.ID.Resource())
-	e.drain(e.worker("w1"))
-
-	if got := e.get(bop); got.State != "succeeded" {
-		t.Fatalf("operation: %+v", got)
-	}
-
-	if got := e.db(d); got.State != "active" {
-		t.Fatalf("branch: %+v", got)
-	}
-
-	if e.prov.BranchedFrom(d.ID) != src.ID || e.prov.RestoredFrom(d.ID) != nil {
-		t.Fatalf("made by %q, restored: %v", e.prov.BranchedFrom(d.ID), e.prov.RestoredFrom(d.ID))
-	}
-}
-
-func TestAFailedCopyOnWriteBranchIsMarkedFailedAndRemoved(t *testing.T) {
-	e := newEnv(t)
-	src, _ := e.database("docs")
-	e.drain(e.worker("w1"))
-
-	e.prov.Inject("Branch", provision.ErrPermanent)
-	now := e.clk.Now()
-	exp := now.Add(time.Hour)
-	d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "preview", MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
-		RestoredFromDatabase: src.ID, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
-	must(t, e.st.CreateDatabase(ctx, d))
-	bop := e.op("branch_database", d.ID, d.ID.Resource())
-	e.drain(e.worker("w1"))
-
-	if got := e.get(bop); got.State != "failed" {
-		t.Fatalf("operation: %+v", got)
-	}
-
-	if got := e.db(d); got.State != "failed" {
-		t.Fatalf("branch: %+v", got)
-	}
-}
-
 // A branch that other branches read pages from is not deleted at its time: they go first.
 func TestAnExpiredBranchWithBranchesOfItsOwnStaysUntilTheyAreGone(t *testing.T) {
 	e := newEnv(t)
 	src, _ := e.database("docs")
 	e.drain(e.worker("w1"))
 
-	mid, _, _ := e.branch(src, "mid", time.Hour)
-	leaf, _, _ := e.branch(src, "leaf", 3*time.Hour)
+	mid, _ := e.branch(src, "mid", time.Hour)
+	leaf, _ := e.branch(src, "leaf", 3*time.Hour)
 	e.drain(e.worker("w1"))
 	for _, d := range []store.Database{mid, leaf} {
 		must(t, e.st.PutInstance(ctx, store.Instance{DatabaseID: d.ID, OrgID: e.org.ID, MqdbVersion: d.MqdbVersion, Generation: 1, DataKey: "k", Run: store.RunStopped, CreatedAt: e.clk.Now(), UpdatedAt: e.clk.Now()}))
@@ -294,44 +233,6 @@ func TestAFailedDetachLeavesTheBranchAsItWas(t *testing.T) {
 
 	if bk, _ := e.st.GetBackup(ctx, e.org.ID, b.ID); bk.State != store.BackupFailed {
 		t.Fatalf("backup: %+v", bk)
-	}
-}
-
-// A branch from a point in time is a restore of a backup the person has, replayed to the time.
-// That backup is not a snapshot, so it must not be dropped when the branch is ready, nor when it fails.
-func TestABranchFromAPointInTimeKeepsTheBackupItIsMadeFrom(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		e := newEnv(t)
-		src := e.activeDB("docs")
-		b := store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: src.ID, Kind: "manual", State: "pending", CreatedAt: e.clk.Now()}
-		must(t, e.st.CreateBackup(ctx, b))
-		e.op("create_backup", src.ID, "backups/"+b.ID)
-		e.drain(e.worker("w"))
-
-		if fail {
-			e.prov.Inject("Restore", provision.ErrPermanent)
-		}
-		now := e.clk.Now()
-		exp := now.Add(time.Hour)
-		at := now.Add(-time.Minute).UTC().Format("2006-01-02T15:04:05.000Z")
-		d := store.Database{ID: ids.NewDatabaseID(), OrgID: e.org.ID, Name: "then", MqdbVersion: src.MqdbVersion, State: "creating", Version: 1, Generation: 1,
-			RestoredFromDatabase: src.ID, RestoredFromBackup: b.ID, RestoredToTime: at, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
-		must(t, e.st.CreateDatabase(ctx, d))
-		op := e.op("branch_database", d.ID, d.ID.Resource())
-		e.drain(e.worker("w"))
-
-		want := map[bool]string{false: "succeeded", true: "failed"}[fail]
-		if got := e.get(op); string(got.State) != want {
-			t.Fatalf("fail=%v: operation %+v, want %s", fail, got, want)
-		}
-
-		if got, err := e.st.GetBackup(ctx, e.org.ID, b.ID); err != nil || got.State != store.BackupAvailable {
-			t.Fatalf("fail=%v: the person's backup was %+v, %v", fail, got, err)
-		}
-
-		if !fail && e.prov.RestoredTo(d.ID) != at {
-			t.Fatalf("restored to %q, want %q", e.prov.RestoredTo(d.ID), at)
-		}
 	}
 }
 

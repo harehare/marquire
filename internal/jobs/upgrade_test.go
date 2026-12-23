@@ -103,7 +103,7 @@ func TestUpgradeRestartsFewRunningDatabasesAtATimeAndLeavesBranchesAlone(t *test
 		e.activeAt("db"+string(rune('a'+i)), "0.5.0", store.RunRunning)
 	}
 	src := e.activeAt("src", "0.5.1", store.RunStopped)
-	br, _, _ := e.branch(src, "preview", time.Hour)
+	br, _ := e.branch(src, "preview", time.Hour)
 	br.MqdbVersion = "0.5.0"
 	s := e.upgrader("0.5.1")
 

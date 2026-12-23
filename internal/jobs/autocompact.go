@@ -152,6 +152,10 @@ func (s *Scheduler) compactOne(ctx context.Context, in store.Instance, dead int6
 			return nil
 		}
 
+		if err := tx.LockOrg(ctx, d.OrgID); err != nil {
+			return err
+		}
+
 		if busy, err := tx.HasActiveOperation(ctx, d.ID.Resource()); err != nil || busy {
 			return err
 		}

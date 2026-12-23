@@ -26,7 +26,7 @@ user commands:
   login      sign in and save a token
   logout     forget the saved token
   whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] [-at <time|ago>] | compact <db> | detach <branch> | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>
+  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | detach <branch> | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>
   query      run SQL against a database: marquire query <db> "SELECT ... WHERE x = $1" [-p value]... | -f <file> | -tx '[...]'
   upload     upload Markdown files: marquire upload <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
@@ -190,29 +190,6 @@ func reorder(args []string, valued ...string) []string {
 
 // ms writes a duration given in milliseconds.
 func ms(n int64) string { return (time.Duration(n) * time.Millisecond).String() }
-
-// parseAt reads the -at of db branch: empty is now (the zero time), a duration is that long ago,
-// and anything else is an RFC 3339 time.
-func parseAt(v string, now time.Time) (time.Time, error) {
-	if v == "" {
-		return time.Time{}, nil
-	}
-
-	if d, err := time.ParseDuration(v); err == nil {
-		if d <= 0 {
-			return time.Time{}, errors.New("-at: a time ago must be positive, such as 90m")
-		}
-
-		return now.Add(-d), nil
-	}
-
-	t, err := time.Parse(time.RFC3339, v)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("-at: %q is neither a time such as 2026-01-02T15:04:05Z nor a time ago such as 90m", v)
-	}
-
-	return t, nil
-}
 
 // humanBytes writes a size the way people read it: 1.5 MiB.
 func humanBytes(n int64) string {

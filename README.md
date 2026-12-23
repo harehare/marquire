@@ -98,8 +98,7 @@ marquire token create -name ci -scope db:read -db docs -days 30
 marquire session ls                           # where you are signed in; rm <id> | rm-others to sign out
 marquire backup create docs
 marquire db branch docs pr-142 -ttl 72h     # a copy that deletes itself; db detach <branch> keeps it
-marquire db branch docs before-upload -at 90m  # a copy of how it was 90 minutes ago
-marquire db merge pr-142                     # publish a --branch-cow branch on its source; db reset takes it back
+marquire db merge pr-142                     # publish a branch on its source; db reset takes it back
 marquire db diff docs pr-142                 # which documents the branch changed
 marquire db metrics docs -range 24h          # CPU, memory and store size over time
 marquire db compact docs                     # reclaim dead space (stops the database while it runs)

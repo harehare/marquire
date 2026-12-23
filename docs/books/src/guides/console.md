@@ -16,7 +16,7 @@ The first screen shows totals for the organization, a card for each database, qu
 | Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. [More](insights.md) |
 | Documents | Upload, filter by path, title or `#tag`, preview and delete |
 | Connect | Commands and code for this database |
-| Backups | Create, restore into a new database, download. Also **Branch** (a copy that deletes itself), and **Compact** (reclaim dead space) or, for a branch that shares its source's pages, **Make standalone** |
+| Backups | Create, restore into a new database, download. Also **Branch** (deletes itself), and **Compact** (reclaim dead space) or, for a branch that shares its source's pages, **Make standalone** |
 
 Usage comes from a reading the host takes about once a minute while the database runs, and is kept for 7 days (`GET /v1/databases/{id}/metrics`). Looking at it does not wake the database or count as a query. Memory and CPU need cgroups on the host (see `MARQUIRE_CGROUP`); without them only the size of the store is shown.
 

@@ -149,16 +149,15 @@ function Branch({ d }: { d: Database }) {
   const me = useMe();
   const [name, setName] = useState("");
   const [ttl, setTtl] = useState(7 * 86400);
-  const [asOf, setAsOf] = useState("");
   return (
     <div>
       <h2>Branch</h2>
       <div className="card">
-        <p className="muted">Copy {d.name} into a new database to try changes on, as it is now or as it was at a time you choose. {d.name} is not touched, and the branch deletes itself when its time is up.</p>
+        <p className="muted">Copy {d.name} into a new database to try changes on, as it is now. {d.name} is not touched, and the branch deletes itself when its time is up.</p>
         <form className="row" onSubmit={async (ev) => {
           ev.preventDefault();
 
-          if (await run(() => api("POST", `/databases/${d.id}/branches`, { name, ttl_seconds: ttl, ...(asOf ? { from_time: new Date(asOf).toISOString() } : {}) }, idempotencyKey()), "Branching started. The new database appears in the list while it is copied.")) navigate(orgPath(me.org.id, "/databases"));
+          if (await run(() => api("POST", `/databases/${d.id}/branches`, { name, ttl_seconds: ttl }, idempotencyKey()), "Branching started. The new database appears in the list while it is copied.")) navigate(orgPath(me.org.id, "/databases"));
         }}>
           <label>Name of the branch
             <input placeholder={d.name + "-preview"} required pattern={DB_NAME_PATTERN} aria-label="branch name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
@@ -167,9 +166,6 @@ function Branch({ d }: { d: Database }) {
             <select aria-label="branch time to live" value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
               {TTL_CHOICES.map(([s, t]) => <option key={s} value={s}>{t}</option>)}
             </select>
-          </label>
-          <label>As of (optional)
-            <input type="datetime-local" aria-label="branch as of" max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)} value={asOf} onChange={(e) => setAsOf(e.target.value)} />
           </label>
           <button className="primary" type="submit" disabled={d.state !== "active" || !me.user.email_verified}>Branch</button>
         </form>

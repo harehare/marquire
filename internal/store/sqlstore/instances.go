@@ -303,10 +303,27 @@ func (s *Store) SetInstanceCow(ctx context.Context, id, base ids.DatabaseID) err
 	return s.one(ctx, `UPDATE instances SET cow_of = ? WHERE database_id = ?`, base, id)
 }
 
+func (s *Store) ExpireBranchesOf(ctx context.Context, base ids.DatabaseID, at time.Time) (int, error) {
+	res, err := s.execChange(ctx, `UPDATE databases SET expires_at = ?, version = version + 1, updated_at = ?
+		WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND id IN (SELECT database_id FROM instances WHERE cow_of = ? AND run <> 'absent')`, micros(at), micros(at), base)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+
+	return int(n), err
+}
+
 func (s *Store) CountCowBranches(ctx context.Context, base ids.DatabaseID) (int, error) {
 	var n int
 
-	err := s.queryRow(ctx, `SELECT COUNT(*) FROM instances WHERE cow_of = ? AND run <> 'absent'`, base).Scan(&n)
+	// The second count is the branches still being made: they have no instance marked yet, and the
+	// source must be left alone from the moment one is asked for.
+	err := s.queryRow(ctx, `SELECT
+		(SELECT COUNT(*) FROM instances WHERE cow_of = ? AND run <> 'absent') +
+		(SELECT COUNT(*) FROM databases d WHERE d.branched_from = ?
+			AND EXISTS (SELECT 1 FROM operations o WHERE o.target = 'databases/' || d.id AND o.type = 'branch_database' AND o.state IN ('pending', 'running'))
+			AND NOT EXISTS (SELECT 1 FROM instances i WHERE i.database_id = d.id AND i.cow_of <> ''))`, base, base).Scan(&n)
 
 	return n, err
 }

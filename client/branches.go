@@ -9,22 +9,11 @@ import (
 // Branch copies a database into a new one that is deleted after ttl (zero: the service's default,
 // 7 days) and waits for it. The source is not changed.
 func (c *Client) Branch(ctx context.Context, dbID, newName string, ttl time.Duration) (Database, error) {
-	return c.BranchAt(ctx, dbID, newName, ttl, time.Time{})
-}
-
-// BranchAt is Branch from the database as it was at a time: it is made from the newest backup
-// taken at or before it, replayed to it. A zero time is now. A time before the database's oldest
-// backup, or in the future, is refused.
-func (c *Client) BranchAt(ctx context.Context, dbID, newName string, ttl time.Duration, from time.Time) (Database, error) {
 	var op Operation
 
 	body := map[string]any{"name": newName}
 	if ttl > 0 {
 		body["ttl_seconds"] = int(ttl / time.Second)
-	}
-
-	if !from.IsZero() {
-		body["from_time"] = from.UTC().Format(time.RFC3339Nano)
 	}
 
 	if _, err := c.do(ctx, "POST", "/v1/databases/"+dbID+"/branches", body, idem(), &op); err != nil {

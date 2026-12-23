@@ -202,15 +202,12 @@ class Marquire:
         op = self._request("POST", f"/v1/databases/{db_id}/purge", None, {"Idempotency-Key": _key()})[0]
         self.wait(op["id"])
 
-    def branch(self, db_id: str, name: str, *, ttl_seconds: Optional[int] = None, from_time: Optional[str] = None) -> dict:
+    def branch(self, db_id: str, name: str, *, ttl_seconds: Optional[int] = None) -> dict:
         """Copies a database into a new one that is deleted after ttl_seconds (default 7 days, at most
-        30), and waits for it. The source is not changed. from_time (RFC 3339) makes it from the database
-        as it was then: the newest backup before it, replayed to it."""
+        30), and waits for it. The source is not changed."""
         body: dict[str, Any] = {"name": name}
         if ttl_seconds:
             body["ttl_seconds"] = ttl_seconds
-        if from_time:
-            body["from_time"] = from_time
         return self._finish(self._request("POST", f"/v1/databases/{db_id}/branches", body, {"Idempotency-Key": _key()})[0])
 
     def restore(self, db_id: str, backup_id: str, new_name: str) -> dict:

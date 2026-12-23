@@ -57,7 +57,7 @@ function Preview({ source, branch, verb }: { source: string; branch: string; ver
 }
 
 // Publishing a branch's changes on the database it was made from, and taking the branch back to it.
-// Only a branch that shares its source's pages can: one made from a copy has nothing to merge by.
+// Only a branch that shares its source's pages can: a detached one has nothing to merge by.
 export function MergePanel({ d }: { d: Database }) {
   const act = useAction();
   const me = useMe();

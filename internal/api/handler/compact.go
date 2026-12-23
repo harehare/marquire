@@ -49,6 +49,10 @@ func (s *Server) CompactDatabase(ctx context.Context, req gen.CompactDatabaseReq
 			return operationResult{}, errConflict("this database is a copy-on-write branch and shares pages with its source; it cannot be compacted")
 		}
 
+		if err := tx.LockOrg(ctx, p.OrgID); err != nil {
+			return operationResult{}, err
+		}
+
 		if n, err := tx.CountCowBranches(ctx, d.ID); err != nil {
 			return operationResult{}, err
 		} else if n > 0 {

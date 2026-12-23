@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/harehare/marquire/client"
 )
@@ -15,14 +14,8 @@ func dbBranch(ctx context.Context, c *client.Client, args []string) error {
 	fs := newFlags("db branch")
 
 	ttl := fs.Duration("ttl", 0, "how long the branch lives (5m to 720h; default 168h)")
-	at := fs.String("at", "", "make it from the database as it was then: a time (2026-01-02T15:04:05Z) or how long ago (90m, 36h)")
-	if err := fs.Parse(reorder(args[1:], "ttl", "at")); err != nil || fs.NArg() != 2 {
-		return errors.New("usage: marquire db branch <db> <name> [-ttl 168h] [-at 2026-01-02T15:04:05Z|90m]")
-	}
-
-	from, err := parseAt(*at, time.Now())
-	if err != nil {
-		return err
+	if err := fs.Parse(reorder(args[1:], "ttl")); err != nil || fs.NArg() != 2 {
+		return errors.New("usage: marquire db branch <db> <name> [-ttl 168h]")
 	}
 
 	src, err := c.FindDatabase(ctx, fs.Arg(0))
@@ -30,7 +23,7 @@ func dbBranch(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 
-	nd, err := c.BranchAt(ctx, src.ID, fs.Arg(1), *ttl, from)
+	nd, err := c.Branch(ctx, src.ID, fs.Arg(1), *ttl)
 	if err != nil {
 		return err
 	}
@@ -45,7 +38,7 @@ func dbMerge(ctx context.Context, c *client.Client, args []string) error {
 	dry := fs.Bool("n", false, "only show what differs between the source and the branch; change nothing")
 
 	if err := fs.Parse(reorder(args[1:], "")); err != nil || fs.NArg() != 1 {
-		return errors.New("usage: marquire db merge <branch> [-n]  (a branch made with --branch-cow; it is published on the database it was made from)")
+		return errors.New("usage: marquire db merge <branch> [-n]  (it is published on the database it was made from)")
 	}
 
 	d, err := c.FindDatabase(ctx, fs.Arg(0))

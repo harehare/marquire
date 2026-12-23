@@ -1009,20 +1009,20 @@ paths:
       tags: [databases]
       summary: Make a short-lived copy of a database, as it is now
       description: |
-        Copies the database into a new one, named by the request, that is deleted when its time is up
-        (7 days unless `ttl_seconds` says otherwise, at most 30). Use it for what you want to try
-        without touching the original: a preview of a change to the documents, a test run, a scratch
-        copy for a person or a pull request. The source is not changed and keeps serving while it is copied.
+        Makes a new database, named by the request, that starts as this one is now and is deleted when
+        its time is up (7 days unless `ttl_seconds` says otherwise, at most 30). Use it for what you want
+        to try without touching the original: a preview of a change to the documents, a test run, a
+        scratch copy for a person or a pull request.
 
-        A branch is a database in every other way: it has its own id, keys and backups, takes queries
-        and can be deleted early. It does not count against the plan's number of databases (`max_branches`
-        limits them), but its storage counts. To keep a copy for good, restore a backup instead.
-        The operation ends when the copy is ready. `GET /databases/{id}` of the branch shows `branch`.
+        The branch shares the source's pages instead of copying them (copy-on-write): it is made at once,
+        whatever the size, and runs on the source's host. Writes to either stay out of the other. Until
+        it is gone the source cannot be compacted or deleted (409), and the branch cannot be backed up or
+        branched (409).
 
-        Where the service is set to (`--branch-cow`) and the source holds data on one host without being
-        replicated, the branch shares the source's pages instead of copying them: it is made at once, whatever
-        the size. Until it is gone the source cannot be compacted or deleted (409), and the branch cannot be
-        backed up (409). A source that does not qualify is copied from a snapshot as usual.
+        A branch is otherwise a database like any other: it has its own id and keys, takes queries and
+        can be deleted early. It does not count against the plan's number of databases (`max_branches`
+        limits them), but its storage counts. To keep it for good, detach it. To see the data as it was
+        at an earlier time, restore a backup to that time.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BranchRequest'}}}}
       responses:
@@ -2006,7 +2006,6 @@ components:
           properties:
             database_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The database it was copied from'}
             expire_time: {type: string, format: date-time, description: 'When the branch is deleted'}
-            from_time: {type: string, format: date-time, description: 'Set when the branch was made from the database as it was at this time'}
             shares_pages: {type: boolean, description: 'True for a branch made at once, which reads most of its pages from its source until `POST /databases/{id}/detach`. Then it cannot be backed up or compacted, and its source cannot be compacted or deleted. Given by the list and GET of a database'}
         serving:
           type: object
@@ -2090,15 +2089,6 @@ components:
       properties:
         name: {allOf: [{$ref: '#/components/schemas/DatabaseName'}], description: 'Name of the new database'}
         ttl_seconds: {type: integer, minimum: 300, maximum: 2592000, description: 'How long the branch lives before it is deleted. Default 7 days'}
-        from_time:
-          type: string
-          format: date-time
-          description: |
-            Make the branch from the database as it was at this time, not as it is now. It is made
-            from the newest backup taken at or before this time, and the write-ahead log is replayed up
-            to it, like a restore to a point in time. A time before the database's oldest backup, or in
-            the future, is refused. Such a branch is always a copy (never shares pages with its source),
-            and the backup it is made from is kept.
     ResetRequest:
       type: object
       properties:

@@ -16,6 +16,9 @@ type Takeover struct {
 	From, To string
 	// CopiedAt is up to when the data is known to be off the old host: later writes are lost.
 	CopiedAt time.Time
+	// Branches counts the branches of the database that a takeover expired: they read their pages
+	// from the old host's file, which the new one does not have.
+	Branches int
 }
 
 // TakeOver hands a replicated database to another agent, which rebuilds it from the copy.
@@ -62,6 +65,10 @@ func TakeOver(ctx context.Context, st store.Store, databaseID ids.DatabaseID, to
 		return out, changedMeanwhile(err)
 	}
 
+	if out.Branches, err = st.ExpireBranchesOf(ctx, databaseID, now); err != nil {
+		return out, fmt.Errorf("taken over, but its branches could not be expired: %w", err)
+	}
+
 	return out, auditOperator(ctx, st, in, store.AuditDatabaseTakeover, "from agent "+out.From+" to "+out.To, now)
 }
 
@@ -86,8 +93,14 @@ func Move(ctx context.Context, st store.Store, databaseID ids.DatabaseID, to str
 		return out, errors.New("the database is being deleted")
 	case in.AgentID == "":
 		return out, errors.New("no agent holds the database yet")
+	case in.CowOf != "":
+		return out, errors.New("the database is a branch, which must stay on its source's host")
 	}
 	out.From = in.AgentID
+
+	if err := noBranches(ctx, st, databaseID); err != nil {
+		return out, err
+	}
 
 	agents, err := st.ListAgents(ctx)
 	if err != nil {
@@ -102,11 +115,33 @@ func Move(ctx context.Context, st store.Store, databaseID ids.DatabaseID, to str
 		return out, err
 	}
 
-	if err := st.SetInstanceMove(ctx, databaseID, out.From, out.To, now); err != nil {
+	// Asked again under the organization's lock, so no branch is asked for in between.
+	err = st.Tx(ctx, func(tx store.Store) error {
+		if err := tx.LockOrg(ctx, in.OrgID); err != nil {
+			return err
+		}
+
+		if err := noBranches(ctx, tx, databaseID); err != nil {
+			return err
+		}
+
+		return tx.SetInstanceMove(ctx, databaseID, out.From, out.To, now)
+	})
+	if err != nil {
 		return out, changedMeanwhile(err)
 	}
 
 	return out, auditOperator(ctx, st, in, store.AuditDatabaseMove, "from agent "+out.From+" to "+out.To, now)
+}
+
+// noBranches refuses a move of a database whose pages branches read, on the host that holds them.
+func noBranches(ctx context.Context, st store.Store, databaseID ids.DatabaseID) error {
+	n, err := st.CountCowBranches(ctx, databaseID)
+	if err == nil && n > 0 {
+		err = fmt.Errorf("the database has %d branches, which read its pages on this host: delete them or let them expire first", n)
+	}
+
+	return err
 }
 
 // CancelMove calls off a move that has not happened yet.

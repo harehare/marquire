@@ -6,10 +6,10 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | --- | --- |
 | `signup`, `login`, `logout`, `whoami` | Your account |
 | `db ls \| create <name> \| rm <db>` | Databases |
-| `db branch <db> <name> [-ttl 72h] [-at <time\|90m>]` | A copy that deletes itself, as the database is now or as it was at a time: [branches](../guides/branches.md) |
+| `db branch <db> <name> [-ttl 72h]` | A branch that deletes itself, starting as the database is now: [branches](../guides/branches.md) |
 | `db detach <branch>` | Keep a branch that shares its source's pages: it becomes a database of its own |
 | `db diff <before> <after>` | Which documents differ between two databases, by the hash of their blocks. For a branch: the database it was made from, then the branch. It reads both with a query each, and sees documents only |
-| `db merge <branch>` | Publish a branch (made with `--branch-cow`) on the database it was made from, by document path. A conflict merges nothing and lists the paths: [branches](../guides/branches.md#merge-a-branch-and-reset-it) |
+| `db merge <branch>` | Publish a branch on the database it was made from, by document path. A conflict merges nothing and lists the paths: [branches](../guides/branches.md#merge-a-branch-and-reset-it) |
 | `db reset <branch> [-to-fork]` | Throw a branch's changes away: back to its source as it is, or to where it was cut |
 | `db protect <db>`, `db unprotect <db>` | Refuse (or allow again) every direct write to a database and its deletion; it changes by merging a branch: [branches](../guides/branches.md#protect-a-database) |
 | `db compact <db>` | Reclaim the dead space in the store. The database is stopped meanwhile: [operating](../reference/operating.md#dead-space) |

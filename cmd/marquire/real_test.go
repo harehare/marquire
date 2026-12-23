@@ -247,7 +247,7 @@ func TestRealProtectionAndTheMergeThatChangesIt(t *testing.T) {
 	must(t, uploadCmd, "prod", files(t, map[string]string{"direct.md": "# Direct\n"}))
 }
 
-func TestRealBackupsAndABranchAsOfATime(t *testing.T) {
+func TestRealBackups(t *testing.T) {
 	startReal(t)
 	mustDB(t, "create", "docs")
 	must(t, uploadCmd, "docs", files(t, map[string]string{"old.md": "# Old\n"}))
@@ -273,10 +273,7 @@ func TestRealBackupsAndABranchAsOfATime(t *testing.T) {
 		t.Fatalf("no backup id in %q", out)
 	}
 
-	// Written after the backup, then a branch from just before that.
-	time.Sleep(1500 * time.Millisecond)
-	between := time.Now().UTC().Format(time.RFC3339Nano)
-	time.Sleep(300 * time.Millisecond)
+	// Written after the backup.
 	must(t, uploadCmd, "docs", files(t, map[string]string{"new.md": "# New\n"}))
 
 	// A restore with no time is to the latest commit that has reached the archive: the backup and
@@ -300,19 +297,6 @@ func TestRealBackupsAndABranchAsOfATime(t *testing.T) {
 		t.Fatalf("restore: %q", restored)
 	}
 
-	then := strings.TrimSpace(mustDB(t, "branch", "docs", "then", "-at", between))
-	if len(then) < 30 {
-		t.Fatalf("branch -at: %q", then)
-	}
-
-	if out := must(t, docsCmd, "then"); !strings.Contains(out, "old.md") || strings.Contains(out, "new.md") {
-		t.Fatalf("the branch as it was: %q", out)
-	}
-
-	// A time before the first backup is refused rather than guessed.
-	_, _, err := db(t, "branch", "docs", "ancient", "-at", "2000-01-01T00:00:00Z")
-	wantErr(t, err)
-
 	// A backup is downloaded as an archive, once.
 	dest := filepath.Join(t.TempDir(), "b.tar.gz")
 	if _, errOut, err := run(t, backupCmd, "download", "docs", bid, "-o", dest); err != nil || !strings.Contains(errOut, "wrote") {
@@ -323,7 +307,7 @@ func TestRealBackupsAndABranchAsOfATime(t *testing.T) {
 		t.Fatalf("the archive: %v", err)
 	}
 
-	_, _, err = run(t, backupCmd, "download", "docs", bid, "-o", dest)
+	_, _, err := run(t, backupCmd, "download", "docs", bid, "-o", dest)
 	wantErr(t, err) // it is not written over
 }
 

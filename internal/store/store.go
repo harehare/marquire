@@ -886,9 +886,12 @@ type Store interface {
 	// running meanwhile returns ErrHeld.
 	HoldInstance(ctx context.Context, databaseID ids.DatabaseID, why string, at time.Time) error
 	ReleaseInstance(ctx context.Context, databaseID ids.DatabaseID, at time.Time) error
+	// ExpireBranchesOf makes every branch that shares base's pages due at at, and says how many.
+	ExpireBranchesOf(ctx context.Context, base ids.DatabaseID, at time.Time) (int, error)
 	// SetInstanceCow records that the instance is a copy-on-write branch of base.
 	SetInstanceCow(ctx context.Context, databaseID, base ids.DatabaseID) error
-	// CountCowBranches counts the live copy-on-write branches that read from the database.
+	// CountCowBranches counts the live copy-on-write branches that read from the database, those
+	// still being made among them.
 	CountCowBranches(ctx context.Context, base ids.DatabaseID) (int, error)
 	// PromoteBranch makes a branch an ordinary database: it no longer expires or counts as a branch.
 	// ErrNotFound if it is not one.

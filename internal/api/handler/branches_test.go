@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/api/gen"
-	"github.com/harehare/marquire/internal/api/handler"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -25,7 +24,6 @@ func activeDB(t *testing.T, e *env, org ids.OrgID, name string) store.Database {
 
 func TestBranchADatabase(t *testing.T) {
 	e := newEnv(t)
-	ctx := context.Background()
 	u := e.verifiedUser("a@example.com")
 	src := activeDB(t, e, u.OrgID, "docs")
 	hdr := func() []string { return []string{"Idempotency-Key", key()} }
@@ -51,17 +49,12 @@ func TestBranchADatabase(t *testing.T) {
 		t.Fatalf("expires %v, want about %v", d.Branch.ExpireTime, want)
 	}
 
-	// The snapshot it is made from is not listed as a backup of the source.
+	// No backup of the source is taken.
 	var backups gen.BackupList
 	e.do("GET", "/databases/"+string(src.ID)+"/backups", u.Token, nil).decode(t, &backups)
 
 	if len(backups.Items) != 0 {
 		t.Fatalf("backups = %+v", backups.Items)
-	}
-
-	got, _ := e.store.GetDatabase(ctx, u.OrgID, ids.DatabaseID(id))
-	if bk, err := e.store.GetBackup(ctx, u.OrgID, got.RestoredFromBackup); err != nil || bk.Kind != store.BackupBranch {
-		t.Fatalf("snapshot = %+v %v", bk, err)
 	}
 
 	// A name that is taken, a time that is too short, and a database that is not there.
@@ -101,10 +94,9 @@ func TestATokenLimitedToADatabaseCannotBranchOutOfIt(t *testing.T) {
 	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", lim.Secret, map[string]any{"name": "x"}, "Idempotency-Key", key()), 403, "forbidden")
 }
 
-// With copy-on-write branches on, a source that holds data on a host is branched without a
-// snapshot of it, and then cannot be compacted, deleted or (the branch) backed up.
+// A branch takes no snapshot of its source, which then cannot be compacted, deleted or (the branch) backed up.
 func TestACopyOnWriteBranchTakesNoSnapshotAndProtectsItsSource(t *testing.T) {
-	e := newEnv(t, func(c *handler.Config) { c.BranchCOW = true })
+	e := newEnv(t)
 	ctx := context.Background()
 	u := e.verifiedUser("a@example.com")
 	hdr := func() []string { return []string{"Idempotency-Key", key()} }
@@ -162,15 +154,15 @@ func TestACopyOnWriteBranchTakesNoSnapshotAndProtectsItsSource(t *testing.T) {
 	etag := r.Header.Get("ETag")
 	problem(t, e.do("DELETE", "/databases/"+string(src.ID), u.Token, nil, append(hdr(), "If-Match", etag)...), 409, "conflict")
 
-	// A replicated source is branched the old way, from a snapshot of it.
+	// A replicated source shares its pages too.
 	rep := sized("replicated", true)
-	e.do("POST", "/databases/"+string(rep.ID)+"/branches", u.Token, map[string]any{"name": "pr-2"}, hdr()...).decode(t, &op)
-
-	id2 := (*op.Resource)[len("databases/"):]
-
-	if d2, _ := e.store.GetDatabaseAny(ctx, ids.DatabaseID(id2)); d2.RestoredFromBackup == "" {
-		t.Fatalf("a replicated source was branched by sharing pages: %+v", d2)
+	if r := e.do("POST", "/databases/"+string(rep.ID)+"/branches", u.Token, map[string]any{"name": "pr-2"}, hdr()...); r.Status != 202 {
+		t.Fatalf("branch of a replicated database: %d %s", r.Status, r.Body)
 	}
+
+	// A branch cannot be branched.
+	problem(t, e.do("POST", "/databases/"+id+"/branches", u.Token, map[string]any{"name": "again"}, hdr()...), 409, "conflict")
+
 }
 
 func TestDetachABranchThatSharesPages(t *testing.T) {
@@ -242,78 +234,34 @@ func TestDetachABranchThatSharesPages(t *testing.T) {
 	problem(t, e.do("POST", "/databases/"+string(br.ID)+"/detach", u.Token, nil, hdr()...), 409, "conflict")
 }
 
-// A branch can be made from the database as it was at a time: from the newest backup before it,
-// replayed to it. The backup is the person's, so it is kept and no snapshot is taken.
-func TestBranchFromAPointInTime(t *testing.T) {
+// From the moment a branch is asked for, before the job has made it, its source is protected: what
+// would rewrite or remove the pages it is about to share is refused.
+func TestASourceIsProtectedWhileItsBranchIsBeingMade(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	u := e.verifiedUser("a@example.com")
-	src := activeDB(t, e, u.OrgID, "docs")
 	hdr := func() []string { return []string{"Idempotency-Key", key()} }
-	branch := func(body map[string]any) resp {
-		return e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, body, hdr()...)
-	}
-	start := e.now()
-	at := func(d time.Duration) string { return start.Add(d).Format(time.RFC3339Nano) }
+	src := activeDB(t, e, u.OrgID, "docs")
+	now := e.now()
 
-	// No backup yet: there is nothing to rebuild it from.
-	problem(t, branch(map[string]any{"name": "early", "from_time": at(-time.Hour)}), 422, "invalid-request")
-
-	older := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupManual, State: store.BackupAvailable, Bytes: 10, CreatedAt: start.Add(-3 * time.Hour)}
-	newer := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupScheduled, State: store.BackupAvailable, Bytes: 10, CreatedAt: start.Add(-time.Hour)}
-	// Neither a failed backup nor a branch's snapshot is a base to rebuild from.
-	failed := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupManual, State: store.BackupFailed, CreatedAt: start.Add(-30 * time.Minute)}
-	snapshot := store.Backup{ID: ids.New(), OrgID: u.OrgID, DatabaseID: src.ID, Kind: store.BackupBranch, State: store.BackupAvailable, CreatedAt: start.Add(-20 * time.Minute)}
-
-	for _, b := range []store.Backup{older, newer, failed, snapshot} {
-		if err := e.store.CreateBackup(ctx, b); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// Before the oldest backup, and in the future.
-	problem(t, branch(map[string]any{"name": "toolate", "from_time": at(-4 * time.Hour)}), 422, "invalid-request")
-	problem(t, branch(map[string]any{"name": "future", "from_time": at(2 * time.Hour)}), 422, "invalid-request")
-
-	// Between the two: the older backup is the base.
-	r := branch(map[string]any{"name": "then", "from_time": at(-2 * time.Hour)})
-	if r.Status != 202 {
-		t.Fatalf("branch: %d %s", r.Status, r.Body)
-	}
-	var op gen.Operation
-	r.decode(t, &op)
-
-	got, err := e.store.GetDatabase(ctx, u.OrgID, ids.DatabaseID((*op.Resource)[len("databases/"):]))
-	if err != nil {
+	if err := e.store.PutInstance(ctx, store.Instance{DatabaseID: src.ID, OrgID: u.OrgID, MqdbVersion: "0.4.2", Generation: 1, DataKey: "k", Run: store.RunStopped, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 
-	if got.RestoredFromBackup != older.ID || got.BranchedFrom != src.ID || got.ExpiresAt == nil {
-		t.Fatalf("branch = %+v, want it made from backup %s", got, older.ID)
+	if err := e.store.ClaimInstance(ctx, src.ID, "a1"); err != nil {
+		t.Fatal(err)
 	}
 
-	if want := start.Add(-2 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"); got.RestoredToTime != want {
-		t.Fatalf("to time = %q, want %q", got.RestoredToTime, want)
+	if r := e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": "pr-1"}, hdr()...); r.Status != 202 {
+		t.Fatalf("branch: %d %s", r.Status, r.Body)
 	}
 
-	d, _ := e.getDB(u.Token, string(got.ID))
-	if d.Branch == nil || d.Branch.FromTime == nil || d.Branch.FromTime.Sub(start.Add(-2*time.Hour)).Abs() > time.Second {
-		t.Fatalf("API branch = %+v", d.Branch)
+	if n, err := e.store.CountCowBranches(ctx, src.ID); err != nil || n != 1 {
+		t.Fatalf("a branch being made is not counted: %d %v", n, err)
 	}
 
-	// Now: the newest good backup, and still no snapshot made.
-	r = branch(map[string]any{"name": "latest", "from_time": at(0)})
-	if r.Status != 202 {
-		t.Fatalf("branch at now: %d %s", r.Status, r.Body)
-	}
-	r.decode(t, &op)
-	got, _ = e.store.GetDatabase(ctx, u.OrgID, ids.DatabaseID((*op.Resource)[len("databases/"):]))
+	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/compact", u.Token, nil, hdr()...), 409, "conflict")
 
-	if got.RestoredFromBackup != newer.ID {
-		t.Fatalf("made from %s, want the newest good backup %s", got.RestoredFromBackup, newer.ID)
-	}
-
-	if n, _ := e.store.CountBackups(ctx, u.OrgID, src.ID); n != 4 {
-		t.Fatalf("%d backups, want the 4 there were (no snapshot is taken)", n)
-	}
+	etag := e.do("GET", "/databases/"+string(src.ID), u.Token, nil).Header.Get("ETag")
+	problem(t, e.do("DELETE", "/databases/"+string(src.ID), u.Token, nil, append(hdr(), "If-Match", etag)...), 409, "conflict")
 }

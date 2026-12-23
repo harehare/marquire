@@ -2011,7 +2011,7 @@ func TestRealMqdbCopyOnWriteBranch(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "data")
 
-	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond, BranchCOW: true})
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond})
 	defer a.Close()
 
 	srv := httptest.NewServer(a.Handler)
@@ -2090,9 +2090,8 @@ func TestRealMqdbCopyOnWriteBranch(t *testing.T) {
 		t.Fatalf("delete a database with a branch: %d", code)
 	}
 
-	if code, _ := callKey(t, a, "POST", "/databases/"+br+"/branches", tok, "k-branch-0002", map[string]any{"name": "again"}); code != 202 {
-		// A branch of a branch is made the slow way, from a backup, so it is refused only if that fails.
-		t.Logf("branch of a branch: %d", code)
+	if code, _ := callKey(t, a, "POST", "/databases/"+br+"/branches", tok, "k-branch-0002", map[string]any{"name": "again"}); code != 409 {
+		t.Fatalf("branch of a branch: %d", code)
 	}
 
 	// Made standalone, the branch owns its pages, has a log and a backup, and keeps its data. The
@@ -2143,7 +2142,7 @@ func TestRealMqdbMergeAndResetABranch(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "data")
 
-	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond, BranchCOW: true})
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond})
 	defer a.Close()
 
 	srv := httptest.NewServer(a.Handler)
@@ -2354,7 +2353,7 @@ func TestRealMqdbProtectedDatabaseChangesByMerge(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "data")
 
-	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond, BranchCOW: true})
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, ArchiveEvery: 100 * time.Millisecond})
 	defer a.Close()
 
 	srv := httptest.NewServer(a.Handler)
@@ -2469,5 +2468,105 @@ func TestRealMqdbProtectedDatabaseChangesByMerge(t *testing.T) {
 
 	if code, body := send("PUT", src, "/documents", `{"path":"direct.md","content":"# Direct\n"}`); code != 200 && code != 201 {
 		t.Fatalf("put after protection was turned off: %d %s", code, body)
+	}
+}
+
+// A replicated database is branched like any other, goes on being copied off its host, and is not
+// moved while the branch reads its pages there. A takeover makes the branch due.
+func TestRealMqdbBranchOfAReplicatedDatabase(t *testing.T) {
+	bin := mqdbBin(t)
+
+	if out, err := exec.Command(bin, "branch", "--help").CombinedOutput(); err != nil {
+		t.Skipf("this mq-db has no branch command: %s", out)
+	}
+	dir := filepath.Join(t.TempDir(), "data")
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, BackupURL: "file:" + t.TempDir(), ArchiveEvery: 100 * time.Millisecond})
+	defer a.Close()
+
+	srv := httptest.NewServer(a.Handler)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() { defer wg.Done(); a.RunJobs(ctx) }()
+	go func() { defer wg.Done(); _ = a.RunAgent(ctx, srv.URL) }()
+
+	defer func() { cancel(); wg.Wait() }()
+
+	tok := signupVerified(t, a, dir)
+
+	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]any{"name": "docs", "config": map[string]any{"replicated": true}})
+	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
+		t.Fatalf("create: %d %v", code, op)
+	}
+	src := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+	sql := func(id, stmt string) string {
+		t.Helper()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/databases/"+id+"/sql", fmt.Sprintf(`{"query":%q}`, stmt))
+		if code != 200 {
+			t.Fatalf("%s: %d %s", stmt, code, body)
+		}
+
+		return body
+	}
+	copiedAfter := func(since time.Time) {
+		t.Helper()
+
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			in, err := a.Store.GetInstance(ctx, ids.DatabaseID(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if in.ReplicatedAt != nil && in.ReplicatedAt.After(since) {
+				return
+			}
+
+			if time.Now().After(deadline) {
+				t.Fatalf("not copied since %v: %v", since, in.ReplicatedAt)
+			}
+		}
+	}
+	sql(src, "CREATE TABLE notes (n INTEGER)")
+	sql(src, "INSERT INTO notes VALUES (1)")
+	copiedAfter(time.Time{})
+
+	code, bop := callKey(t, a, "POST", "/databases/"+src+"/branches", tok, "k-branch-0001", map[string]any{"name": "pr-1"})
+	if code != 202 || waitOp(t, a, tok, bop)["state"] != "succeeded" {
+		t.Fatalf("branch: %d %v", code, bop)
+	}
+	br := strings.TrimPrefix(fmt.Sprint(bop["resource"]), "databases/")
+
+	if in, _ := a.Store.GetInstance(ctx, ids.DatabaseID(br)); in.CowOf != ids.DatabaseID(src) {
+		t.Fatalf("not sharing pages: %+v", in)
+	}
+
+	since := time.Now()
+	sql(src, "INSERT INTO notes VALUES (2)")
+	sql(br, "INSERT INTO notes VALUES (3)")
+	copiedAfter(since)
+
+	if b := sql(br, "SELECT sum(n) AS s FROM notes"); !strings.Contains(b, `"s":4`) {
+		t.Fatalf("the branch: %s", b)
+	}
+
+	for _, id := range []string{src, br} {
+		if _, err := app.Move(ctx, a.Store, ids.DatabaseID(id), "", time.Now()); err == nil || !strings.Contains(err.Error(), "branch") {
+			t.Fatalf("move with a branch: %v", err)
+		}
+	}
+
+	// What takeover does to the branches, without a second agent to take over to.
+	n, err := a.Store.ExpireBranchesOf(ctx, ids.DatabaseID(src), time.Now())
+	if err != nil || n != 1 {
+		t.Fatalf("expired: %d %v", n, err)
+	}
+
+	due, err := a.Store.ListExpiredBranches(ctx, time.Now().Add(time.Second), 10)
+	if err != nil || len(due) != 1 || due[0].ID != ids.DatabaseID(br) {
+		t.Fatalf("due: %+v %v", due, err)
 	}
 }

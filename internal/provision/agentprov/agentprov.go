@@ -431,6 +431,10 @@ func (p *Provisioner) Branch(ctx context.Context, s provision.Spec, srcDB ids.Da
 		return fmt.Errorf("database %s has no data on any host to branch from: %w", srcDB, provision.ErrPermanent)
 	}
 
+	if src.MoveTo != "" {
+		return fmt.Errorf("database %s is being moved to another host: %w", srcDB, provision.ErrPermanent)
+	}
+
 	if src.CowOf != "" {
 		return fmt.Errorf("database %s is itself a branch that shares pages: %w", srcDB, provision.ErrPermanent)
 	}

@@ -22,8 +22,6 @@ type Database struct {
 	Branch *struct {
 		DatabaseID string `json:"database_id"`
 		ExpireTime string `json:"expire_time"`
-		// FromTime is set when the branch was made from the database as it was at that time.
-		FromTime string `json:"from_time,omitempty"`
 	} `json:"branch,omitempty"`
 }
 

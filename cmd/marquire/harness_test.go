@@ -167,7 +167,6 @@ func startReal(t *testing.T) *service {
 		s.ProvisionerURL = "agent:"
 		s.MqdbBin = bin
 		s.ArchiveEvery = 100 * time.Millisecond
-		s.BranchCOW = true
 	})
 }
 

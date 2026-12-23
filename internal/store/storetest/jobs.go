@@ -780,6 +780,10 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 			if n, _ := s.CountCowBranches(ctx, baseIn.DatabaseID); n != 1 {
 				t.Fatalf("one branch: %d", n)
 			}
+			// Only a branch is made due: an instance whose database does not expire is left alone.
+			if n, err := s.ExpireBranchesOf(ctx, baseIn.DatabaseID, base); err != nil || n != 0 {
+				t.Fatalf("expired a database that does not expire: %d %v", n, err)
+			}
 
 			if got, _ := s.GetInstance(ctx, branch.DatabaseID); got.CowOf != baseIn.DatabaseID {
 				t.Fatalf("not kept: %+v", got)

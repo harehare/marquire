@@ -119,6 +119,10 @@ func (s *Scheduler) upgrade(ctx context.Context, d store.Database, serving bool)
 			return nil // changed since we looked
 		}
 
+		if err := tx.LockOrg(ctx, cur.OrgID); err != nil {
+			return err
+		}
+
 		if busy, err := tx.HasActiveOperation(ctx, cur.ID.Resource()); err != nil || busy {
 			return err
 		}
