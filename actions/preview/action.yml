@@ -7,6 +7,9 @@ inputs:
   token:
     description: A token with db:read and db:write, best limited to the database. db:admin also deletes the branch on close
     required: false
+  trust:
+    description: The ID of a CI trust (marquire ci add), instead of a token. The job needs permissions id-token write
+    required: false
   database:
     description: The database to branch
     required: true
@@ -35,6 +38,7 @@ runs:
       env:
         MARQUIRE_URL: ${{ inputs.url }}
         MARQUIRE_TOKEN: ${{ inputs.token }}
+        MARQUIRE_CI_TRUST: ${{ inputs.trust }}
         DATABASE: ${{ inputs.database }}
         DIRECTORY: ${{ inputs.directory }}
         TTL: ${{ inputs.ttl }}

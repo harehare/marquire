@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # Keeps one branch per pull request holding the pull request's documents, and reports what differs.
-# Reads MARQUIRE_URL, MARQUIRE_TOKEN, DATABASE, DIRECTORY, PR_NUMBER, PR_ACTION, TTL and, to
+# Reads MARQUIRE_URL, MARQUIRE_TOKEN (or MARQUIRE_CI_TRUST), DATABASE, DIRECTORY, PR_NUMBER, PR_ACTION, TTL and, to
 # comment on the pull request, GH_TOKEN and GITHUB_REPOSITORY.
 set -euo pipefail
 
 : "${DATABASE:?}" "${DIRECTORY:?}" "${PR_NUMBER:?}"
 
-# Workflows of a fork are not given secrets: there is nothing to do, and that is not a failure.
+# Workflows of a fork are given neither secrets nor identity tokens: there is nothing to do, and that
+# is not a failure.
 if [ -z "${MARQUIRE_TOKEN:-}" ]; then
-  echo "::notice::no token (a pull request from a fork?): no preview"
-  exit 0
+  if [ -z "${MARQUIRE_CI_TRUST:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+    echo "::notice::no token or trust the runner can use (a pull request from a fork? a job without id-token: write?): no preview"
+    exit 0
+  fi
+  MARQUIRE_TOKEN=$(marquire ci token)
+  echo "::add-mask::$MARQUIRE_TOKEN"
+  export MARQUIRE_TOKEN
 fi
 
 # A variable of its own for each value: none of them is ever read as part of a command.

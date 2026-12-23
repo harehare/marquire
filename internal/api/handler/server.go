@@ -64,6 +64,10 @@ type Config struct {
 	// provider sends the browser back to it, and the console is reached through it.
 	OAuth     []oauth.Provider
 	PublicURL string
+	// GitHubActionsIssuer is who signs the identity tokens CI trusts accept; the default is
+	// GitHub's. GitHubActionsClient fetches its keys.
+	GitHubActionsIssuer string
+	GitHubActionsClient *http.Client
 	// ClientMetadata fetches the metadata documents OAuth clients identify themselves with. The
 	// default refuses addresses that are not public.
 	ClientMetadata *http.Client
@@ -82,6 +86,8 @@ type limiters struct {
 	resetIP, resetEmail, confirmIP, pwUser, inviteOrg RateLimiter
 	// Sign-in with a provider: starts and callbacks, and wrong or reused one-time codes.
 	oauthIP, oauthExchangeIP RateLimiter
+	// Failed CI exchanges by address, and tokens issued by trust.
+	ciIP, ciTrust RateLimiter
 	// The authorization server of MCP clients: registrations, authorization requests, and failed
 	// token requests.
 	oauthRegisterIP, oauthAuthorizeIP, oauthTokenIP RateLimiter
@@ -95,6 +101,7 @@ type Server struct {
 	router routers.Router
 	lim    limiters
 	status statusCache
+	github *oauth.ActionsVerifier
 	issuer string // of the authorization server; "" when OAuth is off
 }
 
@@ -173,12 +180,15 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 		adminLookup: cfg.NewLimiter(60, time.Minute),
 
 		oauthIP:         cfg.NewLimiter(40, 15*time.Minute),
+		ciIP:            cfg.NewLimiter(30, 15*time.Minute),
+		ciTrust:         cfg.NewLimiter(100, time.Hour),
 		oauthExchangeIP: cfg.NewLimiter(10, 15*time.Minute),
 
 		oauthRegisterIP:  cfg.NewLimiter(20, time.Hour),
 		oauthAuthorizeIP: cfg.NewLimiter(40, 15*time.Minute),
 		oauthTokenIP:     cfg.NewLimiter(20, 15*time.Minute),
-	}, issuer: issuerOf(cfg.PublicURL)}
+	}, issuer: issuerOf(cfg.PublicURL),
+		github: &oauth.ActionsVerifier{Issuer: cfg.GitHubActionsIssuer, HTTP: cfg.GitHubActionsClient, Now: cfg.Now}}
 	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  requestError,
 		ResponseErrorHandlerFunc: responseError(cfg.Logger),

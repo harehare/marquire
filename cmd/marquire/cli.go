@@ -34,6 +34,7 @@ user commands:
   search     full-text search: marquire search <db> "words" [-n 20]
   rm-doc     delete a document: marquire rm-doc <db> <path>
   token      ls | create | rm
+  ci         ls | add <owner/repo> -db a[,b] | rm <id> | token   (let GitHub Actions workflows in without a stored secret)
   session    ls | rm <id> | rm-others   (where you are signed in)
   backup     ls <db> | create <db> | restore <db> <backup-id> <new-name> | download <db> <backup-id> | rm <db> <backup-id> | policy <db> [-every 24h -keep 7 | -off]
   org        ls | create <name>   (the organizations you belong to)
@@ -112,6 +113,13 @@ func saveConfig(c cliConfig) error {
 // api returns a client for the saved service and token.
 func api() (*client.Client, error) {
 	c := loadConfig()
+	if c.Token == "" {
+		var err error
+		if c.Token, err = ciToken(c.URL); err != nil {
+			return nil, err
+		}
+	}
+
 	if c.URL == "" || c.Token == "" {
 		return nil, errors.New("not signed in: run `marquire login -url https://...`")
 	}

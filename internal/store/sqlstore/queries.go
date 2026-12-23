@@ -533,6 +533,11 @@ func (s *Store) RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id str
 }
 
 func (s *Store) RevokeUserTokens(ctx context.Context, userID, exceptID string, at time.Time) (int, error) {
+	// A trust left behind would go on issuing tokens of a user who has just locked everyone out.
+	if _, err := s.exec(ctx, `DELETE FROM ci_trusts WHERE user_id = ?`, userID); err != nil {
+		return 0, err
+	}
+
 	// A refresh token must not bring back what this ends.
 	if _, err := s.exec(ctx, `UPDATE oauth_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, micros(at), userID); err != nil {
 		return 0, err

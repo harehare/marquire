@@ -23,6 +23,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `search <db> "words"` | Full-text search |
 | `rm-doc <db> <path>` | Delete a document |
 | `token ls \| create \| rm` | [API tokens](../guides/tokens.md) |
+| `ci ls \| add <owner/repo> -db a \| rm <id> \| token` | [Let GitHub Actions workflows in without a stored secret](../guides/tokens.md#github-actions-without-a-stored-secret) |
 | `session ls \| rm <id> \| rm-others` | Where you are signed in |
 | `backup ls \| create \| restore \| download` | Backups; a restore creates a new database |
 | `usage`, `activity` | This month's usage and the audit log |

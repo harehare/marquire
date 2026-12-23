@@ -794,7 +794,15 @@ type Store interface {
 	GetTokenByPrefix(ctx context.Context, prefix string) (Token, error)
 	ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p Page) ([]Token, *Cursor, error)
 	RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error
-	// RevokeUserTokens revokes every live token of the user in every org except exceptID (may be
+	CreateCITrust(ctx context.Context, t CITrust) error
+	// GetCITrust returns it whatever its organization.
+	GetCITrust(ctx context.Context, id string) (CITrust, error)
+	ListCITrusts(ctx context.Context, orgID ids.OrgID) ([]CITrust, error)
+	// DeleteCITrust removes it and revokes the tokens issued under it.
+	DeleteCITrust(ctx context.Context, orgID ids.OrgID, id string, at time.Time) error
+	// UseCITrust notes a use and pins the repository's ID: ErrNotFound if pinned to another.
+	UseCITrust(ctx context.Context, id, repositoryID string, at time.Time) error
+	// RevokeUserTokens also removes the CI trusts the user made. It revokes every live token of the user in every org except exceptID (may be
 	// empty), and reports how many. It ends all of the user's OAuth grants too.
 	RevokeUserTokens(ctx context.Context, userID, exceptID string, at time.Time) (int, error)
 	// TouchToken records that the token was used at at, from ip.

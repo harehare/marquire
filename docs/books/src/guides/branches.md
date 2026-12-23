@@ -82,6 +82,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  id-token: write # to sign in with no secret
 concurrency: docs-preview-${{ github.event.number }}
 jobs:
   preview:
@@ -91,13 +92,14 @@ jobs:
       - uses: harehare/marquire/actions/preview@v0.1.0
         with:
           url: https://marquire.example.com
-          token: ${{ secrets.MARQUIRE_PREVIEW_TOKEN }}
+          trust: 01890000-0000-7000-8000-000000000000 # from `marquire ci add`; not a secret
           database: myproject
           version: v0.1.0
 ```
 
-- Limit the token to the database: `marquire token create -name preview -scope db:read,db:write -db myproject -days 90`. It reaches the database and its branches, and the branch of a closed pull request expires by itself (`ttl`, 7 days). To delete it at once instead, the token also needs `db:admin`, which lets it delete the database or turn its protection off too.
-- A pull request from a fork is given no secrets, so it gets no preview.
+- Make the trust once: `marquire ci add owner/repository -db myproject`. No secret is stored in the repository ([how it works](tokens.md#github-actions-without-a-stored-secret)). The branch of a closed pull request expires by itself (`ttl`, 7 days); to delete it at once, add `-scope db:read,db:write,db:admin`, which also lets the workflow delete the database or turn its protection off.
+- A stored token works too: `token: ${{ secrets.MARQUIRE_PREVIEW_TOKEN }}` in place of `trust`, made with `marquire token create -name preview -scope db:read,db:write -db myproject -days 90`.
+- A pull request from a fork is given neither, so it gets no preview.
 - `version` is the [release](https://github.com/harehare/marquire/releases) whose binary is downloaded.
 - Publishing what was merged is the job of the [workflow on `main`](knowledge-base.md#keep-it-up-to-date-from-ci).
 

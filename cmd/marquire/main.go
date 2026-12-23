@@ -106,6 +106,8 @@ func main() {
 		err = rmDocCmd(args)
 	case "token":
 		err = tokenCmd(args)
+	case "ci":
+		err = ciCmd(args)
 	case "session":
 		err = sessionCmd(args)
 	case "backup":

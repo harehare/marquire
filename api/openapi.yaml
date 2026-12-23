@@ -484,6 +484,46 @@ paths:
       responses:
         '204': {description: Removed}
         default: {$ref: '#/components/responses/Problem'}
+  /auth/github-actions:
+    post:
+      operationId: exchangeGithubToken
+      tags: [identity]
+      security: []
+      summary: Exchange a GitHub Actions identity token for a short-lived access token
+      description: |
+        For a workflow a CI trust names (`POST /ci-trusts`). The workflow needs `permissions:
+        id-token: write`, and asks GitHub for an ID token whose audience is this service's public
+        address. The token returned lasts an hour, acts as the member who made the trust, and is
+        limited to the trust's scopes and databases. Repeated failures return 429.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GithubExchange'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/TokenCreated'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /ci-trusts:
+    get:
+      operationId: listCiTrusts
+      tags: [tokens]
+      summary: The CI trusts of the organization that the caller made; all of them for an org:admin
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/CiTrustList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createCiTrust
+      tags: [tokens]
+      summary: Let a GitHub repository's workflows get tokens without a stored secret
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CiTrustCreate'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/CiTrust'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /ci-trusts/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    delete:
+      operationId: deleteCiTrust
+      tags: [tokens]
+      summary: Remove a CI trust and revoke the tokens issued under it
+      responses:
+        '204': {description: Removed}
+        default: {$ref: '#/components/responses/Problem'}
   /tokens:
     get:
       operationId: listTokens
@@ -1851,6 +1891,38 @@ components:
       properties:
         token: {$ref: '#/components/schemas/Token'}
         secret: {type: string, description: 'Returned only in this response'}
+    GithubExchange:
+      type: object
+      required: [trust_id, id_token]
+      properties:
+        trust_id: {type: string, maxLength: 64}
+        id_token: {type: string, maxLength: 8192}
+    CiTrustCreate:
+      type: object
+      required: [repository, scopes, database_ids]
+      properties:
+        repository: {type: string, maxLength: 140, pattern: '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$', description: 'owner/name on github.com'}
+        ref: {type: string, maxLength: 255, description: 'Only this ref, such as refs/heads/main. A pull request''s ref is refs/pull/N/merge, so this shuts pull requests out'}
+        environment: {type: string, maxLength: 255, description: 'Only jobs of this environment'}
+        scopes: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/Scope'}, description: 'Not org:admin'}
+        database_ids: {type: array, minItems: 1, maxItems: 20, uniqueItems: true, items: {$ref: '#/components/schemas/Uuid'}, description: 'The databases the tokens may use, with their branches'}
+    CiTrust:
+      type: object
+      required: [id, repository, scopes, database_ids, create_time]
+      properties:
+        id: {type: string}
+        repository: {type: string}
+        ref: {type: string}
+        environment: {type: string}
+        scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
+        database_ids: {type: array, items: {$ref: '#/components/schemas/Uuid'}}
+        create_time: {type: string, format: date-time}
+        last_used_time: {type: string, format: date-time}
+    CiTrustList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/CiTrust'}}
     TokenList:
       type: object
       required: [items]

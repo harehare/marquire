@@ -30,3 +30,35 @@ marquire token ls                  # the FROM column says where each may be used
 - The address of the person who makes the token does not have to be on the list; it is the token's users who are limited.
 - It is for API tokens. Sign-ins (sessions) are not limited this way, and a token cannot be changed afterwards: make a new one and revoke the old.
 - The API takes `allowed_cidrs` in the body of `POST /v1/tokens`; the SDKs take it as `allowedCidrs` (TypeScript) and `TokenOptions.AllowedCIDRs` (Go). The console has an "Where it may be used from" field.
+
+## GitHub Actions without a stored secret
+
+A workflow can sign in with the identity GitHub vouches for, instead of a token kept in the repository's secrets. A member of the organization makes a **CI trust**: which repository, which databases, which scopes.
+
+```sh
+marquire ci add acme/handbook -db myproject                     # prints the trust's ID
+marquire ci add acme/handbook -db myproject -ref refs/heads/main -scope db:read,db:write
+marquire ci ls
+marquire ci rm <id>                                             # also revokes what was issued under it
+```
+
+In the workflow, give the job `id-token: write` and name the trust. The `marquire` commands then sign in by themselves:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+env:
+  MARQUIRE_URL: https://marquire.example.com
+  MARQUIRE_CI_TRUST: <id>
+steps:
+  - run: marquire upload -prune myproject ./docs
+```
+
+- The token lasts an hour, acts as the member who made the trust, and can do no more than they can. It is limited to the trust's databases and their branches, so it cannot make other tokens or trusts.
+- **Any workflow of the repository** that has `id-token: write` can use a trust with no condition, much as any can read a repository secret. `-ref` accepts one ref only (pull requests have `refs/pull/N/merge`, so `refs/heads/main` shuts them out), and `-environment` accepts jobs of one GitHub environment, which can require a reviewer. Avoid `pull_request_target` workflows that run a fork's code.
+- The repository's ID is remembered at first use: a repository that later takes the same name is refused.
+- A trust ends with `marquire ci rm`, when its maker changes or resets their password, and stops working when they leave the organization. An organization can have 20.
+- The service needs its public address (`MARQUIRE_PUBLIC_URL`), which has to be the `MARQUIRE_URL` the workflow uses, and it has to reach `token.actions.githubusercontent.com` to read GitHub's signing keys. GitHub Enterprise Server is not supported.
+- An organization with an [IP allowlist](api.md) refuses GitHub's runners as it refuses any other address.
+- From other code, `POST /v1/auth/github-actions` with `{"trust_id", "id_token"}` returns the token; the ID token's audience is the service's public address.
