@@ -120,6 +120,10 @@ func TestRealMqdbMCPBranch(t *testing.T) {
 		t.Fatalf("diff_branch: %s", out)
 	}
 
+	if out := ok(read, "diff_branch", map[string]any{"branch": "try", "path": "b.md"}); !strings.Contains(out, `"# B"`) || !strings.Contains(out, `"+"`) {
+		t.Fatalf("diff_branch of a document: %s", out)
+	}
+
 	// The branch argument takes only a branch of the database in hand.
 	refused(write, "put_document", map[string]any{"path": "x.md", "content": "x", "branch": "other"}, "not a branch")
 	refused("?db=other", "list_documents", map[string]any{"branch": "try"}, "not a branch")

@@ -497,3 +497,20 @@ func TestRealDiffSeesWhatABlockHashDoesNot(t *testing.T) {
 		mustDB(t, "rm", br)
 	}
 }
+
+// -p shows the lines that changed, and the links, which the Markdown read back does not have.
+func TestRealDiffPatch(t *testing.T) {
+	startReal(t)
+	mustDB(t, "create", "docs")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"d.md": "# T\n\nbefore\n\n[guide](https://old.example)\n", "gone.md": "# Gone\n"}))
+	mustDB(t, "branch", "docs", "pr")
+	must(t, uploadCmd, "-prune", "pr", files(t, map[string]string{"d.md": "# T\n\nafter\n\n[guide](https://new.example)\n", "new.md": "# New\n"}))
+
+	for _, out := range []string{mustDB(t, "diff", "docs", "pr", "-p"), mustDB(t, "merge", "pr", "-n", "-p")} {
+		for _, want := range []string{"=== d.md", "-before", "+after", `-link "guide" -> https://old.example`, `+link "guide" -> https://new.example`, "=== new.md", "+# New", "=== gone.md", "-# Gone"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("lacks %q: %q", want, out)
+			}
+		}
+	}
+}

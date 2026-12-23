@@ -69,7 +69,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 | `delete_document` | Delete a document | `write=true` |
 | `query_sql` | Run SQL (`mq()` is available) | `write=true` |
 | `list_branches` | The [branches](branches.md) of a database | always |
-| `diff_branch` | The documents a branch adds, removes and changes | always |
+| `diff_branch` | The documents a branch adds, removes and changes; with `path`, what changed in that document | always |
 | `create_branch` | Make a branch of a database | `write=true` |
 
 The tools that list, search, read, write and query take an optional `branch`: the name of a branch of the database, to act on instead of the database. With `db=` it has to be a branch of that database.

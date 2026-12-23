@@ -37,9 +37,11 @@ marquire db merge pr-142                     # publish it on myproject
 marquire db reset pr-142                     # the branch takes what myproject holds now
 marquire db reset pr-142 -to-fork            # or goes back to where it was cut
 marquire db merge pr-142 -n                  # only look: what differs, and nothing changed
+marquire db merge pr-142 -n -p               # and what changed inside each document
 ```
 
 - **Look before you act.** `db merge -n` and `db reset -n` print what differs between the source and the branch (`+` only in the branch, `-` only in the source, `~` in both and different) and change nothing; the console shows the same list when you press Merge or Reset, before the button that does it. A merge publishes the branch's side of it; a reset throws it away, and also takes what the source changed since. It compares documents block by block (text, link addresses, heading levels, code languages, checkboxes and order; emphasis and inline code are not stored, so a change to those alone is not seen), so it counts as two queries and wakes both databases. For `reset -to-fork` it compares with the source as it is now, which may have changed since the cut, so it over-reports what would be lost.
+- **Read the changes.** `-p` shows each document's changed lines, as Markdown read back from the database, followed by the links and images that were added or removed (that Markdown does not have their addresses). In the console, **Show changes** beside a document does the same.
 - **A merge is by document path.** If `myproject` has not changed since the branch was made, the branch's pages are published as they are. If it has, the paths the branch added, changed or deleted are applied to it in one commit, and what `myproject` changed on its own is kept. A change inside a document counts as a change to the whole document.
 - **A conflict merges nothing.** A path changed to different results on both sides, or deleted on one side and changed on the other, fails the operation, and its error lists the paths (the console shows them). Edit one side, or `reset` the branch and make the change again, and merge again. A path changed to the same result on both sides is not a conflict.
 - **Only documents are merged.** Custom tables, views and vector indexes are not. A change made with SQL to a table of your own stays in the branch.

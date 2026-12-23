@@ -346,3 +346,4 @@ svg.chart.line .dot.bar{fill:var(--accent)}svg.chart.line .limit{stroke:var(--fa
 .seg button.on{background:var(--accent-dim);color:var(--accent)}
 .seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .diff ul{margin:var(--s2) 0 var(--s3);padding:0;display:flex;flex-direction:column;gap:2px;font-size:13px}
+.diff pre.patch{margin:var(--s2) 0;white-space:pre-wrap;overflow-wrap:anywhere}.diff .patch .add{color:var(--ok)}.diff .patch .del{color:var(--error)}

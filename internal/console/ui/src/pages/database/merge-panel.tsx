@@ -5,6 +5,7 @@ import type { Database } from "../../api/types";
 import { useAction } from "../../lib/hooks";
 import { useMe } from "../../auth/session";
 import { diffDatabases, diffIsEmpty, type Diff } from "../../lib/diff";
+import { diffDocument, hunks } from "../../lib/docdiff";
 
 interface Operation { id: string; state: string; error?: { detail?: string } }
 
@@ -24,10 +25,40 @@ async function run(path: string, body?: unknown): Promise<void> {
 
 const SHOWN = 12; // paths listed under each heading
 
-function Paths({ sign, rows, what }: { sign: string; rows: Diff["added"]; what: (r: Diff["added"][number]) => string }) {
+// One document's changes, read when they are asked for.
+function Changes({ source, branch, path }: { source: string; branch: string; path: string }) {
+  const q = useQuery({ queryKey: ["document-diff", source, branch, path], queryFn: () => diffDocument(source, branch, path), staleTime: 0, gcTime: 0, retry: false });
+
+  if (q.isPending) return <p className="muted" role="status">Reading the document…</p>;
+
+  if (q.isError) return <p className="muted">Could not read the document ({q.error.message}).</p>;
+  const lines = [...hunks(q.data.lines), ...q.data.links];
+
+  if (!lines.length) return <p className="muted">It differs in something that is not shown as text.</p>;
+  return (
+    <pre className="mono patch" aria-label={`changes in ${path}`}>
+      {lines.map((l, i) => l ? <span key={i} className={l.op === "+" ? "add" : l.op === "-" ? "del" : undefined}>{l.op + l.text + "\n"}</span> : <span key={i} className="muted">{"…\n"}</span>)}
+    </pre>
+  );
+}
+
+type Row = Diff["added"][number];
+
+function Paths({ sign, rows, what, source, branch }: { sign: string; rows: Row[]; what: (r: Row) => string; source: string; branch: string }) {
+  const [open, setOpen] = useState<string[]>([]);
   return (
     <>
-      {rows.slice(0, SHOWN).map((r) => <li key={sign + r.path}><span className="mono">{sign} {r.path}</span> <span className="muted">{what(r)}</span></li>)}
+      {rows.slice(0, SHOWN).map((r) => {
+        const shown = open.includes(r.path);
+        return (
+          <li key={sign + r.path}>
+            <span className="mono">{sign} {r.path}</span> <span className="muted">{what(r)}</span>{" "}
+            <button type="button" className="link" aria-expanded={shown} aria-label={`${shown ? "hide" : "show"} changes in ${r.path}`}
+              onClick={() => setOpen(shown ? open.filter((p) => p !== r.path) : [...open, r.path])}>{shown ? "Hide changes" : "Show changes"}</button>
+            {shown && <Changes source={source} branch={branch} path={r.path} />}
+          </li>
+        );
+      })}
       {rows.length > SHOWN && <li className="muted">… and {rows.length - SHOWN} more</li>}
     </>
   );
@@ -48,9 +79,9 @@ function Preview({ source, branch, verb }: { source: string; branch: string; ver
     <div className="diff" aria-label="what differs">
       <p className="muted">{d.added.length} only in the branch, {d.removed.length} only in the source, {d.changed.length} differ, {d.unchanged} the same. Documents only; it counts as two queries.</p>
       <ul className="plain">
-        <Paths sign="+" rows={d.added} what={(r) => `${r.after} blocks`} />
-        <Paths sign="-" rows={d.removed} what={(r) => `${r.before} blocks`} />
-        <Paths sign="~" rows={d.changed} what={(r) => `${r.changed} of ${Math.max(r.before, r.after)} blocks differ`} />
+        <Paths source={source} branch={branch} sign="+" rows={d.added} what={(r) => `${r.after} blocks`} />
+        <Paths source={source} branch={branch} sign="-" rows={d.removed} what={(r) => `${r.before} blocks`} />
+        <Paths source={source} branch={branch} sign="~" rows={d.changed} what={(r) => `${r.changed} of ${Math.max(r.before, r.after)} blocks differ`} />
       </ul>
     </div>
   );

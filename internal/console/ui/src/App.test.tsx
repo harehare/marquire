@@ -302,8 +302,8 @@ describe("console", () => {
     const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
     mockApi({
       ...plain, "GET /v1/databases/d1": branch,
-      "POST /v1/databases/d0/sql": [{ path: "a.md", hash: "h1" }, { path: "gone.md", hash: "h2" }, { path: "same.md", hash: "h3" }],
-      "POST /v1/databases/d1/sql": [{ path: "a.md", hash: "h9" }, { path: "new.md", hash: "h4" }, { path: "same.md", hash: "h3" }],
+      "POST /v1/databases/d0/sql": [{ path: "a.md", hash: "h1", markdown: "# A\nbefore\n" }, { path: "gone.md", hash: "h2" }, { path: "same.md", hash: "h3" }],
+      "POST /v1/databases/d1/sql": [{ path: "a.md", hash: "h9", markdown: "# A\nafter\n" }, { path: "new.md", hash: "h4" }, { path: "same.md", hash: "h3" }],
     });
     mount("/databases/d1");
     await userEvent.click(await screen.findByRole("tab", { name: "Backups" }));
@@ -313,6 +313,10 @@ describe("console", () => {
     expect(diff).toHaveTextContent("+ new.md");
     expect(diff).toHaveTextContent("- gone.md");
     expect(diff).toHaveTextContent("~ a.md");
+    await userEvent.click(screen.getByRole("button", { name: "show changes in a.md" }));
+    const patch = await screen.findByLabelText("changes in a.md");
+    expect(patch).toHaveTextContent("-before");
+    expect(patch).toHaveTextContent("+after");
     expect(posts("/d1/reset")).toHaveLength(0); // looking is not doing
   });
 

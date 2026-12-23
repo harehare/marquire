@@ -149,7 +149,7 @@ func (s *Server) tools() []tool {
 		{"search", "Full-text search over document blocks. Returns matching blocks with their document path.", obj([]string{"query"}, on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")}))},
 		{"read_document", "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md")}))},
 		{"list_branches", "List the branches of a database: copies to try changes on, which expire.", obj(nil, map[string]any{})},
-		{"diff_branch", "Say which documents a branch adds, removes and changes compared with its database.", obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id")})},
+		{"diff_branch", "Say which documents a branch adds, removes and changes compared with its database. With path, show what changed in that document.", obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id"), "path": str("Show this document's changes, line by line")})},
 	}
 	if s.opt.Write {
 		ts = append(ts,
@@ -298,6 +298,15 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 		br, err := s.branch(ctx, id, a.Branch)
 		if err != nil {
 			return "", err
+		}
+
+		if a.Path != "" {
+			doc, err := s.c.DiffDocument(ctx, id, br, a.Path)
+			if err != nil {
+				return "", err
+			}
+
+			return asJSON(doc)
 		}
 
 		d, err := s.c.DiffDatabases(ctx, id, br)
