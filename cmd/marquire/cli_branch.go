@@ -62,6 +62,21 @@ func dbMerge(ctx context.Context, c *client.Client, args []string) error {
 	return nil
 }
 
+// dbRevert undoes a branch's newest merge.
+func dbRevert(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: marquire db revert <branch>  (undoes its newest merge)")
+	}
+
+	d, err := c.FindDatabase(ctx, args[1])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "undoing the merge; the branch and the database it was made from are stopped until it is done")
+
+	return c.RevertMerge(ctx, d.ID)
+}
+
 // dbReset takes a branch back.
 func dbReset(ctx context.Context, c *client.Client, args []string) error {
 	fs := newFlags("db reset")

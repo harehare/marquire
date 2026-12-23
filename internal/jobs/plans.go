@@ -406,6 +406,18 @@ var workerOperationPlans = map[store.OperationType]opPlan{
 		},
 		OnFail: releaseBranchAndBase,
 	},
+	store.OpRevertMerge: {
+		Steps: []opStep{
+			{Name: "revert",
+				Do: func(ctx context.Context, e *stepEnv) error {
+					_, err := e.Prov.RevertMerge(ctx, dbID(e.Op), e.Op.ID)
+					return err
+				},
+				Undo: releaseBranchAndBase},
+			{Name: "release", Do: releaseBranchAndBase},
+		},
+		OnFail: releaseBranchAndBase,
+	},
 	store.OpResetBranch:       resetPlan(false),
 	store.OpResetBranchToFork: resetPlan(true),
 	store.OpCreateBackup: {

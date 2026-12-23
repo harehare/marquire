@@ -440,6 +440,12 @@ export class Marquire {
     await this.wait(op.id);
   }
 
+  /** Undoes a branch's newest merge on the database it was cut from, and waits. Both are stopped meanwhile. Rejects if there is none to undo, or a document it changed has changed since. Needs db:write on both. */
+  async revertMerge(dbId: string): Promise<void> {
+    const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/revert-merge`, undefined, { "Idempotency-Key": newKey() });
+    await this.wait(op.id);
+  }
+
   /** Throws a branch's changes away and waits: back to its source as it is now, or with `toFork` to where it was cut. The branch is stopped meanwhile. */
   async resetBranch(dbId: string, toFork = false): Promise<void> {
     const { data: op } = await this.request<Operation>("POST", `/v1/databases/${dbId}/reset`, { to_fork: toFork }, { "Idempotency-Key": newKey() });

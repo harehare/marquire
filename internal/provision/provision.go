@@ -72,6 +72,10 @@ type Provisioner interface {
 	// attempt, so a retry is the same one. The branch stays and keeps its changes. Call Release for
 	// branchID and its source when done, whatever the outcome. It returns what was merged.
 	MergeBranch(ctx context.Context, branchID ids.DatabaseID, key string) (note string, err error)
+	// RevertMerge undoes the newest merge of the branch on its source, with both stopped and held
+	// as for MergeBranch. It refuses, permanently, when there is none that can be undone, or a
+	// document it changed has changed since. key names the attempt: a retry does not undo another.
+	RevertMerge(ctx context.Context, branchID ids.DatabaseID, key string) (note string, err error)
 	// ResetBranch discards the copy-on-write branch's own commits: back to its source's newest
 	// commit, or with toFork to the commit it was cut from. The branch is stopped and held while
 	// it runs (its source is not touched, and may keep running). Call Release when done.

@@ -56,16 +56,36 @@ func idle(ctx context.Context, tx store.Store, d store.Database, in store.Instan
 	return nil
 }
 
-// MergeBranch publishes a branch's changes on the database it was cut from. Both are stopped while
-// it runs, so it asks to be the only thing changing either.
+// MergeBranch publishes a branch's changes on the database it was cut from.
 func (s *Server) MergeBranch(ctx context.Context, req gen.MergeBranchRequestObject) (gen.MergeBranchResponseObject, error) {
-	p, err := need(ctx, gen.DbWrite)
+	op, err := s.onBase(ctx, req.Id, req.Params.IdempotencyKey, "mergeBranch/", store.OpMergeBranch, store.AuditDatabaseMerge, "onto ")
 	if err != nil {
 		return nil, err
 	}
 
-	op, err := s.idempotent(ctx, p.OrgID, req.Params.IdempotencyKey, "mergeBranch/"+req.Id, struct{}{}, func(tx store.Store) (operationResult, error) {
-		id := ids.DatabaseID(req.Id)
+	return gen.MergeBranch202JSONResponse{OperationAcceptedJSONResponse: accepted(op)}, nil
+}
+
+// RevertMerge undoes the newest of those.
+func (s *Server) RevertMerge(ctx context.Context, req gen.RevertMergeRequestObject) (gen.RevertMergeResponseObject, error) {
+	op, err := s.onBase(ctx, req.Id, req.Params.IdempotencyKey, "revertMerge/", store.OpRevertMerge, store.AuditDatabaseMergeRevert, "on ")
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.RevertMerge202JSONResponse{OperationAcceptedJSONResponse: accepted(op)}, nil
+}
+
+// onBase accepts an operation that writes a branch's source. Both are stopped while it runs, so it
+// asks to be the only thing changing either.
+func (s *Server) onBase(ctx context.Context, branch, key, name string, typ store.OperationType, action store.AuditAction, detail string) (gen.Operation, error) {
+	p, err := need(ctx, gen.DbWrite)
+	if err != nil {
+		return gen.Operation{}, err
+	}
+
+	return s.idempotent(ctx, p.OrgID, key, name+branch, struct{}{}, func(tx store.Store) (operationResult, error) {
+		id := ids.DatabaseID(branch)
 		if !p.mayUse(id) {
 			return operationResult{}, errNotFound("database")
 		}
@@ -110,18 +130,13 @@ func (s *Server) MergeBranch(ctx context.Context, req gen.MergeBranchRequestObje
 		// (mq-db keeps what they read), so they do not stop it.
 		now := s.cfg.Now()
 
-		op := newOperation(ctx, p.OrgID, store.OpMergeBranch, d.ID.Resource(), d.ID.Resource(), now)
-		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseMerge, d.ID.Resource(), "onto databases/"+string(base.ID)); err != nil {
+		op := newOperation(ctx, p.OrgID, typ, d.ID.Resource(), d.ID.Resource(), now)
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, action, d.ID.Resource(), detail+"databases/"+string(base.ID)); err != nil {
 			return operationResult{}, err
 		}
 
 		return op, tx.CreateOperation(ctx, op)
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	return gen.MergeBranch202JSONResponse{OperationAcceptedJSONResponse: accepted(op)}, nil
 }
 
 // ResetBranch throws away a branch's changes.

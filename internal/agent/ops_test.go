@@ -594,3 +594,36 @@ func TestABranchIsResetToItsBaseOrItsFork(t *testing.T) {
 		t.Fatalf("a reset to the fork did not say so: %s", b)
 	}
 }
+
+// An op runs again when its result did not arrive, and undoing twice would take back two merges.
+func TestAMergeIsUndoneOncePerOperation(t *testing.T) {
+	r := newRig(t, "a1", bins(t))
+	baseID, branchID := branchOf(t, r)
+	undone := func() int {
+		b, _ := os.ReadFile(filepath.Join(r.dir, baseID, "reverted-by-stub"))
+		return len(b)
+	}
+	revert := func(key string) store.InstanceOp {
+		r.op("revert_merge", branchID, baseID, key)
+		return r.untilOp("revert_merge", branchID, key, "succeeded", "failed", "rejected")
+	}
+
+	if op := revert("r1"); op.State != "succeeded" || undone() != 1 {
+		t.Fatalf("%+v, undone %d times", op, undone())
+	}
+
+	// As if "r2" had already run: it was noted when the base was a generation behind.
+	note := filepath.Join(r.dir, branchID, "reverting.json")
+	_ = os.WriteFile(note, []byte(`{"key":"r2","generation":1}`), 0o600)
+
+	if op := revert("r2"); op.State != "succeeded" || undone() != 1 {
+		t.Fatalf("a repeated op undid again: %+v, undone %d times", op, undone())
+	}
+
+	// A merge that published pages cannot be undone, and no earlier one is undone in its place.
+	_ = os.WriteFile(filepath.Join(r.dir, branchID, "merged-fast-forward"), nil, 0o600)
+
+	if op := revert("r3"); op.State != "rejected" || undone() != 1 {
+		t.Fatalf("%+v, undone %d times", op, undone())
+	}
+}

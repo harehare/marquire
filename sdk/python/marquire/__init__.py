@@ -233,6 +233,11 @@ class Marquire:
         its changes; reset_branch takes it back to the source. Needs db:write on both."""
         self.wait(self._request("POST", f"/v1/databases/{db_id}/merge", None, {"Idempotency-Key": _key()})[0]["id"])
 
+    def revert_merge(self, db_id: str) -> None:
+        """Undoes a branch's newest merge on the database it was cut from, and waits. Both are stopped
+        meanwhile. Raises if there is none to undo, or a document it changed has changed since."""
+        self.wait(self._request("POST", f"/v1/databases/{db_id}/revert-merge", None, {"Idempotency-Key": _key()})[0]["id"])
+
     def reset_branch(self, db_id: str, *, to_fork: bool = False) -> None:
         """Throws a branch's changes away and waits: back to its source as it is now, or with to_fork to where
         it was cut. The branch is stopped meanwhile."""

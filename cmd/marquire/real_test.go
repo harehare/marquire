@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -512,5 +513,76 @@ func TestRealDiffPatch(t *testing.T) {
 				t.Errorf("lacks %q: %q", want, out)
 			}
 		}
+	}
+}
+
+// A merge onto a source that has not changed since the branch was made can be undone too, and
+// what the source changed afterwards is kept.
+func TestRealRevertMerge(t *testing.T) {
+	startReal(t)
+	mustDB(t, "create", "docs")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": "# one\n", "keep.md": "# keep\n"}))
+	mustDB(t, "branch", "docs", "pr")
+
+	_, _, err := db(t, "revert", "pr")
+	wantErr(t, err, "no merge of this branch")
+
+	// Whether the source holds exactly what these two heading texts say.
+	holds := func(want ...string) {
+		t.Helper()
+
+		out := must(t, queryCmd, "docs", "SELECT b.content FROM blocks b JOIN documents d ON d.id = b.document_id ORDER BY d.path, b.pre")
+		for _, s := range []string{"one", "two", "three", "keep", "new", "later"} {
+			if strings.Contains(out, `"`+s+`"`) != slices.Contains(want, s) {
+				t.Fatalf("source should hold %v: %s", want, out)
+			}
+		}
+	}
+
+	must(t, uploadCmd, "pr", files(t, map[string]string{"a.md": "# two\n"}))
+	mustDB(t, "merge", "pr")
+	mustDB(t, "reset", "pr")
+	must(t, uploadCmd, "pr", files(t, map[string]string{"new.md": "# new\n"}))
+	mustDB(t, "merge", "pr")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"later.md": "# later\n"}))
+	holds("two", "keep", "new", "later")
+
+	mustDB(t, "revert", "pr") // the newest
+	holds("two", "keep", "later")
+	mustDB(t, "revert", "pr") // and the one before it
+	holds("one", "keep", "later")
+
+	// A document changed since the merge: nothing is undone.
+	mustDB(t, "reset", "pr")
+	must(t, uploadCmd, "pr", files(t, map[string]string{"a.md": "# two\n"}))
+	mustDB(t, "merge", "pr")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": "# three\n"}))
+	_, _, err = db(t, "revert", "pr")
+	wantErr(t, err, "a.md")
+	holds("three", "keep", "later")
+}
+
+// Tables are only carried by publishing pages, so a merge that has to keep doing that says it
+// cannot be undone, and does not undo an earlier one instead.
+func TestRealRevertAfterAMergeWithTables(t *testing.T) {
+	startReal(t)
+	mustDB(t, "create", "docs")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": "# one\n"}))
+	mustDB(t, "branch", "docs", "pr")
+	must(t, uploadCmd, "pr", files(t, map[string]string{"a.md": "# two\n"}))
+	mustDB(t, "merge", "pr")
+	mustDB(t, "reset", "pr")
+	must(t, queryCmd, "pr", "CREATE TABLE t (n INTEGER)")
+	must(t, queryCmd, "pr", "INSERT INTO t VALUES (7)")
+	mustDB(t, "merge", "pr")
+
+	if out := must(t, queryCmd, "docs", "SELECT n FROM t"); !strings.Contains(out, "7") {
+		t.Fatalf("the table was not merged: %s", out)
+	}
+	_, _, err := db(t, "revert", "pr")
+	wantErr(t, err, "cannot be undone")
+
+	if out := must(t, queryCmd, "docs", "SELECT b.content FROM blocks b"); !strings.Contains(out, "two") {
+		t.Fatalf("an earlier merge was undone: %s", out)
 	}
 }

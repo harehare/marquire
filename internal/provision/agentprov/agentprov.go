@@ -349,6 +349,11 @@ func (p *Provisioner) cowBranch(ctx context.Context, id ids.DatabaseID) (store.I
 // served branch cannot be merged), has the agent publish the branch on it, and leaves both held:
 // Release lifts the holds. A conflict is the agent rejecting the op, with the paths in its message.
 func (p *Provisioner) MergeBranch(ctx context.Context, branchID ids.DatabaseID, key string) (string, error) {
+	return p.onBase(ctx, store.InstanceMerge, branchID, key)
+}
+
+// onBase runs an op that writes the branch's source, with it and the branch held stopped.
+func (p *Provisioner) onBase(ctx context.Context, kind store.InstanceOpKind, branchID ids.DatabaseID, key string) (string, error) {
 	in, err := p.cowBranch(ctx, branchID)
 	if err != nil {
 		return "", err
@@ -360,9 +365,14 @@ func (p *Provisioner) MergeBranch(ctx context.Context, branchID ids.DatabaseID, 
 		}
 	}
 
-	op, err := p.runOp(ctx, store.InstanceOp{Kind: store.InstanceMerge, AgentID: in.AgentID, DatabaseID: branchID, SourceDatabaseID: in.CowOf, BackupID: key, MqdbVersion: in.MqdbVersion})
+	op, err := p.runOp(ctx, store.InstanceOp{Kind: kind, AgentID: in.AgentID, DatabaseID: branchID, SourceDatabaseID: in.CowOf, BackupID: key, MqdbVersion: in.MqdbVersion})
 
 	return op.Message, err
+}
+
+// RevertMerge holds both as a merge does, and has the agent undo the newest one.
+func (p *Provisioner) RevertMerge(ctx context.Context, branchID ids.DatabaseID, key string) (string, error) {
+	return p.onBase(ctx, store.InstanceRevert, branchID, key)
 }
 
 // ResetBranch holds the branch stopped and has the agent discard its commits. Its source may

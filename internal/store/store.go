@@ -236,8 +236,10 @@ const (
 	OpResetBranch OperationType = "reset_branch"
 	// OpResetBranchToFork is OpResetBranch to the commit the branch was cut from.
 	OpResetBranchToFork OperationType = "reset_branch_to_fork"
-	OpCreateBackup      OperationType = "create_backup"
-	OpDeleteBackup      OperationType = "delete_backup"
+	// OpRevertMerge undoes the newest merge of a branch on its source.
+	OpRevertMerge  OperationType = "revert_merge"
+	OpCreateBackup OperationType = "create_backup"
+	OpDeleteBackup OperationType = "delete_backup"
 )
 
 // SagaPhase is whether an operation is running its steps or undoing them.
@@ -313,6 +315,8 @@ const (
 	InstanceReset InstanceOpKind = "reset"
 	// InstanceResetFork is InstanceReset to the commit the branch was cut from.
 	InstanceResetFork InstanceOpKind = "reset_fork"
+	// InstanceRevert undoes the newest merge of the branch on its base, with both held stopped.
+	InstanceRevert InstanceOpKind = "revert_merge"
 )
 
 // InstanceOpState is where an agent's task stands; rejected means it cannot succeed.

@@ -92,7 +92,7 @@ function Preview({ source, branch, verb }: { source: string; branch: string; ver
 export function MergePanel({ d }: { d: Database }) {
   const act = useAction();
   const me = useMe();
-  const [asking, setAsking] = useState<"" | "merge" | "reset" | "fork">("");
+  const [asking, setAsking] = useState<"" | "merge" | "reset" | "fork" | "revert">("");
   const can = d.state === "active" && me.user.email_verified;
   const go = async (path: string, body: unknown, ok: string) => {
     if (await act(() => run(path, body), ok)) setAsking("");
@@ -111,13 +111,16 @@ export function MergePanel({ d }: { d: Database }) {
               <button className="primary" type="button" disabled={!can} onClick={() => setAsking("merge")}>Merge into source…</button>
               <button className="secondary" type="button" disabled={!can} onClick={() => setAsking("reset")}>Reset to source…</button>
               <button className="secondary" type="button" disabled={!can} onClick={() => setAsking("fork")}>Reset to where it was cut…</button>
+              <button className="secondary" type="button" disabled={!can} onClick={() => setAsking("revert")}>Undo last merge…</button>
             </div>
           : <div>
-            {d.branch && <Preview source={d.branch.database_id} branch={d.id} verb={asking === "merge" ? "merging" : "resetting"} />}
+            {asking === "revert" && <p className="muted">Takes back what {d.name}'s newest merge changed on the source, and keeps what the source changed since. If a document the merge changed was changed again, nothing is undone.</p>}
+            {d.branch && asking !== "revert" && <Preview source={d.branch.database_id} branch={d.id} verb={asking === "merge" ? "merging" : "resetting"} />}
             <div className="row">
               {asking === "merge" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/merge`, undefined, "Merged. The branch is as it was: reset it to take what the source holds now.")}>Stop both and merge</button>}
               {asking === "reset" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/reset`, { to_fork: false }, "The branch is back to its source.")}>Discard {d.name}'s changes</button>}
               {asking === "fork" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/reset`, { to_fork: true }, "The branch is back to where it was cut.")}>Discard {d.name}'s changes</button>}
+              {asking === "revert" && <button type="button" className="primary" onClick={() => void go(`/databases/${d.id}/revert-merge`, undefined, "The merge is undone on the source.")}>Stop both and undo the merge</button>}
               <button className="secondary" type="button" onClick={() => setAsking("")}>Cancel</button>
             </div></div>}
       </div>

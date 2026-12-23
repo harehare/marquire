@@ -1080,19 +1080,41 @@ paths:
       summary: Publish a branch's changes on the database it was made from
       description: |
         Applies what a branch made at once (a copy-on-write branch, see `POST /databases/{id}/branches`)
-        has changed to its source. If the source has not changed since the branch was made, the branch's
-        pages are published as they are. If it has, documents are compared **by path** between the fork
+        has changed to its source. Documents are compared **by path** between the fork
         point, the branch and the source: what the branch added, changed or deleted is applied in one
         commit, and what the source changed on its own is kept. A path changed to different results on
         both sides is a **conflict**: nothing is merged, the operation fails, and its error lists the
         paths. A change within one document conflicts with another change to the same document. Custom
-        tables, views and vector indexes are not merged.
+        tables, views and vector indexes are not merged, with one exception: if the source has not changed
+        since the branch was made, and it or the branch has tables or views of its own, the branch's pages
+        are published as they are, tables included. Such a merge cannot be undone with
+        `POST /databases/{id}/revert-merge`; the others can.
 
         The branch stays as it is, and is reset with `POST /databases/{id}/reset` to take what the source
         now holds. **Both databases are stopped while this runs** and answer `503` with `Retry-After`,
         which is seconds for a branch of documents. The operation is `merge_branch`. Requires `db:write`
         for both databases. It refuses a database that is not a branch that shares its source's pages
         (one made from a copy cannot be merged), and one that, or whose source, is busy.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/revert-merge:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: revertMerge
+      tags: [databases]
+      summary: Undo a branch's newest merge
+      description: |
+        Takes back from the source what the branch's newest merge changed there, document by document,
+        and keeps what the source changed since. Asking again undoes the merge before that one. If a
+        document the merge changed has been changed since, nothing is undone and the operation fails
+        with the paths. It also fails when there is no merge to undo: a merge made while the source or
+        the branch had SQL tables or views of its own, with the source unchanged since the branch was
+        made, published pages and cannot be undone. The branch must still exist.
+
+        **Both databases are stopped while this runs.** The operation is `revert_merge`. Requires
+        `db:write` for both databases.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       responses:
         '202': {$ref: '#/components/responses/OperationAccepted'}
@@ -2120,7 +2142,7 @@ components:
       required: [id, type, target, state, attempt, create_time]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
-        type: {type: string, enum: [create_database, update_database, delete_database, create_backup, restore_database, branch_database, compact_database, detach_database, merge_branch, reset_branch, reset_branch_to_fork, delete_backup]}
+        type: {type: string, enum: [create_database, update_database, delete_database, create_backup, restore_database, branch_database, compact_database, detach_database, merge_branch, revert_merge, reset_branch, reset_branch_to_fork, delete_backup]}
         target: {type: string, description: 'What the operation acts on: databases/{id}'}
         resource: {type: string, description: 'What the operation creates: databases/{id} or backups/{id}'}
         state: {type: string, enum: [pending, running, succeeded, failed, cancelled]}

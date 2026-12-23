@@ -64,6 +64,18 @@ func (c *Client) Merge(ctx context.Context, branchID string) error {
 	return c.Wait(ctx, op.ID)
 }
 
+// RevertMerge undoes a branch's newest merge on the database it was made from, keeping what that
+// database changed since, and waits. Both are stopped while it runs. If a document the merge
+// changed was changed again, the error lists it and nothing is undone.
+func (c *Client) RevertMerge(ctx context.Context, branchID string) error {
+	var op Operation
+	if _, err := c.do(ctx, "POST", "/v1/databases/"+branchID+"/revert-merge", nil, idem(), &op); err != nil {
+		return err
+	}
+
+	return c.Wait(ctx, op.ID)
+}
+
 // Reset throws away a branch's changes and waits: it goes back to its source as it is now, or with
 // toFork to the commit it was cut from. The branch is stopped while it runs; its source is not.
 func (c *Client) Reset(ctx context.Context, branchID string, toFork bool) error {

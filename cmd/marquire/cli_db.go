@@ -20,6 +20,7 @@ var dbCommands = map[string]func(context.Context, *client.Client, []string) erro
 	"branch":     dbBranch,
 	"merge":      dbMerge,
 	"reset":      dbReset,
+	"revert":     dbRevert,
 	"compact":    dbCompact,
 	"detach":     dbDetach,
 	"wake":       dbWake,
@@ -35,7 +36,7 @@ var dbCommands = map[string]func(context.Context, *client.Client, []string) erro
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | merge <branch> [-n [-p]] | reset <branch> [-to-fork] [-n [-p]] | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> [-p] | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>")
+		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | merge <branch> [-n [-p]] | reset <branch> [-to-fork] [-n [-p]] | revert <branch> | detach <branch> | protect <db> | unprotect <db> | compact <db> | wake <db> [-wait] | diff <before> <after> [-p] | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>")
 	}
 
 	c, err := api()

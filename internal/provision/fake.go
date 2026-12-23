@@ -258,6 +258,21 @@ func (f *Fake) MergeBranch(ctx context.Context, branchID ids.DatabaseID, key str
 	return "fake merge", err
 }
 
+// RevertMerge stands for undoing a merge: it notes it on the source.
+func (f *Fake) RevertMerge(ctx context.Context, branchID ids.DatabaseID, key string) (string, error) {
+	if err := f.enter("RevertMerge"); err != nil {
+		return "", err
+	}
+	base := f.BranchedFrom(branchID)
+
+	merged, err := os.ReadFile(filepath.Join(f.root, string(base), "merged"))
+	if base == "" || err != nil || !strings.Contains(string(merged), string(branchID)) {
+		return "", fmt.Errorf("no merge of this branch can be undone: %w", ErrPermanent)
+	}
+
+	return "fake revert", writeAtomic(filepath.Join(f.root, string(base), "reverted"), []byte(string(branchID)+" "+key))
+}
+
 // ResetBranch stands for resetting a branch: it notes to what.
 func (f *Fake) ResetBranch(ctx context.Context, branchID ids.DatabaseID, key string, toFork bool) error {
 	if err := f.enter("ResetBranch"); err != nil {

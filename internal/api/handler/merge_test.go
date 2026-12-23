@@ -210,3 +210,37 @@ func TestAProtectedDatabaseIsNotDeletedOrCopiedAsProtected(t *testing.T) {
 	}
 
 }
+
+// Undoing a merge writes the source as a merge does, and is accepted and refused the same way.
+func TestAMergeIsUndoneUnderTheRulesOfAMerge(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	src, br := cowPair(t, e, u)
+	revert := func(id ids.DatabaseID, token string) resp {
+		return e.do("POST", "/databases/"+string(id)+"/revert-merge", token, nil, "Idempotency-Key", key())
+	}
+
+	problem(t, revert(src.ID, u.Token), 409, "conflict")
+
+	only := e.do("POST", "/tokens", u.Token, map[string]any{"name": "ci", "scopes": []string{"db:write"}, "database_ids": []string{string(br.ID)}})
+	var made struct {
+		Secret string `json:"secret"`
+	}
+	only.decode(t, &made)
+
+	if r := revert(br.ID, made.Secret); r.Status != 403 {
+		t.Fatalf("a token for the branch alone: %d %s", r.Status, r.Body)
+	}
+
+	r := revert(br.ID, u.Token)
+	if r.Status != 202 {
+		t.Fatalf("revert: %d %s", r.Status, r.Body)
+	}
+	var op gen.Operation
+	r.decode(t, &op)
+
+	if op.Type != gen.RevertMerge || op.Target != br.ID.Resource() {
+		t.Fatalf("operation: %+v", op)
+	}
+	problem(t, revert(br.ID, u.Token), 409, "conflict")
+}

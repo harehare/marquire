@@ -55,6 +55,14 @@ func main() {
 	case "serve":
 		serve(args, flags)
 	case "wal":
+		if len(args) > 1 && args[1] == "status" {
+			// The generation moves with each revert.
+			b, _ := os.ReadFile(filepath.Join(filepath.Dir(flags["--db"]), "reverted-by-stub"))
+			fmt.Printf("{\"generation\":%d}\n", 1+len(b))
+
+			return
+		}
+
 		if len(args) > 1 && args[1] == "archive" {
 			f, err := os.OpenFile(filepath.Join(flags["--to"], "archived"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 			if err != nil {
@@ -70,6 +78,21 @@ func main() {
 	case "branch":
 		if len(args) > 1 && (args[1] == "merge" || args[1] == "reset") {
 			branchCommand(args)
+			return
+		}
+
+		if len(args) > 2 && args[1] == "revert" {
+			base, _ := os.ReadFile(filepath.Join(filepath.Dir(args[2]), "cow-base"))
+			dir := filepath.Join(filepath.Dir(filepath.Dir(args[2])), strings.TrimSpace(string(base)))
+
+			f, err := os.OpenFile(filepath.Join(dir, "reverted-by-stub"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Fprint(f, "x")
+			f.Close()
+
 			return
 		}
 		// Like mq-db: a new file that holds its own pages and names its base.
