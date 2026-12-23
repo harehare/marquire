@@ -23,8 +23,8 @@ func (s *Server) DeleteAccount(ctx context.Context, req gen.DeleteAccountRequest
 		return nil, err
 	}
 
-	if p.Kind != store.TokenSession {
-		return nil, errForbidden("sign in to delete the account; an API token cannot")
+	if !p.signedIn() {
+		return nil, errForbidden("sign in with your password or provider to delete the account; an API token, or a session made with one, cannot")
 	}
 
 	if ok, wait := s.lim.pwUser.Allow(p.UserID); !ok {

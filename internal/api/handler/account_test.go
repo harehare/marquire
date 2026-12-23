@@ -28,6 +28,32 @@ func (e *env) deleteAccount(token string, body map[string]string) resp {
 	return e.do("POST", "/me/delete", token, body)
 }
 
+// mintedSession is a session made with an API token: nobody signed in for it.
+func (e *env) mintedSession(u user) string {
+	e.t.Helper()
+
+	r := e.do("POST", "/tokens", u.Token, map[string]any{"name": "s", "scopes": []string{"db:read"}, "kind": "session", "expires_in_days": 1})
+	if r.Status != 201 {
+		e.t.Fatalf("make a session: %d %s", r.Status, r.Body)
+	}
+	var t gen.TokenCreated
+	r.decode(e.t, &t)
+
+	return t.Secret
+}
+
+// A leaked API token must not be able to let an application in by making itself a session.
+func TestApplicationsAreManagedByAPersonWhoSignedIn(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+
+	if r := e.do("GET", "/grants", e.session(u), nil); r.Status != 200 {
+		t.Fatalf("signed in: %d %s", r.Status, r.Body)
+	}
+	problem(t, e.do("GET", "/grants", u.Token, nil), 403, "forbidden")
+	problem(t, e.do("GET", "/grants", e.mintedSession(u), nil), 403, "forbidden")
+}
+
 func TestDeleteAccountNeedsASessionTheAddressAndThePassword(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
@@ -39,11 +65,12 @@ func TestDeleteAccountNeedsASessionTheAddressAndThePassword(t *testing.T) {
 		body  map[string]string
 		want  int
 	}{
-		"anonymous":      {"", good, 401},
-		"an API token":   {u.Token, good, 403},
-		"another email":  {ses, map[string]string{"confirm_email": "b@example.com", "password": testPassword}, 409},
-		"wrong password": {ses, map[string]string{"confirm_email": u.Email, "password": "not the password at all"}, 403},
-		"no password":    {ses, map[string]string{"confirm_email": u.Email}, 403},
+		"anonymous":                   {"", good, 401},
+		"an API token":                {u.Token, good, 403},
+		"a session an API token made": {e.mintedSession(u), good, 403},
+		"another email":               {ses, map[string]string{"confirm_email": "b@example.com", "password": testPassword}, 409},
+		"wrong password":              {ses, map[string]string{"confirm_email": u.Email, "password": "not the password at all"}, 403},
+		"no password":                 {ses, map[string]string{"confirm_email": u.Email}, 403},
 	} {
 		if r := e.deleteAccount(c.token, c.body); r.Status != c.want {
 			t.Errorf("%s: %d %s, want %d", name, r.Status, r.Body, c.want)

@@ -49,16 +49,27 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
     const body: Record<string, string> = { email, password };
     try {
       let res: { token: TokenResult };
+      let unused = "";
 
       if (mode === "signup") {
         if (org) body.org_name = org;
         res = await api("POST", "/signup", body);
         say("ok", "Account created. We sent a confirmation code to your email.");
+        const made = res.token.token.id;
+
+        // Signing up gives an API token, which may not do what only a person may (approve a review,
+        // let an application in). So sign in, and drop that token; if that fails, it still serves.
+        try {
+          res = await api("POST", "/login", { email, password });
+          unused = made;
+        } catch { /* the account is there all the same */ }
       } else {
         if (mfa) body.mfa_code = mfa;
         res = await api("POST", "/login", body);
       }
       signIn(res.token);
+
+      if (unused) await api("DELETE", "/tokens/" + unused).catch(() => undefined);
     } catch (e) {
       if (e instanceof ApiError && e.kind.endsWith("mfa-required")) setNeedMfa(true);
       else fail(e);

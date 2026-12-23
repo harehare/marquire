@@ -320,6 +320,20 @@ describe("console", () => {
     expect(posts("/d1/reset")).toHaveLength(0); // looking is not doing
   });
 
+  it("signs in after signing up, and drops the API token that gave", async () => {
+    const calls = mockApi({
+      "POST /v1/signup": { token: { secret: "api", token: { id: "t-api" } } },
+      "POST /v1/login": { token: { secret: "session", token: { id: "t-session" } } },
+      "DELETE /v1/tokens/t-api": {},
+    });
+    mount("/signup");
+    await userEvent.type(await screen.findByLabelText(/email/i), "a@example.com");
+    await userEvent.type(screen.getByLabelText(/password/i), "a long enough pass");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() => expect(calls).toContain("DELETE /v1/tokens/t-api"));
+    expect(sessionStorage.getItem("marquire.token")).toBe("session");
+  });
+
   it("approves the revision of a branch that was shown", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };

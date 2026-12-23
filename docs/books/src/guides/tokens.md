@@ -31,6 +31,10 @@ marquire token ls                  # the FROM column says where each may be used
 - It is for API tokens. Sign-ins (sessions) are not limited this way, and a token cannot be changed afterwards: make a new one and revoke the old.
 - The API takes `allowed_cidrs` in the body of `POST /v1/tokens`; the SDKs take it as `allowedCidrs` (TypeScript) and `TokenOptions.AllowedCIDRs` (Go). The console has an "Where it may be used from" field.
 
+## What only a person can do
+
+Approving a [review](branches.md#review-before-merging), allowing or removing an application (OAuth, such as an MCP client) and deleting the account need someone who **signed in**: with a password, GitHub, Google or your identity provider. An API token cannot, nor can a session made with one, so a leaked token does not reach them. The token `signup` returns is an API token; the console signs you in after signing up, and on the command line `marquire login` does.
+
 ## GitHub Actions without a stored secret
 
 A workflow can sign in with the identity GitHub vouches for, instead of a token kept in the repository's secrets. A member of the organization makes a **CI trust**: which repository, which databases, which scopes.

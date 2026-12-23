@@ -24,8 +24,8 @@ func person(ctx context.Context) (*principal, error) {
 		return nil, err
 	}
 
-	if p.Kind != store.TokenSession {
-		return nil, errForbidden("sign in to manage applications")
+	if !p.signedIn() {
+		return nil, errForbidden("sign in with your password or provider to manage applications; a session made with an API token does not count")
 	}
 
 	return p, nil
