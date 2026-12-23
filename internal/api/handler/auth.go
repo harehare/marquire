@@ -300,6 +300,16 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		for _, id := range t.DatabaseIDs {
 			p.dbs[id] = true
 		}
+		// The token reaches the branches of its databases too: a branch holds what its source
+		// held, and merging it takes the source, which the token must reach anyway.
+		branches, err := s.cfg.Store.ListBranchIDs(ctx, t.OrgID, t.DatabaseIDs)
+		if err != nil {
+			return nil, s.unavailable(ctx, err)
+		}
+
+		for _, id := range branches {
+			p.dbs[id] = true
+		}
 	}
 
 	return p, nil

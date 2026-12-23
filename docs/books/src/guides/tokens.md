@@ -15,7 +15,7 @@ What a token can actually do is its scopes intersected with your role, checked o
 marquire token create -name ci -scope db:read -db docs -days 30
 ```
 
-A token limited to databases answers `404` for any other database, and cannot be combined with `org:admin`. The secret is shown once; only a hash is stored.
+A token limited to databases reaches them and their [branches](branches.md), answers `404` for any other database, and cannot be combined with `org:admin`. The secret is shown once; only a hash is stored.
 
 ## Limit a token to addresses
 

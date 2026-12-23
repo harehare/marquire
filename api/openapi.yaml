@@ -1807,7 +1807,7 @@ components:
         name: {type: string}
         prefix: {type: string}
         scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
-        database_ids: {type: array, items: {$ref: '#/components/schemas/Uuid'}, description: 'If not empty, the databases this token may use. Empty means all of the organization''s'}
+        database_ids: {type: array, items: {$ref: '#/components/schemas/Uuid'}, description: 'If not empty, the databases this token may use, with their branches. Empty means all of the organization''s'}
         allowed_cidrs: {type: array, items: {type: string}, description: 'If not empty, the addresses this token may be used from, as well as the organization''s own list'}
         create_time: {type: string, format: date-time}
         expire_time: {type: string, format: date-time}
@@ -1820,7 +1820,7 @@ components:
         scopes: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Scope'}}
         expires_in_days: {type: integer, minimum: 1, maximum: 365}
         kind: {type: string, enum: [api, session], default: api, description: 'A session is a sign-in, such as the console moving to another organization: it is listed under /sessions, not here, and does not count toward the token limit. It needs expires_in_days'}
-        database_ids: {type: array, maxItems: 20, uniqueItems: true, items: {$ref: '#/components/schemas/Uuid'}, description: 'Limit to these databases. Cannot be combined with org:admin'}
+        database_ids: {type: array, maxItems: 20, uniqueItems: true, items: {$ref: '#/components/schemas/Uuid'}, description: 'Limit to these databases and their branches. Cannot be combined with org:admin'}
         allowed_cidrs: {type: array, maxItems: 20, items: {type: string, maxLength: 64}, description: 'Limit the token to these addresses or CIDR ranges, for a token that CI or a server holds. Requests from any other address get 403. Not for sessions'}
         org_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The current organization if omitted. Only organizations the caller belongs to are allowed'}
     TokenCreated:

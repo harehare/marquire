@@ -13,7 +13,7 @@ marquire db rm pr-142                             # or let it expire
 - A branch has its own ID and keys, and takes queries like any database. It is not replicated, and it never stays running when idle, whatever the source does. A replicated database can be branched like any other.
 - It lives 7 days unless you give `-ttl` (5 minutes to 30 days). When its time is up it is deleted like any database (`database.branch_expire` in the activity log). Deleting it earlier is the same as deleting a database.
 - Branches do not count against the plan's number of databases; `max_branches` limits them (2 on `free`, 20 on `pro`). Their storage counts.
-- A token limited to some databases cannot branch: the branch would be outside what it may reach.
+- A [token limited to some databases](tokens.md) can branch them, and reaches their branches, including ones others made. It cannot detach a branch, which would make a database outside that list. Branches it makes count in the organization's `max_branches`.
 - Every agent needs an mq-db that has the `branch` command; with an older one the branch fails.
 - To see the data as it was at an earlier time, [restore a backup](api.md) to that time: a branch is always made from the present.
 

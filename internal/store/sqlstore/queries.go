@@ -711,6 +711,34 @@ func (s *Store) ListDatabasesNotAtVersion(ctx context.Context, version string, l
 	return collect(rows, scanDatabase)
 }
 
+func (s *Store) ListBranchIDs(ctx context.Context, orgID ids.OrgID, sources []ids.DatabaseID) ([]ids.DatabaseID, error) {
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	args := []any{orgID}
+	for _, id := range sources {
+		args = append(args, id)
+	}
+
+	rows, err := s.query(ctx, `SELECT id FROM databases WHERE org_id = ? AND branched_from IN (?`+strings.Repeat(", ?", len(sources)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ids.DatabaseID
+
+	for rows.Next() {
+		var id ids.DatabaseID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+
+	return out, rows.Err()
+}
+
 func (s *Store) ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]store.Database, error) {
 	rows, err := s.query(ctx, `SELECT `+dbCols+` FROM databases WHERE deleted_at IS NULL AND state <> 'deleting' AND expires_at IS NOT NULL AND expires_at <= ?
 		ORDER BY expires_at, id LIMIT ?`, micros(now), limit)

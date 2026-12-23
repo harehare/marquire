@@ -826,6 +826,9 @@ type Store interface {
 	// ListDatabasesNotAtVersion returns active databases, other than branches, that run an mq-db
 	// version other than the one given, those changed longest ago first.
 	ListDatabasesNotAtVersion(ctx context.Context, version string, limit int) ([]Database, error)
+	// ListBranchIDs returns the ids of the databases of the org that were branched from any of
+	// sources, those being deleted among them.
+	ListBranchIDs(ctx context.Context, orgID ids.OrgID, sources []ids.DatabaseID) ([]ids.DatabaseID, error)
 	// ListExpiredBranches returns branches whose time is up and that are not yet being deleted.
 	ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]Database, error)
 

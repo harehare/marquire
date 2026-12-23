@@ -69,17 +69,17 @@ func (s *Server) secure(next http.Handler) http.Handler {
 }
 
 // limitedTokenRoute keeps a token limited to some databases inside them. It may read its own
-// identity, list databases (the handler narrows the list) and use the routes of its databases;
-// everything else, which could reach other databases or the organization, is refused.
+// identity, list databases (the handler narrows the list), use the routes of its databases and
+// their branches, and follow an operation on one (the handler checks which); everything else, which could reach other databases or the organization, is refused.
 func limitedTokenRoute(p *principal, method, path, id string) *Error {
 	if p.dbs == nil {
 		return nil
 	}
 
 	switch {
-	case method == http.MethodGet && (path == "/me" || path == "/databases"):
+	case method == http.MethodGet && (path == "/me" || path == "/databases" || path == "/operations/{id}"):
 		return nil
-	case strings.HasPrefix(path, "/databases/{id}") && path != "/databases/{id}/restore" && path != "/databases/{id}/branches":
+	case strings.HasPrefix(path, "/databases/{id}") && path != "/databases/{id}/restore" && path != "/databases/{id}/detach":
 		if p.mayUse(ids.DatabaseID(id)) {
 			return nil
 		}

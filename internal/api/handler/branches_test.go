@@ -84,14 +84,69 @@ func TestBranchesAreLimitedByThePlan(t *testing.T) {
 	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", u.Token, map[string]any{"name": "three"}, hdr()...), 403, "quota-exceeded")
 }
 
-func TestATokenLimitedToADatabaseCannotBranchOutOfIt(t *testing.T) {
+func TestATokenLimitedToADatabaseReachesItsBranches(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
 	src := activeDB(t, e, u.OrgID, "docs")
+	other := activeDB(t, e, u.OrgID, "other")
+	hdr := func() []string { return []string{"Idempotency-Key", key()} }
+	branchOf := func(token string, id ids.DatabaseID, name string) resp {
+		return e.do("POST", "/databases/"+string(id)+"/branches", token, map[string]any{"name": name}, hdr()...)
+	}
+	opOf := func(r resp) gen.Operation {
+		t.Helper()
+
+		if r.Status != 202 {
+			t.Fatalf("%d %s", r.Status, r.Body)
+		}
+		var op gen.Operation
+		r.decode(t, &op)
+
+		return op
+	}
 
 	var lim gen.TokenCreated
-	e.do("POST", "/tokens", u.Token, map[string]any{"name": "lim", "scopes": []string{"db:read", "db:write"}, "database_ids": []string{string(src.ID)}}).decode(t, &lim)
-	problem(t, e.do("POST", "/databases/"+string(src.ID)+"/branches", lim.Secret, map[string]any{"name": "x"}, "Idempotency-Key", key()), 403, "forbidden")
+	e.do("POST", "/tokens", u.Token, map[string]any{"name": "ci", "scopes": []string{"db:read", "db:write", "db:admin"}, "database_ids": []string{string(src.ID)}}).decode(t, &lim)
+
+	op := opOf(branchOf(lim.Secret, src.ID, "pr-1"))
+	br := (*op.Resource)[len("databases/"):]
+
+	// It can wait for what it started, and use what that made, as can one made by someone else.
+	if r := e.do("GET", "/operations/"+op.Id, lim.Secret, nil); r.Status != 200 {
+		t.Fatalf("its own operation: %d %s", r.Status, r.Body)
+	}
+	// The free plan allows two branches, and this makes three.
+	if err := e.store.SetOrgPlan(context.Background(), u.OrgID, "pro"); err != nil {
+		t.Fatal(err)
+	}
+	// Written to the store, as made by someone else.
+	now, exp := e.now(), e.now().Add(time.Hour)
+	theirs := store.Database{ID: ids.NewDatabaseID(), OrgID: u.OrgID, Name: "pr-2", MqdbVersion: "0.4.2", State: "active", Version: 1, Generation: 1, BranchedFrom: src.ID, ExpiresAt: &exp, CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateDatabase(context.Background(), theirs); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{br, string(theirs.ID)} {
+		if r := e.do("GET", "/databases/"+id, lim.Secret, nil); r.Status != 200 {
+			t.Fatalf("a branch: %d %s", r.Status, r.Body)
+		}
+	}
+	var l gen.DatabaseList
+	e.do("GET", "/databases", lim.Secret, nil).decode(t, &l)
+
+	if len(l.Items) != 3 {
+		t.Fatalf("list: %+v", l.Items)
+	}
+
+	// Nothing of another database: not it, its branches, or their operations.
+	problem(t, branchOf(lim.Secret, other.ID, "x"), 404, "not-found")
+	foreign := opOf(branchOf(u.Token, other.ID, "other-pr"))
+	problem(t, e.do("GET", "/databases/"+(*foreign.Resource)[len("databases/"):], lim.Secret, nil), 404, "not-found")
+	problem(t, e.do("GET", "/operations/"+foreign.Id, lim.Secret, nil), 404, "not-found")
+
+	// Detaching would leave it with one more database, outside what it was given.
+	problem(t, e.do("POST", "/databases/"+br+"/detach", lim.Secret, nil, hdr()...), 403, "forbidden")
+	problem(t, e.do("GET", "/operations", lim.Secret, nil), 403, "forbidden")
 }
 
 // A branch takes no snapshot of its source, which then cannot be compacted, deleted or (the branch) backed up.

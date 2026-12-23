@@ -798,6 +798,27 @@ func instanceCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("a missing instance: %v", err)
 			}
 		},
+		"database: branches are listed by what they were branched from, in their organization": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "bbb")
+			other, _ := newOrg(t, s, "ccc")
+			src := newDatabase(t, s, o.ID, "src", base)
+			br := store.Database{ID: ids.NewDatabaseID(), OrgID: o.ID, Name: "br", MqdbVersion: "0.4.2", State: store.DatabaseActive, Version: 1, Generation: 1, BranchedFrom: src.ID, CreatedAt: base, UpdatedAt: base}
+			if err := s.CreateDatabase(ctx, br); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, err := s.ListBranchIDs(ctx, o.ID, []ids.DatabaseID{src.ID, br.ID}); err != nil || len(got) != 1 || got[0] != br.ID {
+				t.Fatalf("branches: %v %v", got, err)
+			}
+
+			if got, err := s.ListBranchIDs(ctx, other.ID, []ids.DatabaseID{src.ID}); err != nil || len(got) != 0 {
+				t.Fatalf("another organization's: %v %v", got, err)
+			}
+
+			if got, err := s.ListBranchIDs(ctx, o.ID, nil); err != nil || len(got) != 0 {
+				t.Fatalf("of nothing: %v %v", got, err)
+			}
+		},
 		"database: a branch is promoted to a database that does not expire, once": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "ppp")
 			src := newDatabase(t, s, o.ID, "src", base)

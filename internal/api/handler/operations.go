@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"strings"
 
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -44,6 +46,10 @@ func (s *Server) GetOperation(ctx context.Context, req gen.GetOperationRequestOb
 
 	if err != nil {
 		return nil, err
+	}
+
+	if db, _ := strings.CutPrefix(o.Target, "databases/"); !p.mayUse(ids.DatabaseID(db)) {
+		return nil, errNotFound("operation")
 	}
 
 	return gen.GetOperation200JSONResponse(toOperation(o)), nil
