@@ -93,6 +93,7 @@ The same binary is a client for a running service. It saves the URL and a token 
 marquire signup -url http://127.0.0.1:62735 -email me@example.com   # or: login
 marquire db create docs
 marquire upload docs ./notes                  # every .md file below ./notes; -n lists without uploading
+marquire upload -prune docs ./notes           # and delete the documents ./notes no longer holds
 marquire query docs "SELECT path FROM documents LIMIT 10"
 marquire token create -name ci -scope db:read -db docs -days 30
 marquire session ls                           # where you are signed in; rm <id> | rm-others to sign out

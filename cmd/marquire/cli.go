@@ -28,7 +28,7 @@ user commands:
   whoami     show the signed-in user and organization
   db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | detach <branch> | merge <branch> [-n] | reset <branch> [-to-fork] [-n] | protect <db> | unprotect <db> | wake <db> [-wait] | diff <before> <after> | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>
   query      run SQL against a database: marquire query <db> "SELECT ... WHERE x = $1" [-p value]... | -f <file> | -tx '[...]'
-  upload     upload Markdown files: marquire upload <db> <dir|file>...
+  upload     upload Markdown files: marquire upload [-prune] <db> <dir|file>...
   import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
   docs       list documents: marquire docs <db> [prefix] [-n 100]
   search     full-text search: marquire search <db> "words" [-n 20]

@@ -61,7 +61,7 @@ Search is by words. There is no semantic (vector) search.
 
 This GitHub Actions workflow publishes `docs/` on every push to `main`, then fails if a runbook has no `Rollback` heading.
 
-`upload` creates and replaces documents but never deletes them, so the workflow removes deleted and renamed files itself.
+`upload -prune` makes the database mirror the folder: after uploading, it deletes the documents that the folder no longer holds, so deleted and renamed files go too. Nothing is deleted if any file failed to upload. With `-prefix kb/` it looks only under `kb/`. See what would go with `marquire upload -prune -n myproject ./docs`.
 
 ```yaml
 name: docs
@@ -78,8 +78,6 @@ jobs:
       MARQUIRE_TOKEN: ${{ secrets.MARQUIRE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: stable
@@ -91,12 +89,7 @@ jobs:
           git clone --depth 1 https://github.com/harehare/marquire.git "$RUNNER_TEMP/marquire"
           make -C "$RUNNER_TEMP/marquire" build
           echo "$RUNNER_TEMP/marquire/bin" >> "$GITHUB_PATH"
-      - name: Remove deleted documents
-        run: |
-          git -c core.quotepath=false diff --name-only --no-renames --diff-filter=D --relative=docs \
-            ${{ github.event.before }} ${{ github.sha }} -- '*.md' '*.markdown' |
-            while IFS= read -r path; do marquire rm-doc myproject "$path"; done
-      - run: marquire upload myproject ./docs
+      - run: marquire upload -prune myproject ./docs
       - name: Every runbook has a rollback
         run: |
           missing=$(marquire query myproject "SELECT path FROM documents

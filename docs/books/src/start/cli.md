@@ -16,7 +16,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `db insights <db> [-sort total_time\|count\|max_time\|errors\|bytes_out] [-days 7] [-n 20]` | What the database was asked, by the shape of the statement: [insights](../guides/insights.md) |
 | `db wake <db> [-wait]` | Start a database that is scaled to zero. With `-wait`, show its phase until it serves queries |
 | `query <db> "SELECT ..."` | Run SQL (`-f file`, or `-f -` for stdin) |
-| `upload <db> <dir\|file>...` | Upload Markdown files |
+| `upload [-prune] <db> <dir\|file>...` | Upload Markdown files. `-prune` then deletes the documents the directories no longer hold |
 | `import <db> <archive>` | Import a `.zip` or `.tar.gz` of Markdown |
 | `docs <db> [prefix]` | List documents |
 | `search <db> "words"` | Full-text search |

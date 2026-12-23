@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
@@ -144,16 +145,24 @@ func uploadCmd(args []string) error {
 	prefix := flags.String("prefix", "", "prepend this to every document path")
 
 	dry := flags.Bool("n", false, "list what would be uploaded without uploading")
+	prune := flags.Bool("prune", false, "then delete the documents under the prefix that the directories do not hold")
 	if err := flags.Parse(reorder(args, "prefix")); err != nil {
 		return err
 	}
 
 	rest := flags.Args()
 	if len(rest) < 2 {
-		return errors.New("usage: marquire upload [-prefix p/] [-n] <db> <dir|file>...")
+		return errors.New("usage: marquire upload [-prefix p/] [-prune] [-n] <db> <dir|file>...")
+	}
+	// What is deleted is everything under the prefix that is not here, so both must say exactly
+	// where "here" is.
+	if *prune && *prefix != "" && !isDocPrefix(*prefix) {
+		return errors.New(`with -prune, -prefix is a folder of documents, such as "kb/"`)
 	}
 	type item struct{ file, doc string }
 	var items []item
+	// linked are documents whose file is here but is not sent: -prune leaves them alone.
+	var linked []string
 
 	for _, root := range rest[1:] {
 		info, err := os.Stat(root)
@@ -162,6 +171,9 @@ func uploadCmd(args []string) error {
 		}
 
 		if !info.IsDir() {
+			if *prune {
+				return fmt.Errorf("with -prune, give directories: %s is a file", root)
+			}
 			items = append(items, item{root, *prefix + filepath.Base(root)})
 			continue
 		}
@@ -183,11 +195,12 @@ func uploadCmd(args []string) error {
 				return nil
 			}
 			// A link could point at any file of this computer, such as a key, under a name ending in .md.
+			rel, _ := filepath.Rel(root, p)
 			if !d.Type().IsRegular() {
+				linked = append(linked, *prefix+filepath.ToSlash(rel))
 				fprintf(os.Stderr, "%s: not a regular file (symbolic links are not followed)\n", p)
 				return nil
 			}
-			rel, _ := filepath.Rel(root, p)
 			items = append(items, item{p, *prefix + filepath.ToSlash(rel)})
 
 			return nil
@@ -206,7 +219,9 @@ func uploadCmd(args []string) error {
 			say(it.doc)
 		}
 
-		return nil
+		if !*prune {
+			return nil
+		}
 	}
 
 	c, err := api()
@@ -219,6 +234,24 @@ func uploadCmd(args []string) error {
 
 	d, err := c.FindDatabase(ctx, rest[0])
 	if err != nil {
+		return err
+	}
+
+	keep := map[string]bool{}
+	for _, it := range items {
+		keep[documentPath(it.doc)] = true
+	}
+
+	for _, p := range linked {
+		keep[documentPath(p)] = true
+	}
+
+	if *dry {
+		stale, err := staleDocuments(ctx, c, d.ID, *prefix, keep)
+		for _, p := range stale {
+			say("- " + p)
+		}
+
 		return err
 	}
 	// Files are sent in batches, each one request, instead of one request per document.
@@ -250,7 +283,74 @@ func uploadCmd(args []string) error {
 		return err
 	}
 
-	return report(res, tooBig)
+	// Nothing is deleted unless everything was sent: after a half upload, what looks stale may be
+	// the old name of a document whose new one did not arrive.
+	if err := report(res, tooBig); err != nil || !*prune {
+		return err
+	}
+
+	stale, err := staleDocuments(ctx, c, d.ID, *prefix, keep)
+	if err != nil {
+		return err
+	}
+
+	for _, p := range stale {
+		if err := c.DeleteDocument(ctx, d.ID, p); err != nil {
+			return fmt.Errorf("delete %s: %w", p, err)
+		}
+		say("- " + p)
+	}
+	printf("deleted %d documents\n", len(stale))
+
+	return nil
+}
+
+// isDocPrefix says whether a prefix names a folder the way the service stores it.
+func isDocPrefix(p string) bool {
+	dir, ok := strings.CutSuffix(p, "/")
+
+	return ok && !strings.Contains(p, `\`) && path.Clean(dir) == dir && dir != "." && dir != ".." && !strings.HasPrefix(dir, "/") && !strings.HasPrefix(dir, "../")
+}
+
+// documentPath is the path the service stores for a file sent under name.
+func documentPath(name string) string { return path.Clean(strings.ReplaceAll(name, `\`, "/")) }
+
+// prunable says whether an upload could have made the document: -prune deletes nothing else, so
+// what was written by other means under a name upload never sends stays.
+func prunable(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if strings.HasPrefix(seg, ".") || seg == "__MACOSX" {
+			return false
+		}
+	}
+	ext := strings.ToLower(path.Ext(p))
+
+	return ext == ".md" || ext == ".markdown"
+}
+
+// staleDocuments lists the documents under prefix that an upload could have made and keep does not hold.
+func staleDocuments(ctx context.Context, c *client.Client, dbID, prefix string, keep map[string]bool) ([]string, error) {
+	const page = 1000
+	var stale []string
+
+	for after := ""; ; {
+		docs, err := c.ListDocuments(ctx, dbID, prefix, after, page)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, d := range docs {
+			// The service's match of a prefix may ignore case.
+			if strings.HasPrefix(d.Path, prefix) && !keep[d.Path] && prunable(d.Path) {
+				stale = append(stale, d.Path)
+			}
+		}
+
+		if len(docs) < page {
+			return stale, nil
+		}
+		after = docs[len(docs)-1].Path
+	}
 }
 
 // report prints what an import did, and fails if any file did not make it.

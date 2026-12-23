@@ -394,3 +394,77 @@ func TestRealMergeAndResetDryRunChangeNothing(t *testing.T) {
 	_, _, err := db(t, "merge", "-n", "docs")
 	wantErr(t, err)
 }
+
+// -prune makes what is under the prefix mirror the folder, and touches nothing else.
+func TestRealUploadPrune(t *testing.T) {
+	s := startReal(t)
+	id := mustDB(t, "create", "docs")
+
+	dir := files(t, map[string]string{"keep.md": "# Keep\n", "old-name.md": "# Moved\n"})
+	must(t, uploadCmd, "-prefix", "kb/", "docs", dir)
+	must(t, uploadCmd, "docs", files(t, map[string]string{"outside.md": "# Outside\n"}))
+
+	// Put through the API under names upload never sends.
+	for _, p := range []string{"kb/.draft.md", "kb/data.txt"} {
+		if err := s.c.PutDocument(t.Context(), id, p, "# Other\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.Rename(filepath.Join(dir, "old-name.md"), filepath.Join(dir, "new-name.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := func() string {
+		t.Helper()
+		docs, err := s.c.ListDocuments(t.Context(), id, "", "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+
+		for _, d := range docs {
+			out = append(out, d.Path)
+		}
+
+		return strings.Join(out, " ")
+	}
+	before := paths()
+
+	out := must(t, uploadCmd, "-prune", "-n", "-prefix", "kb/", "docs", dir)
+	if !strings.Contains(out, "- kb/old-name.md") || strings.Count(out, "- ") != 1 || paths() != before {
+		t.Fatalf("dry run: %q, %s", out, paths())
+	}
+
+	// A file that cannot be sent: nothing is deleted.
+	big := filepath.Join(dir, "big.md")
+	if err := os.WriteFile(big, make([]byte, maxDocBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := run(t, uploadCmd, "-prune", "-prefix", "kb/", "docs", dir)
+	wantErr(t, err)
+
+	if !strings.Contains(paths(), "kb/old-name.md") {
+		t.Fatalf("pruned after a failed upload: %s", paths())
+	}
+
+	if err := os.Remove(big); err != nil {
+		t.Fatal(err)
+	}
+
+	out = must(t, uploadCmd, "-prune", "-prefix", "kb/", "docs", dir)
+	if !strings.Contains(out, "deleted 1 documents") {
+		t.Fatalf("prune: %q", out)
+	}
+
+	if got, want := paths(), "kb/.draft.md kb/data.txt kb/keep.md kb/new-name.md outside.md"; got != want {
+		t.Fatalf("after: %s, want %s", got, want)
+	}
+
+	_, _, err = run(t, uploadCmd, "-prune", "docs", filepath.Join(dir, "keep.md"))
+	wantErr(t, err, "directories")
+
+	_, _, err = run(t, uploadCmd, "-prune", "-prefix", "kb", "docs", dir)
+	wantErr(t, err, "folder")
+}

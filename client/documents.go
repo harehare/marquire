@@ -16,9 +16,14 @@ import (
 
 // PutDocument creates or replaces a document.
 func (c *Client) PutDocument(ctx context.Context, dbID, path, content string) error {
+	return c.retried(ctx, "PUT", "/v1/databases/"+dbID+"/documents", map[string]string{"path": path, "content": content})
+}
+
+// retried sends a request that may be sent twice, again while the service says to come back.
+func (c *Client) retried(ctx context.Context, method, target string, body any) error {
 	var err error
 	for i := 0; i < 6; i++ {
-		_, err = c.do(ctx, "PUT", "/v1/databases/"+dbID+"/documents", map[string]string{"path": path, "content": content}, nil, nil)
+		_, err = c.do(ctx, method, target, body, nil, nil)
 
 		var e *Error
 		if !errors.As(err, &e) || !retryable(e.Status) {
@@ -266,6 +271,5 @@ func (c *Client) ReadDocument(ctx context.Context, dbID, path string) (text stri
 }
 
 func (c *Client) DeleteDocument(ctx context.Context, dbID, path string) error {
-	_, err := c.do(ctx, "DELETE", "/v1/databases/"+dbID+"/documents?path="+url.QueryEscape(path), nil, nil, nil)
-	return err
+	return c.retried(ctx, "DELETE", "/v1/databases/"+dbID+"/documents?path="+url.QueryEscape(path), nil)
 }
