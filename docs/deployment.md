@@ -144,6 +144,24 @@ marquire agent -cp https://gateway-1.internal,https://gateway-2.internal,https:/
 | Every gateway | The API, console, jobs and sign-in | Queries and writes |
 | The store | For 10 minutes, queries to running databases a gateway has seen ([runbook](runbooks/store-outage.md)) | The rest. Make PostgreSQL itself highly available |
 
+### Splitting a service that runs as one process
+
+The database files belong to the agent, not to the store. The agent inside `marquire serve` is called `local` and keeps them in `<data>/agent`, so the one that takes over must have that name and that directory, on the same host:
+
+```sh
+# take a backup, then stop `marquire serve`
+marquire serve --role control --data /var/lib/marquire --addr 127.0.0.1:7001
+marquire serve --role gateway --data /var/lib/marquire --addr 127.0.0.1:7002
+marquire agent -id local -dir /var/lib/marquire/agent -token-file /var/lib/marquire/agent-token \
+  -cp http://127.0.0.1:7002,http://127.0.0.1:7001
+```
+
+- Under another `-id` (the default is the host name) it is another agent, and the databases stay without one.
+- Stop the old process first: two agents must not run the same directory.
+- Settings of the agent go with it: `MARQUIRE_BACKUP_URL`, `MARQUIRE_DB_MEMORY`, `MARQUIRE_DB_CPUS`, and `Delegate=yes` in its systemd unit.
+- To go back, stop all three and start `marquire serve` as before.
+- `--tls-domain` serves one process on 443. With two, put a proxy in front that holds the certificate and routes by path.
+
 Limits that are counted in memory (requests a second and in flight, for an organization and a database) are for each gateway: two gateways admit up to twice as many. The monthly query allowance is shared through the store, and can be passed by what the gateways admit in the few minutes between two looks at it.
 
 ## Checklist

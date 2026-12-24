@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,5 +149,90 @@ func TestRealMqdbGatewayOutlivesTheControlPlane(t *testing.T) {
 
 	if code, b, h := ask(); code != 200 || !strings.Contains(b, "a.md") || h.Get("X-Marquire-Cold-Start") != "true" {
 		t.Fatalf("a stopped database: %d %s %v", code, b, h)
+	}
+}
+
+// A service that ran as one process, split: its agent goes on as a process of its own, under the
+// name and in the directory it had, and the databases are there.
+func TestRealMqdbSplittingOneProcess(t *testing.T) {
+	bin := mqdbBin(t)
+	dir := filepath.Join(t.TempDir(), "data")
+	// Each run gets its own server; what start returns stops it all.
+	start := func(s app.Settings, withAgent bool) (*app.App, *httptest.Server, func()) {
+		a := open(t, s)
+		srv := httptest.NewServer(a.Handler)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{}, 2)
+
+		go func() { a.RunJobs(ctx); done <- struct{}{} }()
+		go func() {
+			if withAgent {
+				_ = a.RunAgent(ctx, srv.URL)
+			}
+			done <- struct{}{}
+		}()
+
+		return a, srv, func() {
+			cancel()
+			<-done
+			<-done
+			srv.CloseClientConnections()
+			srv.Close()
+			_ = a.Close()
+		}
+	}
+	s := app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin}
+	one, _, stopOne := start(s, true)
+
+	tok := signupVerified(t, one, dir)
+	_, op := callKey(t, one, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
+	if done := waitOp(t, one, tok, op); done["state"] != "succeeded" {
+		t.Fatalf("create: %v", done)
+	}
+	id := strings.TrimPrefix(fmt.Sprint(op["resource"]), "databases/")
+
+	if code, b := call(t, one.Handler, "PUT", "/databases/"+id+"/documents", tok, map[string]string{"path": "a.md", "content": "# hello\n"}); code != 200 {
+		t.Fatalf("put: %d %s", code, b)
+	}
+	stopOne()
+
+	s.Role = app.RoleControl
+	control, controlSrv, stopControl := start(s, true) // it runs no agent all the same
+	defer stopControl()
+	s.Role = app.RoleGateway
+	_, gwSrv, stopGateway := start(s, true)
+	defer stopGateway()
+
+	token, err := os.ReadFile(filepath.Join(dir, "agent-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bins, err := app.Binaries(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = agent.New(agent.Config{ID: "local", Dir: filepath.Join(dir, "agent"), Binaries: bins,
+			Control: &agentapi.Client{Base: gwSrv.URL + "," + controlSrv.URL, Token: string(token)}}).Run(ctx)
+	}()
+	defer func() { cancel(); <-done }()
+
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		code, b, _ := query(t, gwSrv.URL, tok, "/v1/databases/"+id+"/sql", `{"query":"SELECT path FROM documents"}`)
+		if code == 200 && strings.Contains(b, "a.md") {
+			break
+		}
+
+		if time.Now().After(end) {
+			t.Fatalf("after the split: %d %s", code, b)
+		}
+	}
+
+	_, op = callKey(t, control, "POST", "/databases", tok, "k-create-0002", map[string]string{"name": "more"})
+	if done := waitOp(t, control, tok, op); done["state"] != "succeeded" {
+		t.Fatalf("create after the split: %v", done)
 	}
 }
