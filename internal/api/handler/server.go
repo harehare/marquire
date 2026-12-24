@@ -93,6 +93,7 @@ type limiters struct {
 	oauthRegisterIP, oauthAuthorizeIP, oauthTokenIP RateLimiter
 	// Operators looking users up, per operator.
 	adminLookup RateLimiter
+	reviewMail  RateLimiter
 }
 
 // Server implements gen.StrictServerInterface.
@@ -178,6 +179,7 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 		pwUser:      cfg.NewLimiter(5, 15*time.Minute),
 		inviteOrg:   cfg.NewLimiter(20, time.Hour),
 		adminLookup: cfg.NewLimiter(60, time.Minute),
+		reviewMail:  cfg.NewLimiter(20, time.Hour),
 
 		oauthIP:         cfg.NewLimiter(40, 15*time.Minute),
 		ciIP:            cfg.NewLimiter(30, 15*time.Minute),
@@ -229,6 +231,16 @@ func (c Caller) AllowsRequest(r *http.Request) bool {
 	ip := clientIP(c.s.withClientIP(r))
 
 	return addressAllowed(c.p.cidrs, ip) && addressAllowed(c.p.tokenCIDRs, ip)
+}
+
+// Author is the user whose changes the caller's are: whoever made the token, except that what a CI
+// workflow does is its repository's, not that of the member who set the trust up.
+func (c Caller) Author() string {
+	if c.p.Kind == store.TokenCI {
+		return ""
+	}
+
+	return c.UserID
 }
 
 // Can reports whether the caller holds scope (token scopes within the role's limit).

@@ -1,6 +1,6 @@
 # Webhooks
 
-Organization admins can register up to 10 HTTPS endpoints that receive signed JSON events: `operation.succeeded`, `operation.failed`, `member.joined` and `webhook.test` (or `*` for all).
+Organization admins can register up to 10 HTTPS endpoints that receive signed JSON events: `operation.succeeded`, `operation.failed`, `member.joined`, `review.requested`, `review.approved` and `webhook.test` (or `*` for all).
 
 ```sh
 marquire webhook create https://example.com/hooks -events operation.failed

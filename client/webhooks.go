@@ -5,7 +5,7 @@ import (
 )
 
 // Webhook is an endpoint that receives events. Events: operation.succeeded, operation.failed,
-// member.joined, webhook.test, or "*" for all.
+// member.joined, review.requested, review.approved, webhook.test, or "*" for all.
 type Webhook struct {
 	ID          string   `json:"id"`
 	OrgID       string   `json:"org_id"`

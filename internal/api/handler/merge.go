@@ -184,7 +184,7 @@ func (s *Server) onBase(ctx context.Context, branch, key, name string, typ store
 			return operationResult{}, err
 		}
 		// What the source takes is a write to it, should it be a branch under review itself.
-		if err := tx.WriteReviewed(ctx, base.ID, 0); err != nil {
+		if err := tx.WriteReviewed(ctx, base.ID, 0, s.cfg.Now()); err != nil {
 			return operationResult{}, err
 		}
 
@@ -224,7 +224,7 @@ func (s *Server) ResetBranch(ctx context.Context, req gen.ResetBranchRequestObje
 		}
 
 		// A reset changes the branch as any write does.
-		if err := tx.WriteReviewed(ctx, d.ID, 0); err != nil {
+		if err := tx.WriteReviewed(ctx, d.ID, 0, s.cfg.Now()); err != nil {
 			return operationResult{}, err
 		}
 

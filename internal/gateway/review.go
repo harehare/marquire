@@ -41,7 +41,7 @@ func (g *Gateway) beginReviewedWrite(ctx context.Context, orgID ids.OrgID, id id
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 
-		if err := g.Store.WriteReviewed(ctx, id, writing); err != nil {
+		if err := g.Store.WriteReviewed(ctx, id, writing, g.Now()); err != nil {
 			g.Log.ErrorContext(ctx, "gateway: note a write to a reviewed branch", "database", id, "error", err)
 		}
 	}
@@ -63,7 +63,7 @@ func (g *Gateway) beginReviewedWrite(ctx context.Context, orgID ids.OrgID, id id
 			return errBusy
 		}
 
-		return tx.WriteReviewed(ctx, id, 1)
+		return tx.WriteReviewed(ctx, id, 1, g.Now())
 	})
 
 	switch {
@@ -74,7 +74,23 @@ func (g *Gateway) beginReviewedWrite(ctx context.Context, orgID ids.OrgID, id id
 		return nil, refuseStoreUnavailable
 	}
 
-	return func() { done(-1) }, nil
+	// Word that it is still going, or it would be taken for one whose gateway died.
+	ended := make(chan struct{})
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+
+		for {
+			select {
+			case <-ended:
+				return
+			case <-t.C:
+				done(0)
+			}
+		}
+	}()
+
+	return func() { close(ended); done(-1) }, nil
 }
 
 var errBusy = errors.New("an operation is changing the database")

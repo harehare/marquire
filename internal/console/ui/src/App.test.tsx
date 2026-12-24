@@ -339,7 +339,7 @@ describe("console", () => {
     const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
     mockApi({
       ...plain, "GET /v1/databases/d1": branch,
-      "GET /v1/reviews": { items: [{ branch_id: "d1", title: "", requested_by: "b@example.com", revision: 7, approved: false, merging: false }] },
+      "GET /v1/reviews": { items: [{ branch_id: "d1", title: "", requested_by: "b@example.com", revision: 7, approved: false, changed_by: ["b@example.com"], merging: false }] },
       "POST /v1/databases/d0/sql": [], "POST /v1/databases/d1/sql": [{ type: "h1", path: "new.md", hash: "h" }],
       "POST /v1/databases/d1/review/approve": {},
     });

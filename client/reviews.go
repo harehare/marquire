@@ -13,9 +13,11 @@ type Review struct {
 	Title       string `json:"title"`
 	RequestedBy string `json:"requested_by"`
 	// Revision grows with each write to the branch; an approval names the one that was looked at.
-	Revision   int64     `json:"revision"`
-	Approved   bool      `json:"approved"`
-	ApprovedBy string    `json:"approved_by,omitempty"`
+	Revision   int64  `json:"revision"`
+	Approved   bool   `json:"approved"`
+	ApprovedBy string `json:"approved_by,omitempty"`
+	// ChangedBy is who has changed the branch, and so cannot approve it.
+	ChangedBy  []string  `json:"changed_by"`
 	Merging    bool      `json:"merging"`
 	CreateTime time.Time `json:"create_time"`
 }

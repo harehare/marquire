@@ -598,7 +598,7 @@ func TestRealReviewCommands(t *testing.T) {
 	mustDB(t, "review", "request", "pr", "-title", "second edition")
 
 	out := mustDB(t, "review", "show", "pr", "-p")
-	for _, want := range []string{"second edition", "not approved", "~ a.md", "+# two", "db review approve pr -revision 1"} {
+	for _, want := range []string{"second edition", "changed by ", "not approved", "~ a.md", "+# two", "db review approve pr -revision 1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q: %s", want, out)
 		}

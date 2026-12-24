@@ -196,4 +196,46 @@ func TestRealMqdbReviewBeforeMerge(t *testing.T) {
 	if c := content(); !strings.Contains(c, "five") {
 		t.Fatalf("not merged past review: %s", c)
 	}
+
+	// Nobody approves what they changed, whoever asked.
+	ok("POST", review, alice, nil)
+
+	if got := ok("GET", review, alice, nil); fmt.Sprint(got["changed_by"]) != "[b@example.com]" {
+		t.Fatalf("changed by: %v", got)
+	}
+	want(403, "POST", review+"/approve", bob, map[string]any{"revision": revision()})
+
+	// Reading is not changing, before the review is asked for either; changing by SQL is.
+	br2 := idOf(ok("POST", "/databases/"+docs+"/branches", alice, map[string]any{"name": "pr-two"}))
+	want(200, "POST", "/databases/"+br2+"/sql", bob, map[string]any{"query": "SELECT path FROM documents"})
+	want(200, "POST", "/databases/"+br2+"/sql", signedUp, map[string]any{"query": "CREATE TABLE notes (n INTEGER)"})
+	review = "/databases/" + br2 + "/review"
+	ok("POST", review, alice, nil)
+
+	if got := ok("POST", review+"/approve", bob, map[string]any{"revision": revision()}); got["approved_by"] != "b@example.com" || fmt.Sprint(got["changed_by"]) != "[a@example.com]" {
+		t.Fatalf("approved: %v", got)
+	}
+
+	// Those who could approve were mailed, and whoever asked was told of the approval.
+	mailed := func(to, subject string) bool {
+		files, _ := filepath.Glob(filepath.Join(dir, "mailbox", "*.txt"))
+		for _, f := range files {
+			if m, _ := os.ReadFile(f); strings.Contains(string(m), to) && strings.Contains(string(m), subject) {
+				return true
+			}
+		}
+
+		return false
+	}
+	for _, m := range [][2]string{{"To: a@example.com", "Review requested: pr"}, {"To: b@example.com", "Review requested: pr-two"}, {"To: a@example.com", "Approved: pr-two"}} {
+		for end := time.Now().Add(5 * time.Second); !mailed(m[0], m[1]); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("no mail %v", m)
+			}
+		}
+	}
+
+	if mailed("To: a@example.com", "Review requested: pr-two") {
+		t.Fatal("mailed to whoever asked")
+	}
 }

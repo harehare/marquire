@@ -6,6 +6,10 @@ import (
 	"github.com/harehare/marquire/internal/ids"
 )
 
+// ReviewWriteLapse is how long a write to a branch counts as in progress without word of it. A
+// gateway says so every minute; past this one has died, and an approval need not wait for it.
+const ReviewWriteLapse = 5 * time.Minute
+
 // Review is a request to have a branch looked at before it is merged.
 type Review struct {
 	BranchID    ids.DatabaseID

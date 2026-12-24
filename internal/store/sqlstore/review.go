@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"time"
 
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
@@ -60,9 +61,10 @@ func (s *Store) DeleteReview(ctx context.Context, orgID ids.OrgID, branchID ids.
 }
 
 // ApproveReview approves the revision the reviewer saw: ErrNotFound if the branch has been written
-// to since, or is being.
-func (s *Store) ApproveReview(ctx context.Context, branchID ids.DatabaseID, userID string, revision int64) error {
-	return s.one(ctx, `UPDATE reviews SET approved_by = ?, approved_revision = ? WHERE branch_id = ? AND revision = ? AND writing = 0`, userID, revision, branchID, revision)
+// to since, or is being. A write nothing has been heard of for ReviewWriteLapse is over.
+func (s *Store) ApproveReview(ctx context.Context, branchID ids.DatabaseID, userID string, revision int64, now time.Time) error {
+	return s.one(ctx, `UPDATE reviews SET approved_by = ?, approved_revision = ?, writing = 0 WHERE branch_id = ? AND revision = ? AND (writing = 0 OR written_at < ?)`,
+		userID, revision, branchID, revision, micros(now.Add(-store.ReviewWriteLapse)))
 }
 
 // UseReview spends the approval on the merge made by opID.
@@ -71,9 +73,34 @@ func (s *Store) UseReview(ctx context.Context, branchID ids.DatabaseID, opID str
 }
 
 // WriteReviewed notes a write to the branch: it leaves any approval behind. writing is +1 as a
-// write begins, -1 as it ends, and 0 for a change made at once. A branch without a request is
-// left alone.
-func (s *Store) WriteReviewed(ctx context.Context, branchID ids.DatabaseID, writing int) error {
-	_, err := s.exec(ctx, `UPDATE reviews SET revision = revision + 1, writing = CASE WHEN writing + ? < 0 THEN 0 ELSE writing + ? END WHERE branch_id = ?`, writing, writing, branchID)
+// write begins, -1 as it ends, and 0 for a change made at once or still going. A branch without a
+// request is left alone.
+func (s *Store) WriteReviewed(ctx context.Context, branchID ids.DatabaseID, writing int, now time.Time) error {
+	_, err := s.exec(ctx, `UPDATE reviews SET revision = revision + 1, written_at = ?, writing = CASE WHEN writing + ? < 0 THEN 0 ELSE writing + ? END WHERE branch_id = ?`, micros(now), writing, writing, branchID)
 	return err
+}
+
+func (s *Store) AddBranchWriter(ctx context.Context, branchID ids.DatabaseID, userID string) error {
+	_, err := s.exec(ctx, `INSERT INTO branch_writers (branch_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, branchID, userID)
+	return err
+}
+
+// ListBranchWriters gives the ID and address of everyone who has changed the branch.
+func (s *Store) ListBranchWriters(ctx context.Context, branchID ids.DatabaseID) ([]store.User, error) {
+	rows, err := s.query(ctx, `SELECT u.id, u.email FROM branch_writers w JOIN users u ON u.id = w.user_id WHERE w.branch_id = ? ORDER BY u.email`, branchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.User
+
+	for rows.Next() {
+		var u store.User
+		if err := rows.Scan(&u.ID, &u.Email); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+
+	return out, rows.Err()
 }

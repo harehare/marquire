@@ -4,7 +4,7 @@ import type { Database } from "../../api/types";
 import { useAction } from "../../lib/hooks";
 import { useMe } from "../../auth/session";
 
-export interface Review { branch_id: string; title: string; requested_by: string; revision: number; approved: boolean; approved_by?: string; merging: boolean }
+export interface Review { branch_id: string; title: string; requested_by: string; revision: number; approved: boolean; approved_by?: string; changed_by: string[]; merging: boolean }
 
 // The branch's open review, if there is one. Asked for as a list, which is empty where there is none.
 export function useReview(branch: string) {
@@ -27,6 +27,7 @@ export function ReviewPanel({ d, preview }: { d: Database; preview: (revision: n
     await client.invalidateQueries({ queryKey: ["review", d.id] });
   };
   const r = q.data;
+  const own = !!r && (r.requested_by === me.user.email || r.changed_by.includes(me.user.email));
 
   if (q.isPending || q.isError) return null;
   return (
@@ -35,7 +36,9 @@ export function ReviewPanel({ d, preview }: { d: Database; preview: (revision: n
         ? <>
           <p>{r.approved ? <><b>Approved</b> by {r.approved_by}.</> : <><b>Waiting for review.</b></>} Asked for by {r.requested_by}{r.title && `: ${r.title}`}.
             {" "}While this is open, SQL on {d.name} can only read, and changing a document takes the approval back.</p>
-          {!r.approved && r.requested_by !== me.user.email && <>
+          {r.changed_by.length > 0 && <p className="muted">Changed by {r.changed_by.join(", ")}.</p>}
+          {!r.approved && own && <p className="muted">Someone who neither asked for it nor changed {d.name} has to approve it.</p>}
+          {!r.approved && !own && <>
             {preview(r.revision)}
             <button type="button" className="primary" disabled={!can} onClick={() => void go("POST", "/approve", { revision: r.revision }, "Approved.")}>Approve what is shown</button>{" "}
           </>}

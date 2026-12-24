@@ -30,7 +30,9 @@ import (
 // Caller is what the gateway needs to know about a request's sender.
 type Caller struct {
 	OrgID ids.OrgID
-	Can   func(scope gen.Scope) bool
+	// UserID is whose changes the caller's are; "" when they are not a member's own (a CI workflow).
+	UserID string
+	Can    func(scope gen.Scope) bool
 	// CanUseDatabase is nil for a token that reaches every database of the org.
 	CanUseDatabase func(ids.DatabaseID) bool
 	// AllowsRequest says whether the organization accepts the address of a request; nil means any.
@@ -91,6 +93,7 @@ type Gateway struct {
 	proxy    *httputil.ReverseProxy
 	keys     keyCache
 	touched  activity
+	writers  writers
 	inflight inflight
 }
 
@@ -341,6 +344,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 			refuse(&refusal{"merging", http.StatusConflict, problem.Conflict, "Conflict", "the branch is being merged; retry when that is done", time.Second})
 			return
 		case write:
+			if err := g.noteWriter(r.Context(), caller, id); err != nil {
+				g.Log.ErrorContext(r.Context(), "gateway: note who changes a branch", "database", id, "error", err)
+				refuse(refuseStoreUnavailable)
+
+				return
+			}
+
 			done, no := g.beginReviewedWrite(r.Context(), caller.OrgID, id, reviewed)
 			if no != nil {
 				refuse(no)
@@ -352,6 +362,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 				w.Header().Set("X-Marquire-In-Review", "true")
 			}
 			caller = readOnly(caller)
+		case rt.path == "/sql":
+			if caller, err = g.branchSQL(w, r, caller, id); err != nil {
+				g.Log.ErrorContext(r.Context(), "gateway: note who changes a branch", "database", id, "error", err)
+				refuse(refuseStoreUnavailable)
+
+				return
+			}
 		}
 	}
 

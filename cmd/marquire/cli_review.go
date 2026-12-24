@@ -82,6 +82,10 @@ func dbReview(ctx context.Context, c *client.Client, args []string) error {
 		}
 		printf("%s: %q asked for by %s, revision %d\n", r.Branch, r.Title, r.RequestedBy, r.Revision)
 
+		if len(r.ChangedBy) > 0 {
+			printf("changed by %s\n", strings.Join(r.ChangedBy, ", "))
+		}
+
 		if r.Approved {
 			printf("approved by %s\n", r.ApprovedBy)
 		} else {

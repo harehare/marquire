@@ -13,6 +13,7 @@ import (
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
+	"github.com/harehare/marquire/internal/webhook"
 )
 
 // signedIn says whether the caller is a person who signed in, not a token made for code: an
@@ -72,6 +73,16 @@ func (s *Server) toReview(ctx context.Context, st store.Store, r store.Review) (
 		return out, err
 	}
 	out.RequestedBy = author.Email
+
+	writers, err := st.ListBranchWriters(ctx, r.BranchID)
+	if err != nil {
+		return out, err
+	}
+	out.ChangedBy = []string{}
+
+	for _, w := range writers {
+		out.ChangedBy = append(out.ChangedBy, w.Email)
+	}
 
 	if r.Approved() {
 		by, err := st.GetUser(ctx, r.ApprovedBy)
@@ -188,11 +199,16 @@ func (s *Server) RequestReview(ctx context.Context, req gen.RequestReviewRequest
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditReviewRequest, id.Resource(), title)
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditReviewRequest, id.Resource(), title); err != nil {
+			return err
+		}
+
+		return webhook.Emit(ctx, tx, p.OrgID, webhook.ReviewRequested, out, s.cfg.Now())
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.mailReviewers(ctx, p.OrgID, out)
 
 	return gen.RequestReview201JSONResponse(out), nil
 }
@@ -230,6 +246,17 @@ func (s *Server) ApproveReview(ctx context.Context, req gen.ApproveReviewRequest
 			return errForbidden("you asked for this review: someone else has to approve it")
 		}
 
+		writers, err := tx.ListBranchWriters(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		for _, w := range writers {
+			if w.ID == p.UserID {
+				return errForbidden("you have changed this branch: someone who has not has to approve it")
+			}
+		}
+
 		base, err := tx.GetDatabase(ctx, p.OrgID, d.BranchedFrom)
 		if err != nil {
 			return err
@@ -239,7 +266,7 @@ func (s *Server) ApproveReview(ctx context.Context, req gen.ApproveReviewRequest
 			return errForbidden("only an owner or admin can approve changes to " + base.Name)
 		}
 
-		if err := tx.ApproveReview(ctx, id, p.UserID, req.Body.Revision); errors.Is(err, store.ErrNotFound) {
+		if err := tx.ApproveReview(ctx, id, p.UserID, req.Body.Revision, s.cfg.Now()); errors.Is(err, store.ErrNotFound) {
 			return errConflict("the branch has been written to since you looked, or is being written to: look again")
 		} else if err != nil {
 			return err
@@ -250,11 +277,16 @@ func (s *Server) ApproveReview(ctx context.Context, req gen.ApproveReviewRequest
 			return err
 		}
 
-		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditReviewApprove, id.Resource(), "requested by "+out.RequestedBy)
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditReviewApprove, id.Resource(), "requested by "+out.RequestedBy); err != nil {
+			return err
+		}
+
+		return webhook.Emit(ctx, tx, p.OrgID, webhook.ReviewApproved, out, s.cfg.Now())
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.mailApproved(ctx, p.OrgID, out)
 
 	return gen.ApproveReview200JSONResponse(out), nil
 }

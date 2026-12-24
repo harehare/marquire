@@ -17,6 +17,8 @@ const HOOK_EVENTS: [string, string][] = [
   ["operation.succeeded", "An operation finished (a database was created, deleted, restored, a backup was taken)"],
   ["operation.failed", "An operation failed"],
   ["member.joined", "Someone accepted an invitation"],
+  ["review.requested", "Someone asked for a branch to be reviewed"],
+  ["review.approved", "A branch was approved"],
 ];
 
 function WindowCard({ o }: { o: Org }) {

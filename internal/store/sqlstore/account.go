@@ -18,10 +18,19 @@ func (s *Store) DeleteUser(ctx context.Context, userID, email string) error {
 		return err
 	}
 
-	for _, table := range []string{"oauth_grants", "tokens", "memberships", "recovery_codes", "email_tokens", "identities"} {
+	for _, table := range []string{"oauth_grants", "tokens", "memberships", "recovery_codes", "email_tokens", "identities", "ci_trusts", "branch_writers"} {
 		if _, err := s.exec(ctx, `DELETE FROM `+table+` WHERE user_id = ?`, userID); err != nil {
 			return err
 		}
+	}
+
+	// What they asked to have reviewed goes, and what they approved is no longer approved.
+	if _, err := s.exec(ctx, `DELETE FROM reviews WHERE requested_by = ?`, userID); err != nil {
+		return err
+	}
+
+	if _, err := s.exec(ctx, `UPDATE reviews SET approved_by = '' WHERE approved_by = ?`, userID); err != nil {
+		return err
 	}
 
 	return s.one(ctx, `DELETE FROM users WHERE id = ?`, userID)

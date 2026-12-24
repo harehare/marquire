@@ -84,13 +84,14 @@ marquire db merge pr-142
 
 The console has the same on the branch's Backups tab: **Request review**, the changes, **Approve what is shown**.
 
-- **Who approves.** A member with `db:write`, other than the one who asked for the review; with `-admins-only`, an owner or admin. It has to be a person who **signed in** (password, GitHub, Google or your identity provider): API tokens, CI workflows, applications over MCP, and sessions made with an API token cannot. The token `signup` gives is an API token, so sign in once after signing up.
+- **Who approves.** A member with `db:write`, who neither asked for the review nor changed the branch; with `-admins-only`, an owner or admin. It has to be a person who **signed in** (password, GitHub, Google or your identity provider): API tokens, CI workflows, applications over MCP, and sessions made with an API token cannot. The token `signup` gives is an API token, so sign in once after signing up.
 - **An approval is of what was looked at.** It names a revision, and any later change to the branch leaves it behind. A merge spends it.
 - **While a review is open** SQL on the branch only reads, so that nothing the merge takes can change unseen. Documents can still be changed, which takes the approval back. `marquire db review close pr-142` ends it.
 - **A database that requires review** takes no direct write, like a [protected](#protect-a-database) one (documents, imports and SQL that changes anything get `403`), and cannot be deleted or reset. So a workflow that uploads straight to it stops working: turn this on where changes come by branches.
 - **Past the review.** An owner or admin who is signed in can merge without an approval (`db merge -bypass-review`, **Merge without review**), or undo a merge. The audit log says so.
 - Only an owner or admin who is signed in can turn the requirement on or off.
-- What it does not stop: two members acting together. One who changed a branch can approve it if another asked for the review.
+- **Who changed a branch** is shown with the review (`changed_by`). Uploads, document writes and SQL count, by whatever token of theirs, before the review was asked for too. SQL that starts with `SELECT`, `SHOW`, `EXPLAIN` or `DESCRIBE` only reads: on a branch it runs that way, and does not count. What a workflow uploads with a [CI trust](tokens.md#github-actions-without-a-stored-secret) counts as nobody's, so the member who set the trust up can approve it; with a stored API token it counts as the token's owner. Resetting a branch does not clear the list; make a new one.
+- **News of it.** Those who can approve get an email when a review is asked for (up to 20 requests an hour for an organization), and whoever asked gets one when it is approved. [Webhooks](webhooks.md) have `review.requested` and `review.approved`.
 
 ## In CI
 

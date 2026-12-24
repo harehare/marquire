@@ -817,13 +817,17 @@ type Store interface {
 	GetReview(ctx context.Context, orgID ids.OrgID, branchID ids.DatabaseID) (Review, error)
 	ListReviews(ctx context.Context, orgID ids.OrgID) ([]Review, error)
 	DeleteReview(ctx context.Context, orgID ids.OrgID, branchID ids.DatabaseID) error
-	// ApproveReview approves the revision the reviewer saw: ErrNotFound if written to since.
-	ApproveReview(ctx context.Context, branchID ids.DatabaseID, userID string, revision int64) error
+	// ApproveReview approves the revision the reviewer saw: ErrNotFound if written to since, or
+	// if a write heard of within ReviewWriteLapse is in progress.
+	ApproveReview(ctx context.Context, branchID ids.DatabaseID, userID string, revision int64, now time.Time) error
 	// UseReview spends the approval on the merge made by opID.
 	UseReview(ctx context.Context, branchID ids.DatabaseID, opID string) error
 	// WriteReviewed notes a write to the branch, if it has a request: writing is +1 as one
-	// begins, -1 as it ends, 0 for one made at once.
-	WriteReviewed(ctx context.Context, branchID ids.DatabaseID, writing int) error
+	// begins, -1 as it ends, 0 for one made at once or still going.
+	WriteReviewed(ctx context.Context, branchID ids.DatabaseID, writing int, now time.Time) error
+	// AddBranchWriter notes that the user has changed the branch; ListBranchWriters is who has.
+	AddBranchWriter(ctx context.Context, branchID ids.DatabaseID, userID string) error
+	ListBranchWriters(ctx context.Context, branchID ids.DatabaseID) ([]User, error)
 	CreateCITrust(ctx context.Context, t CITrust) error
 	// GetCITrust returns it whatever its organization.
 	GetCITrust(ctx context.Context, id string) (CITrust, error)

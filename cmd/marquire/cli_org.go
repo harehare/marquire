@@ -251,7 +251,7 @@ func webhookCmd(args []string) error {
 		return w.Flush()
 	case "create":
 		fs := newFlags("webhook create")
-		events := fs.String("events", "*", "comma-separated: operation.succeeded, operation.failed, member.joined, or *")
+		events := fs.String("events", "*", "comma-separated: operation.succeeded, operation.failed, member.joined, review.requested, review.approved, or *")
 
 		desc := fs.String("desc", "", "a note")
 		if err := fs.Parse(reorder(args[1:], "events", "desc")); err != nil {
