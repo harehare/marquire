@@ -46,6 +46,7 @@ test:
 # Runs the store contract tests against PostgreSQL. Start it with `make pg-up` first.
 test-pg:
 	MARQUIRE_TEST_PG_URL="$$(./scripts/pg-url.sh)" go test ./internal/store/...
+	MARQUIRE_TEST_APP_PG_URL="$$(./scripts/pg-url.sh)" go test ./internal/app
 
 run: build
 	./bin/marquire serve

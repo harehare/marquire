@@ -14,6 +14,7 @@ import (
 	"github.com/harehare/marquire/internal/datakey"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/plan"
+	"github.com/harehare/marquire/internal/store/sqlstore"
 	"io"
 	"log/slog"
 	"net"
@@ -55,8 +56,40 @@ func call(t *testing.T, h http.Handler, method, path, token string, body any) (i
 	return rec.Code, rec.Body.Bytes()
 }
 
+// onPostgres gives a data directory a PostgreSQL schema of its own, when MARQUIRE_TEST_APP_PG_URL
+// names a server: the whole suite then runs on it instead of SQLite. Opening the same directory
+// again, after a restart or as another part of the service, finds the same schema.
+func onPostgres(t *testing.T, s app.Settings) app.Settings {
+	t.Helper()
+	base := os.Getenv("MARQUIRE_TEST_APP_PG_URL")
+
+	if base == "" || s.DBURL != "" {
+		return s
+	}
+	schema := fmt.Sprintf("app_%x", sha256.Sum256([]byte(s.DataDir)))[:40]
+
+	admin, err := sqlstore.Open(context.Background(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+
+	if err := admin.Exec(context.Background(), "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
+		t.Fatal(err)
+	}
+
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	s.DBURL = base + sep + "search_path=" + schema
+
+	return s
+}
+
 func open(t *testing.T, s app.Settings) *app.App {
 	t.Helper()
+	s = onPostgres(t, s)
 
 	a, err := app.Open(context.Background(), s, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -97,6 +130,10 @@ func TestZeroConfigSurvivesRestart(t *testing.T) {
 	a.Close()
 
 	for _, f := range []string{"marquire.db", "pepper"} {
+		if f == "marquire.db" && os.Getenv("MARQUIRE_TEST_APP_PG_URL") != "" {
+			continue
+		}
+
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("missing %s: %v", f, err)
 		}
@@ -1670,7 +1707,7 @@ func TestPepperRotation(t *testing.T) {
 	}
 	a.Close()
 
-	rotated := app.Settings{DataDir: dir, Pepper: "second-pepper-second-pepper-second-pep", PepperPrevious: "first-pepper-first-pepper-first-pepper"}
+	rotated := onPostgres(t, app.Settings{DataDir: dir, Pepper: "second-pepper-second-pepper-second-pep", PepperPrevious: "first-pepper-first-pepper-first-pepper"})
 
 	ctx := context.Background()
 	if _, err := app.RewrapSecrets(ctx, app.Settings{DataDir: dir, PepperPrevious: "x"}); err == nil {

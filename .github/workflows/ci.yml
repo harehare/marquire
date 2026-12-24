@@ -76,6 +76,20 @@ jobs:
           out=$(sudo systemd-run --pipe --wait --collect -p Delegate=yes -p User="$(id -un)" -p WorkingDirectory="$PWD" "$RUNNER_TEMP/cgroup.test" -test.v) || { echo "$out"; exit 1; }
           echo "$out"
           ! grep -q -e '--- SKIP' <<<"$out"
+      # Backups on S3 and on whatever else rclone reaches, against a real one of each.
+      - name: Backup destination tests run
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/rclone/rclone@v1.76.1
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          out=$(go test -count=1 -v ./internal/backupstore) || { echo "$out"; exit 1; }
+          echo "$out"
+          ! grep -q -e '--- SKIP' <<<"$out"
+      # The whole service with PostgreSQL as its store, also split into a gateway and a control plane.
+      - name: Service tests on PostgreSQL
+        run: go test -count=1 ./internal/app
+        env:
+          MARQUIRE_MQDB_BIN: /home/runner/.cargo/bin/mq-db
+          MARQUIRE_TEST_APP_PG_URL: postgres://marquire:marquire-ci@127.0.0.1:5432/marquire?sslmode=disable
       - run: go test -race -count=1 ./...
         env:
           MARQUIRE_MQDB_BIN: /home/runner/.cargo/bin/mq-db
