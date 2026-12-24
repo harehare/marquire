@@ -1911,6 +1911,12 @@ func TestRealMqdbCompact(t *testing.T) {
 
 	tok := signupVerified(t, a, dir)
 
+	// Filling the store takes more requests at once than a free organization may send.
+	unlimited := 0
+	if err := a.Store.SetOrgLimits(ctx, ids.OrgID(orgOf(t, a, tok)), plan.Override{MaxRequestsPerSecond: &unlimited}); err != nil {
+		t.Fatal(err)
+	}
+
 	code, op := callKey(t, a, "POST", "/databases", tok, "k-create-0001", map[string]string{"name": "docs"})
 	if code != 202 || waitOp(t, a, tok, op)["state"] != "succeeded" {
 		t.Fatalf("create: %d %v", code, op)
