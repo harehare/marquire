@@ -24,7 +24,7 @@ This is the current design of Marquire.
 | Agent | The instances on its host, their real processes | Users, other hosts |
 | Data plane (`mq-db serve`) | Its own store and its keys | The control plane, the agent |
 
-All layers can live in one process (`marquire serve`) or the agent can run elsewhere (`marquire agent`). The gateway currently runs inside the control plane's process.
+All layers can live in one process (`marquire serve`) or the agent can run elsewhere (`marquire agent`). The gateway can run apart from the control plane too (`--role gateway` and `--role control`); they share the store and nothing else, and both answer agents, so either can go on without the other.
 
 ## 2. Resources
 
@@ -93,7 +93,8 @@ OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted J
 
 - A failing store gives 503 with `Retry-After`, never 401. The gateway keeps serving databases it saw running for up to 10 minutes.
 - Per-database and global concurrency limits, and a circuit breaker per database.
-- The agent retries with backoff and running databases keep running while the control plane is away.
+- With the roles split, queries, document writes and cold starts go on while the control plane is away. Scaling to zero, key rotation, jobs, the API, the console and MCP wait for it.
+- The agent retries with backoff, moves to the next address of `-cp`, and running databases keep running while the control plane is away.
 - A panic ends one piece of background work, not the process: it is restarted, and a job or delivery that keeps panicking is given up.
 - Backups and point-in-time restore run through the agent. Today they live on the agent host's disk.
 - A database can be replicated: its host keeps a base copy and the log since at the backup destination, an operator can move it to another host with nothing lost (`marquire operator move`), and if the host is lost can rebuild it on another with `marquire operator takeover` ([runbook](runbooks/lost-host.md)).

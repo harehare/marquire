@@ -8,7 +8,7 @@ This page describes how to run Marquire for real users on one small server, with
 
 One `marquire` process under systemd. It is the control plane, gateway, console and an agent, serves HTTPS itself with a certificate from Let's Encrypt, and starts `mq-db` for each database. SQLite, the database files, backups and generated secrets are in `/var/lib/marquire`.
 
-One control plane is supported. Database files live on the disk of the host that runs them, so **without a backup destination, losing the host loses them**.
+One control plane is supported, with any number of [gateways](#gateways-apart-from-the-control-plane) beside it. Database files live on the disk of the host that runs them, so **without a backup destination, losing the host loses them**.
 
 ## Prerequisites
 
@@ -115,6 +115,36 @@ RestartSec=2
 ```
 
 A new database goes to the agent with the most free disk for each database it holds; `-max-databases` limits one. A database can be [moved, or rebuilt after a host is lost](runbooks/lost-host.md).
+
+## Gateways apart from the control plane
+
+With one process, nothing can be queried while it is down or restarting. To upgrade or lose the control plane without that, run its parts separately:
+
+```sh
+marquire serve --role control --addr 10.0.0.1:7000 --db postgres://...
+marquire serve --role gateway --addr 10.0.0.2:7000 --db postgres://...   # one or more
+marquire agent -cp https://gateway-1.internal,https://gateway-2.internal,https://control.internal ...
+```
+
+- **Same store.** PostgreSQL, unless they are on one host: there SQLite in a shared `--data` directory works too.
+- **Same secrets.** `MARQUIRE_TOKEN_PEPPER` (and `_PREVIOUS`) and `MARQUIRE_AGENT_TOKEN`, or the shared data directory. A gateway without them does not start. Also give gateways the same `MARQUIRE_TRUSTED_PROXIES`, `MARQUIRE_PLANS_FILE`, `MARQUIRE_DATA_CA` and `MARQUIRE_MIN_FREE_DISK`. `MARQUIRE_IDLE_AFTER` counts on the control plane.
+- **Agents run on their own.** Neither part runs one, because its databases would stop with it. List every gateway **and** the control plane in `-cp`: an agent uses one until it cannot reach it, and exports of backups go to the control plane. With mutual TLS every one of them needs a server certificate from the CA.
+- **Route by path** in the proxy in front, so that clients keep one address. Each part answers `421` to what is the other's. With nginx:
+
+  ```nginx
+  location ~ ^/v1/databases/[^/]+/(sql|sql/batch|sql/transaction|documents|import)$ { proxy_pass http://gateways; }
+  location / { proxy_pass http://control; }
+  ```
+
+- Upgrade the control plane first, then the gateways, then the agents.
+
+| Down | Goes on | Stops |
+| --- | --- | --- |
+| Control plane | Queries, document writes, imports, starting a stopped database | The API and console, sign-in, MCP, jobs (create, merge, backup), webhooks, scaling to zero |
+| Every gateway | The API, console, jobs and sign-in | Queries and writes |
+| The store | For 10 minutes, queries to running databases a gateway has seen ([runbook](runbooks/store-outage.md)) | The rest. Make PostgreSQL itself highly available |
+
+Limits that are counted in memory (requests a second and in flight, for an organization and a database) are for each gateway: two gateways admit up to twice as many. The monthly query allowance is shared through the store, and can be passed by what the gateways admit in the few minutes between two looks at it.
 
 ## Checklist
 

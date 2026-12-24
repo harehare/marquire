@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -47,6 +49,13 @@ func (f *inflight) busy(id ids.DatabaseID) bool {
 	defer f.mu.Unlock()
 
 	return f.perDB[id] > 0
+}
+
+func (f *inflight) ids() []ids.DatabaseID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Collect(maps.Keys(f.perDB))
 }
 
 // activity remembers when each database's last request was written to the store.

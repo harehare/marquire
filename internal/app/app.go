@@ -99,6 +99,8 @@ type Settings struct {
 	AutoUpgrade bool
 	// BackupURL is where backups are also copied (MARQUIRE_BACKUP_URL): file:, s3: or rclone:.
 	BackupURL string
+	// Role is which part of the service this process is: all (default), gateway or control.
+	Role string // MARQUIRE_ROLE
 	// NoAgent runs no agent in this process: agents connect from elsewhere (`marquire agent`).
 	NoAgent bool // MARQUIRE_NO_AGENT
 	// TLSCert and TLSKey make the control plane serve HTTPS. AgentClientCA additionally makes the
@@ -180,6 +182,7 @@ func FromEnv() Settings {
 		ProvisionerURL:      os.Getenv("MARQUIRE_PROVISIONER_URL"),
 		MqdbBin:             os.Getenv("MARQUIRE_MQDB_BIN"),
 		AgentToken:          os.Getenv("MARQUIRE_AGENT_TOKEN"),
+		Role:                os.Getenv("MARQUIRE_ROLE"),
 		NoAgent:             os.Getenv("MARQUIRE_NO_AGENT") == "1",
 		MetricsToken:        os.Getenv("MARQUIRE_METRICS_TOKEN"),
 		TrustedProxies:      os.Getenv("MARQUIRE_TRUSTED_PROXIES"),
@@ -218,6 +221,19 @@ func FromEnv() Settings {
 
 // Defaults fills empty fields.
 func (s Settings) Defaults() Settings {
+	if s.Role == "" {
+		s.Role = RoleAll
+	}
+
+	// An agent takes its databases with it when its process stops, which is what a role is to avoid.
+	if s.Role != RoleAll {
+		s.NoAgent = true
+	}
+
+	if s.Role == RoleGateway {
+		s.Workers = -1
+	}
+
 	if s.DataDir == "" {
 		s.DataDir = "marquire-data"
 	}
@@ -353,7 +369,7 @@ func sampler(st store.Store) telemetry.Sampler {
 }
 
 // RunJobs runs the job workers and the reconciler until ctx ends. It is separate from the HTTP
-// handler so an API-only process (Workers < 0) and a worker-only process can be split later.
+// handler; a gateway (see Role) runs none of it but its own upkeep.
 func (a *App) RunJobs(ctx context.Context) {
 	var wg sync.WaitGroup
 	super := a.supervisor()
@@ -376,7 +392,9 @@ func (a *App) RunJobs(ctx context.Context) {
 		start("scheduler", func(ctx context.Context) { a.scheduler.Run(ctx, 30*time.Second) })
 	}
 
-	start("export cleanup", func(ctx context.Context) { a.cleanExports(ctx, time.Hour) })
+	if a.settings.Role != RoleGateway {
+		start("export cleanup", func(ctx context.Context) { a.cleanExports(ctx, time.Hour) })
+	}
 
 	if a.alerter != nil {
 		start("usage alerts", func(ctx context.Context) { a.alerter.Run(ctx, 10*time.Minute) })
@@ -591,6 +609,11 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 
+	if err := s.checkRole(); err != nil {
+		return nil, err
+	}
+	s.logRole(log)
+
 	if err := plan.Load(s.PlansFile); err != nil {
 		return nil, fmt.Errorf("plans: %w", err)
 	}
@@ -702,8 +725,12 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		st.Close()
 		return nil, err
 	}
-	gw := &gateway.Gateway{Store: st, Auth: gatewayAuth{auth_}, Unseal: sealer.Open, Log: log.With("component", "gateway"), IdleAfter: s.IdleAfter, Tel: tel, MinFreeDisk: minFree}
+	gw := &gateway.Gateway{Store: st, Auth: gatewayAuth{auth_}, Unseal: sealer.Open, Log: log.With("component", "gateway"), IdleAfter: s.IdleAfter, Tel: tel, MinFreeDisk: minFree, NoHousekeeping: s.Role == RoleGateway}
 	api := &agentapi.Server{Store: st, Unseal: sealer.Open, Token: agentToken, Log: log.With("component", "agentapi"), RequireClientCert: s.AgentClientCA != "", AllowAnyCertName: s.AgentCertAnyName, ExportDir: exportDir}
+	if s.Role == RoleGateway {
+		api.ExportDir = "" // people download exports from the control plane
+	}
+
 	if s.DataCA != "" {
 		if gw.UpstreamTLS, err = pki.ClientConfig(s.DataCA, "", ""); err != nil {
 			st.Close()
@@ -720,12 +747,12 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("GET /v1/openapi.yaml", docs)
 	root.Handle("GET /api", docs)
 	root.Handle("GET /api/style.css", docs)
-	root.Handle("/v1/databases/{id}/sql", gw.Handler())
-	root.Handle("/v1/databases/{id}/sql/batch", gw.Handler())
-	root.Handle("/v1/databases/{id}/sql/transaction", gw.Handler())
-	root.Handle("/v1/databases/{id}/documents", gw.Handler())
-	root.Handle("/v1/databases/{id}/import", gw.Handler())
-	root.Handle("/agent/v1/", api.Handler())
+	data := gw.Handler()
+	for _, p := range dataPaths {
+		root.Handle(p, data)
+	}
+	agents := api.Handler()
+	root.Handle("/agent/v1/", agents)
 	// Remote MCP calls the API above in process, so a token can do no more here than there.
 	// With a public URL, MCP clients can also sign in with OAuth.
 	authz, resourceMetadata := auth_.OAuth()
@@ -738,11 +765,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("/metrics", tel.MetricsHandler(metricsToken))
 	// Liveness for load balancers and container orchestrators. It needs no credentials and
 	// reveals nothing.
-	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte("ok\n"))
-	})
+	root.HandleFunc("GET /healthz", healthz)
 	root.Handle("/", console.Handler(console.Options{StatusURL: s.StatusURL, Version: s.Version}))
 	var tlsCfg *tls.Config
 
@@ -758,7 +781,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		}
 	}
 
-	a := &App{exportDir: exportDir, PublicTLS: autoCerts, TLS: tlsCfg, Handler: limitBodyTime(secureHeaders(root, strings.HasPrefix(s.PublicURL, "https://")), bodyTime), Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
+	a := &App{exportDir: exportDir, PublicTLS: autoCerts, TLS: tlsCfg, Handler: limitBodyTime(secureHeaders(s.forRole(root, data, agents, auth_, tel, metricsToken), strings.HasPrefix(s.PublicURL, "https://")), bodyTime), Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
 	if s.Workers >= 0 {
 		a.webhooks = &webhook.Worker{Store: st, Unseal: sealer.Open, Client: webhook.NewClient(s.WebhookAllowPrivate, 10*time.Second), Log: log.With("component", "webhooks")}
 	}

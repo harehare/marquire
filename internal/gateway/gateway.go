@@ -80,6 +80,10 @@ type Gateway struct {
 	// BreakerOpenFor (defaults 5 and 10s).
 	BreakerThreshold int
 	BreakerOpenFor   time.Duration
+	// NoHousekeeping leaves scaling to zero, key rotation and the counting of running time to the
+	// control plane, for a process that is only a gateway: there may be several, and each would
+	// count the same time again.
+	NoHousekeeping bool
 	// Tel records metrics and spans; nil means none.
 	Tel *telemetry.Telemetry
 
@@ -714,6 +718,17 @@ func (g *Gateway) touch(id ids.DatabaseID) {
 	}
 }
 
+// touchBusyEvery is well within the shortest idle time a database can have (30 seconds).
+const touchBusyEvery = 10 * time.Second
+
+// touchBusy marks the databases with a request under way as in use. The process that scales to
+// zero may be another one, which cannot see a long request here.
+func (g *Gateway) touchBusy() {
+	for _, id := range g.inflight.ids() {
+		g.touch(id)
+	}
+}
+
 func (g *Gateway) key(sealed string) (string, error) {
 	now := g.Now()
 	if plain, ok := g.keys.get(sealed, now); ok {
@@ -784,13 +799,14 @@ func (g *Gateway) wake(ctx context.Context, id ids.DatabaseID) (in store.Instanc
 	}
 }
 
-// Reap stops databases that have had no request for IdleAfter. It runs until ctx ends.
+// Reap keeps the gateway's own counts and, unless NoHousekeeping, stops databases that have had no
+// request for IdleAfter. It runs until ctx ends.
 func (g *Gateway) Reap(ctx context.Context, every time.Duration) {
 	g.init()
 
 	t := time.NewTicker(every)
 	defer t.Stop()
-	lastFlush := g.Now()
+	lastFlush, lastTouch := g.Now(), g.Now()
 
 	for {
 		select {
@@ -799,9 +815,17 @@ func (g *Gateway) Reap(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 		}
-		g.ReapOnce(ctx)
-		g.SweepKeys(ctx)
-		g.SampleRunning(ctx)
+
+		if now := g.Now(); now.Sub(lastTouch) >= touchBusyEvery {
+			lastTouch = now
+			g.touchBusy()
+		}
+
+		if !g.NoHousekeeping {
+			g.ReapOnce(ctx)
+			g.SweepKeys(ctx)
+			g.SampleRunning(ctx)
+		}
 
 		if now := g.Now(); now.Sub(lastFlush) >= FlushEvery {
 			lastFlush = now

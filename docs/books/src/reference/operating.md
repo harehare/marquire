@@ -70,6 +70,10 @@ Run the control plane with `--no-agent` and `marquire agent` on each database ho
 
 The [mTLS runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/mtls.md) has the commands.
 
+## Queries while the control plane is down
+
+`marquire serve` is one process, so while it restarts nothing can be queried. Run `--role gateway` and `--role control` as separate processes, with agents of their own, and queries, document writes and the start of a stopped database go on without the control plane. The [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md#gateways-apart-from-the-control-plane) has the commands and what each part needs.
+
 ## When something fails
 
 Marquire restarts its own background work after a panic, and counts each one in `marquire_supervisor_failures_total` ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/panics.md)). The process itself needs systemd to start it again; the [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md) has a unit file for an agent. It does not notice a process that hangs, so monitor `/healthz` from outside.

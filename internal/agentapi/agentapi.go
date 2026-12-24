@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/harehare/marquire/internal/ids"
@@ -176,6 +177,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /agent/v1/instances/{id}/report", s.report)
 	mux.HandleFunc("POST /agent/v1/ops/{id}/report", s.reportOp)
 	mux.HandleFunc("PUT /agent/v1/ops/{id}/artifact", s.artifact)
+	mux.HandleFunc("GET /agent/v1/uploads", func(w http.ResponseWriter, _ *http.Request) {
+		if s.ExportDir == "" {
+			fail(w, http.StatusMisdirectedRequest, "exports are kept by the control plane")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 
 	return s.auth(mux)
 }
@@ -544,16 +552,62 @@ func (s *Server) reply(w http.ResponseWriter, err error) {
 
 // Client is the agent's side of the protocol.
 type Client struct {
-	Base  string // http://host:port
+	// Base is http://host:port, or several with commas between: the control plane and gateways that
+	// answer agents. One is used until it cannot be reached, then the next.
+	Base  string
 	Token string
 	HTTP  *http.Client
 	// Capacity, if set, is asked at every poll what the host has room for.
 	Capacity func() (freeBytes int64, maxDatabases int)
+
+	using atomic.Int64
+}
+
+func (c *Client) bases() []string {
+	var out []string
+
+	for _, b := range strings.Split(c.Base, ",") {
+		if b = strings.TrimRight(strings.TrimSpace(b), "/"); b != "" {
+			out = append(out, b)
+		}
+	}
+
+	return out
+}
+
+// uploadBase is the server that keeps exports: not every one does.
+func (c *Client) uploadBase(ctx context.Context) (string, error) {
+	bases := c.bases()
+	if len(bases) == 1 {
+		return bases[0], nil
+	}
+
+	err := errors.New("no control plane URL")
+	for _, b := range bases {
+		res, e := c.send(ctx, b, "GET", "/agent/v1/uploads", nil, nil)
+		if e != nil {
+			err = e
+			continue
+		}
+		res.Body.Close()
+
+		if res.StatusCode == http.StatusNoContent {
+			return b, nil
+		}
+		err = fmt.Errorf("%s does not take exports: %s", b, res.Status)
+	}
+
+	return "", err
 }
 
 // Upload sends an export's file to the control plane.
 func (c *Client) Upload(ctx context.Context, agent, opID string, body io.Reader) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(c.Base, "/")+"/agent/v1/ops/"+opID+"/artifact?agent="+url.QueryEscape(agent), body)
+	base, err := c.uploadBase(ctx)
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, base+"/agent/v1/ops/"+opID+"/artifact?agent="+url.QueryEscape(agent), body)
 	if err != nil {
 		return err
 	}
@@ -585,7 +639,43 @@ var ErrConflict = errors.New("instance belongs to another agent")
 // ErrGone means the control plane no longer knows the instance.
 var ErrGone = errors.New("instance not found")
 
+// do sends the request to the server in use. If that cannot be reached, or cannot serve now, it
+// tries each of the others once, and stays with the one that answers.
 func (c *Client) do(ctx context.Context, method, path string, hdr map[string]string, body any) (*http.Response, error) {
+	bases := c.bases()
+	if len(bases) == 0 {
+		return nil, errors.New("no control plane URL")
+	}
+	start := c.using.Load()
+
+	for i := range bases {
+		at := (start + int64(i)) % int64(len(bases))
+		res, err := c.send(ctx, bases[at], method, path, hdr, body)
+		last := i == len(bases)-1 || ctx.Err() != nil
+
+		if err == nil && (last || !unavailable(res.StatusCode)) {
+			if !unavailable(res.StatusCode) {
+				c.using.Store(at)
+			}
+
+			return res, nil
+		}
+
+		if err == nil {
+			res.Body.Close()
+		} else if last {
+			return nil, err
+		}
+	}
+
+	return nil, errors.New("unreachable") // the last one always returns
+}
+
+func unavailable(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
+
+func (c *Client) send(ctx context.Context, base, method, path string, hdr map[string]string, body any) (*http.Response, error) {
 	var rd *strings.Reader
 
 	if body != nil {
@@ -595,7 +685,7 @@ func (c *Client) do(ctx context.Context, method, path string, hdr map[string]str
 		rd = strings.NewReader("")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.Base, "/")+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, base+path, rd)
 	if err != nil {
 		return nil, err
 	}

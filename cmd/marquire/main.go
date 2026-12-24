@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -172,6 +173,7 @@ func serve(args []string) error {
 	fs.StringVar(&s.MqdbBin, "mqdb-bin", s.MqdbBin, "path to the mq-db executable (default: mq-db on PATH)")
 	fs.DurationVar(&s.IdleAfter, "idle-after", s.IdleAfter, "scale a database to zero after this long without queries (default 5m)")
 	fs.BoolVar(&s.AutoUpgrade, "auto-upgrade", s.AutoUpgrade, "move databases to the mq-db version new ones get: at once if scaled to zero, in the organization's maintenance window if running")
+	fs.StringVar(&s.Role, "role", s.Role, "which part of the service to be: all (default), gateway (queries and documents) or control (the rest); the parts share -db and secrets, and need `marquire agent`")
 	fs.BoolVar(&s.NoAgent, "no-agent", s.NoAgent, "do not run an agent in this process; start `marquire agent` elsewhere")
 	fs.StringVar(&s.TLSDomain, "tls-domain", s.TLSDomain, "also serve this name on ports 443 and 80, with a certificate from Let's Encrypt (accepting its terms)")
 	fs.StringVar(&s.TLSCert, "tls-cert", s.TLSCert, "serve HTTPS with this certificate (PEM)")
@@ -299,7 +301,7 @@ func newServer(h http.Handler) *http.Server {
 // environment or a file, never from a flag: command lines are visible to every local user.
 func agentCmd(args []string) error {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	cp := fs.String("cp", "", "control plane URL, e.g. https://marquire.example.com (required)")
+	cp := fs.String("cp", "", "control plane URL, e.g. https://marquire.example.com (required); several with commas between, such as gateways first and then the control plane, are used in turn when one cannot be reached")
 	id := fs.String("id", "", "agent name (default: the host name)")
 	dir := fs.String("dir", "marquire-agent", "directory for instance data")
 	archiveEvery := fs.Duration("archive-every", time.Minute, "how often to copy each database's write-ahead log into its backups (negative: never)")
@@ -374,7 +376,10 @@ func agentCmd(args []string) error {
 			return err
 		}
 		client.HTTP = &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second}}
-	} else if strings.HasPrefix(*cp, "http://") && !strings.Contains(*cp, "127.0.0.1") && !strings.Contains(*cp, "localhost") {
+	} else if slices.ContainsFunc(strings.Split(*cp, ","), func(u string) bool {
+		u = strings.TrimSpace(u)
+		return strings.HasPrefix(u, "http://") && !strings.Contains(u, "127.0.0.1") && !strings.Contains(u, "localhost")
+	}) {
 		log.Warn("the control plane URL is plain http: the agent token and every database key will cross the network unencrypted; use https with -tls-ca and a client certificate")
 	}
 
@@ -390,7 +395,7 @@ func agentCmd(args []string) error {
 		data.TLS = cfg
 	}
 
-	if data.Host == "" && data.Advertise == "" && !strings.Contains(*cp, "127.0.0.1") && !strings.Contains(*cp, "localhost") {
+	if data.Host == "" && data.Advertise == "" && slices.ContainsFunc(strings.Split(*cp, ","), func(u string) bool { return !strings.Contains(u, "127.0.0.1") && !strings.Contains(u, "localhost") }) {
 		log.Warn("databases listen on the loopback address only: a control plane on another host cannot query them; see -data-host and -data-cert")
 	}
 
