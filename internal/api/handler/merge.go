@@ -78,9 +78,17 @@ func (s *Server) MergeBranch(ctx context.Context, req gen.MergeBranchRequestObje
 					return "", errForbidden("only an owner or admin who is signed in can merge without a review")
 				}
 				note = ", bypassing review"
-			case !open || !r.Approved():
-				return "", errConflict(base.Name + " requires review: the branch needs an approval of what it holds now")
 			default:
+				ok := false
+				if open {
+					if ok, err = approved(ctx, tx, r, base); err != nil {
+						return "", err
+					}
+				}
+
+				if !ok {
+					return "", errConflict(base.Name + " requires review: the branch needs an approval of what it holds now, by someone who can still give it")
+				}
 				note = ", as approved"
 			}
 

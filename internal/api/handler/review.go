@@ -55,6 +55,29 @@ func openReview(ctx context.Context, st store.Store, orgID ids.OrgID, branch ids
 	return r, nil
 }
 
+// approved says whether the branch as it is now may be merged into base on the strength of the
+// review. Whoever approved it must still be one who could: a member of the organization, not
+// suspended, and an owner or admin if base asks for that.
+func approved(ctx context.Context, st store.Store, r store.Review, base store.Database) (bool, error) {
+	if !r.Approved() {
+		return false, nil
+	}
+
+	m, err := st.GetMembership(ctx, r.OrgID, r.ApprovedBy)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+
+	u, err := st.GetUser(ctx, r.ApprovedBy)
+	if err != nil {
+		return false, err
+	}
+
+	return !u.Suspended && (!base.Config.AdminsReview() || m.Role != store.RoleMember), nil
+}
+
 func (s *Server) toReview(ctx context.Context, st store.Store, r store.Review) (gen.Review, error) {
 	d, err := st.GetDatabase(ctx, r.OrgID, r.BranchID)
 	if err != nil {
@@ -65,8 +88,18 @@ func (s *Server) toReview(ctx context.Context, st store.Store, r store.Review) (
 	if err != nil {
 		return gen.Review{}, err
 	}
+
+	base, err := st.GetDatabase(ctx, r.OrgID, d.BranchedFrom)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return gen.Review{}, err
+	}
+
+	stands, err := approved(ctx, st, r, base)
+	if err != nil {
+		return gen.Review{}, err
+	}
 	out := gen.Review{BranchId: string(r.BranchID), Branch: d.Name, BaseId: string(d.BranchedFrom), Title: r.Title, Revision: r.Revision,
-		Approved: r.Approved(), Merging: running, CreateTime: r.CreatedAt}
+		Approved: stands, Merging: running, CreateTime: r.CreatedAt}
 
 	author, err := st.GetUser(ctx, r.RequestedBy)
 	if err != nil {
@@ -84,7 +117,7 @@ func (s *Server) toReview(ctx context.Context, st store.Store, r store.Review) (
 		out.ChangedBy = append(out.ChangedBy, w.Email)
 	}
 
-	if r.Approved() {
+	if stands {
 		by, err := st.GetUser(ctx, r.ApprovedBy)
 		if err != nil {
 			return out, err

@@ -85,7 +85,7 @@ marquire db merge pr-142
 The console has the same on the branch's Backups tab: **Request review**, the changes, **Approve what is shown**.
 
 - **Who approves.** A member with `db:write`, who neither asked for the review nor changed the branch; with `-admins-only`, an owner or admin. It has to be a person who **signed in** (password, GitHub, Google or your identity provider): API tokens, CI workflows, applications over MCP, and sessions made with an API token cannot. The token `signup` gives is an API token, so sign in once after signing up.
-- **An approval is of what was looked at.** It names a revision, and any later change to the branch leaves it behind. A merge spends it.
+- **An approval is of what was looked at.** It names a revision, and any later change to the branch leaves it behind. A merge spends it. It also stops counting when the one who gave it leaves the organization or is suspended, or when only owners and admins may approve and they are not one.
 - **While a review is open** SQL on the branch only reads, so that nothing the merge takes can change unseen. Documents can still be changed, which takes the approval back. `marquire db review close pr-142` ends it.
 - **A database that requires review** takes no direct write, like a [protected](#protect-a-database) one (documents, imports and SQL that changes anything get `403`), and cannot be deleted or reset. So a workflow that uploads straight to it stops working: turn this on where changes come by branches.
 - **Past the review.** An owner or admin who is signed in can merge without an approval (`db merge -bypass-review`, **Merge without review**), or undo a merge. The audit log says so.
