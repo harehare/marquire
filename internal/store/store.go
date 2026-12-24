@@ -84,6 +84,17 @@ type OrgMembership struct {
 	JoinedAt time.Time
 }
 
+// TokenHolder is a token, whoever holds it and the organization it acts in.
+type TokenHolder struct {
+	Token Token
+	Role  Role
+	// The user's.
+	Verified, MFA, UserSuspended bool
+	// The organization's.
+	AllowedCIDRs                         []string
+	RequireMFA, RequireSSO, OrgSuspended bool
+}
+
 // Member is a user's membership in an org.
 type Member struct {
 	UserID    string
@@ -810,6 +821,9 @@ type Store interface {
 
 	CreateToken(ctx context.Context, t Token) error
 	GetTokenByPrefix(ctx context.Context, prefix string) (Token, error)
+	// GetTokenHolder is the token with what its use depends on, read together because every
+	// request asks. ErrNotFound if the token, its user or the user's membership is gone.
+	GetTokenHolder(ctx context.Context, prefix string) (TokenHolder, error)
 	ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p Page) ([]Token, *Cursor, error)
 	RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error
 	// PutReview opens a request for the branch, replacing any there was.

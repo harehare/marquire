@@ -523,6 +523,36 @@ func (s *Store) GetTokenByPrefix(ctx context.Context, prefix string) (store.Toke
 	return scanToken(s.queryRow(ctx, `SELECT `+tokenCols+` FROM tokens WHERE prefix = ?`, prefix))
 }
 
+// withMore scans the columns that follow the ones a scan function knows.
+type withMore struct {
+	scanner
+	more []any
+}
+
+func (w withMore) Scan(dest ...any) error { return w.scanner.Scan(append(dest, w.more...)...) }
+
+func (s *Store) GetTokenHolder(ctx context.Context, prefix string) (store.TokenHolder, error) {
+	var h store.TokenHolder
+	var cidrs string
+	var err error
+
+	row := s.queryRow(ctx, `SELECT t.`+strings.ReplaceAll(tokenCols, ", ", ", t.")+`,
+			m.role, u.email_verified_at IS NOT NULL, u.mfa_enabled_at IS NOT NULL, u.suspended,
+			o.allowed_cidrs, o.require_mfa, o.require_sso, o.suspended
+		FROM tokens t
+		JOIN users u ON u.id = t.user_id
+		JOIN memberships m ON m.org_id = t.org_id AND m.user_id = t.user_id
+		JOIN orgs o ON o.id = t.org_id
+		WHERE t.prefix = ?`, prefix)
+
+	h.Token, err = scanToken(withMore{row, []any{&h.Role, &h.Verified, &h.MFA, &h.UserSuspended, &cidrs, &h.RequireMFA, &h.RequireSSO, &h.OrgSuspended}})
+	if cidrs != "" {
+		h.AllowedCIDRs = strings.Split(cidrs, ",")
+	}
+
+	return h, err
+}
+
 func (s *Store) ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p store.Page) ([]store.Token, *store.Cursor, error) {
 	q, args := keyset(`SELECT `+tokenCols+` FROM tokens WHERE org_id = ? AND user_id = ? AND kind = 'api' AND revoked_at IS NULL`, []any{orgID, userID}, p, "created_at", "id")
 	return list(s, ctx, q, args, p.Size, scanToken, func(t store.Token) store.Cursor { return store.Cursor{CreatedAt: t.CreatedAt, ID: t.ID} })

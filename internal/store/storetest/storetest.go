@@ -323,6 +323,55 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 			_, err = s.GetMembership(ctx, o.ID, u.ID)
 			is(t, err, store.ErrNotFound)
 		},
+		"a token comes with what its use depends on, as it is now": func(t *testing.T, s store.Store) {
+			o, u := newOrg(t, s, "acme")
+			tok := store.Token{ID: ids.New(), UserID: u.ID, OrgID: o.ID, Name: "n", Prefix: "abcd1234", Hash: "x", Scopes: []string{"db:read"}, DatabaseIDs: []ids.DatabaseID{"d1"}, CreatedAt: base}
+
+			if err := s.CreateToken(ctx, tok); err != nil {
+				t.Fatal(err)
+			}
+			get := func() store.TokenHolder {
+				t.Helper()
+
+				h, err := s.GetTokenHolder(ctx, "abcd1234")
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				return h
+			}
+			must := func(err error) {
+				t.Helper()
+
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			was := get()
+
+			if was.Token.ID != tok.ID || was.Token.Hash != "x" || len(was.Token.DatabaseIDs) != 1 || was.Role != store.RoleOwner ||
+				was.Verified || was.MFA || was.UserSuspended || was.AllowedCIDRs != nil || was.RequireMFA || was.RequireSSO || was.OrgSuspended {
+				t.Fatalf("%+v", was)
+			}
+			must(s.MarkEmailVerified(ctx, u.ID, base))
+			must(s.SetUserSuspended(ctx, u.ID, true))
+			must(s.SetOrgAllowedCIDRs(ctx, o.ID, []string{"10.0.0.0/8", "192.0.2.1/32"}))
+
+			if h := get(); !h.Verified || !h.UserSuspended || !slices.Equal(h.AllowedCIDRs, []string{"10.0.0.0/8", "192.0.2.1/32"}) {
+				t.Fatalf("%+v", h)
+			}
+			must(s.RevokeToken(ctx, o.ID, u.ID, tok.ID, base))
+
+			if get().Token.RevokedAt == nil {
+				t.Fatal("not revoked")
+			}
+			must(s.DeleteMembership(ctx, o.ID, u.ID))
+
+			_, err := s.GetTokenHolder(ctx, "abcd1234")
+			is(t, err, store.ErrNotFound)
+			_, err = s.GetTokenHolder(ctx, "none")
+			is(t, err, store.ErrNotFound)
+		},
 		"token lookup, listing and revoke are scoped to org and user": func(t *testing.T, s store.Store) {
 			a, ua := newOrg(t, s, "aaa")
 			b, ub := newOrg(t, s, "bbb")

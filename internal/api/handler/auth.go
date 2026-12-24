@@ -219,7 +219,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		return nil, errUnauthorized()
 	}
 
-	t, err := s.cfg.Store.GetTokenByPrefix(ctx, prefix)
+	h, err := s.cfg.Store.GetTokenHolder(ctx, prefix)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, s.unavailable(ctx, err)
 	}
@@ -227,6 +227,8 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	if err != nil {
 		return nil, errUnauthorized()
 	}
+
+	t := h.Token
 
 	matched, current := s.cfg.Hasher.Match(token, t.Hash)
 	if !matched {
@@ -251,23 +253,8 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		return nil, errUnauthorized()
 	}
 
-	user, err := s.cfg.Store.GetUser(ctx, t.UserID)
-	if err != nil {
-		return nil, s.notFoundOr(ctx, err)
-	}
-
-	if user.Suspended {
+	if h.UserSuspended {
 		return nil, errUserSuspended()
-	}
-
-	m, err := s.cfg.Store.GetMembership(ctx, t.OrgID, t.UserID)
-	if err != nil {
-		return nil, s.notFoundOr(ctx, err)
-	}
-
-	org, err := s.cfg.Store.GetOrg(ctx, t.OrgID)
-	if err != nil {
-		return nil, s.notFoundOr(ctx, err)
 	}
 
 	ip := clientIP(s.withClientIP(r))
@@ -276,21 +263,21 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	}
 
 	allowed := map[string]bool{}
-	for _, sc := range roleScopes(m.Role) {
+	for _, sc := range roleScopes(h.Role) {
 		allowed[sc] = true
 	}
 
-	p := &principal{TokenID: t.ID, UserID: user.ID, OrgID: t.OrgID, Role: m.Role, Verified: user.EmailVerifiedAt != nil, Kind: t.Kind, person: t.Person, scopes: map[string]bool{}, cidrs: org.AllowedCIDRs}
-	if !addressAllowed(org.AllowedCIDRs, ip) {
+	p := &principal{TokenID: t.ID, UserID: t.UserID, OrgID: t.OrgID, Role: h.Role, Verified: h.Verified, Kind: t.Kind, person: t.Person, scopes: map[string]bool{}, cidrs: h.AllowedCIDRs}
+	if !addressAllowed(h.AllowedCIDRs, ip) {
 		p.refusedIP = ip
 	}
 	if p.tokenCIDRs = t.AllowedCIDRs; !addressAllowed(t.AllowedCIDRs, ip) {
 		p.tokenRefusedIP = ip
 	}
 	// Signing in with the organization's provider is the provider's second factor, not ours.
-	p.needsMFA = org.RequireMFA && user.MFAEnabledAt == nil && !t.SSO
-	p.needsSSO = org.RequireSSO && t.Kind == store.TokenSession && !t.SSO && m.Role != store.RoleOwner
-	p.suspended = org.Suspended
+	p.needsMFA = h.RequireMFA && !h.MFA && !t.SSO
+	p.needsSSO = h.RequireSSO && t.Kind == store.TokenSession && !t.SSO && h.Role != store.RoleOwner
+	p.suspended = h.OrgSuspended
 	for _, sc := range t.Scopes {
 		if allowed[sc] {
 			p.scopes[sc] = true
@@ -321,14 +308,4 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 func (s *Server) unavailable(ctx context.Context, err error) *Error {
 	s.cfg.Logger.ErrorContext(ctx, "authenticate: store unavailable", "error", err)
 	return errUnavailable()
-}
-
-// notFoundOr is 401 for a row that is gone (the token's user or membership was removed) and 503
-// for any other failure.
-func (s *Server) notFoundOr(ctx context.Context, err error) *Error {
-	if errors.Is(err, store.ErrNotFound) {
-		return errUnauthorized()
-	}
-
-	return s.unavailable(ctx, err)
 }
