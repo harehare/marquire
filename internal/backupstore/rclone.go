@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // rclone reaches whatever rclone can (Azure Blob, SFTP, Google Drive and many more) by running
@@ -49,9 +50,34 @@ func (r rclone) run(ctx context.Context, stdin io.Reader, stdout io.Writer, args
 	return nil
 }
 
+// incoming marks an object that is still being sent in place of one that is there.
+const incoming = ".marquire-incoming"
+
 func (r rclone) Put(ctx context.Context, key string, src io.Reader, size int64) error {
 	// --size tells rclone what to expect, so a short read fails and is not stored.
-	return r.run(ctx, io.LimitReader(src, size), nil, "rcat", "--size", fmt.Sprint(size), "--", r.path(key))
+	send := func(key string) error {
+		return r.run(ctx, io.LimitReader(src, size), nil, "rcat", "--size", fmt.Sprint(size), "--", r.path(key))
+	}
+
+	err := r.run(ctx, nil, io.Discard, "lsjson", "--stat", "--", r.path(key))
+	if errors.Is(err, ErrNotFound) {
+		return send(key)
+	} else if err != nil {
+		return err
+	}
+
+	// On some remotes (a disk, SFTP) a send that fails takes the object it was replacing with it: a
+	// backup's log is replaced as it grows, so the copy must stay until the new one is whole.
+	if err := send(key + incoming); err != nil {
+		// Even when it was ctx that ended the send.
+		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = r.run(clean, nil, nil, "deletefile", "--", r.path(key+incoming))
+
+		return err
+	}
+
+	return r.run(ctx, nil, nil, "moveto", "--ignore-times", "--", r.path(key+incoming), r.path(key))
 }
 
 // Get downloads to a temporary file first: rclone reports a missing object only when it ends.
@@ -92,21 +118,24 @@ func (r rclone) List(ctx context.Context, prefix string) ([]string, error) {
 		return nil, fmt.Errorf("rclone lsjson: %w", err)
 	}
 
-	keys := make([]string, len(files))
-	for i, f := range files {
-		keys[i] = prefix + f.Path
+	keys := make([]string, 0, len(files))
+	for _, f := range files {
+		if !strings.HasSuffix(f.Path, incoming) {
+			keys = append(keys, prefix+f.Path)
+		}
 	}
 
 	return keys, nil
 }
 
 func (r rclone) Delete(ctx context.Context, key string) error {
-	err := r.run(ctx, nil, nil, "deletefile", "--", r.path(key))
-	if errors.Is(err, ErrNotFound) {
-		return nil
+	for _, k := range []string{key + incoming, key} { // the first is there only if a Put was cut off
+		if err := r.run(ctx, nil, nil, "deletefile", "--", r.path(k)); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
 	}
 
-	return err
+	return nil
 }
 
 func init() {
