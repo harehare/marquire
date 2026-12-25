@@ -98,6 +98,8 @@ func main() {
 		err = healthcheck(args)
 	case "signup", "login":
 		err = authCmd(cmd, args)
+	case "verify":
+		err = verifyCmd(args)
 	case "logout":
 		err = logout()
 	case "whoami":

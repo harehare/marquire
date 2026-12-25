@@ -12,7 +12,7 @@ A token belongs to one user in one organization. It has scopes, an optional expi
 What a token can actually do is its scopes intersected with your role, checked on every request.
 
 ```sh
-marquire token create -name ci -scope db:read -db docs -days 30
+marquire token create ci -scope db:read -db docs -days 30
 ```
 
 A token limited to databases reaches them and their [branches](branches.md), answers `404` for any other database, and cannot be combined with `org:admin`. The secret is shown once; only a hash is stored.
@@ -22,7 +22,7 @@ A token limited to databases reaches them and their [branches](branches.md), ans
 A token that CI or a server holds can be limited to the addresses it runs from. A request with it from any other address gets `403` (`ip-not-allowed`), on the API, the query path and MCP, even if the secret leaks.
 
 ```sh
-marquire token create -name ci -scope db:write -db docs -from 203.0.113.0/24,198.51.100.9
+marquire token create ci -scope db:write -db docs -from 203.0.113.0/24,198.51.100.9
 marquire token ls                  # the FROM column says where each may be used
 ```
 

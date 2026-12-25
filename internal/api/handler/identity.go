@@ -132,7 +132,7 @@ func (s *Server) sendVerification(ctx context.Context, st store.Store, u store.U
 		return
 	}
 
-	body := fmt.Sprintf("Confirm your email address for Marquire.\n\nVerification token:\n\n  %s\n\nSend it to POST /v1/verify-email as {\"token\":\"...\"}. It expires in 24 hours.", secret)
+	body := fmt.Sprintf("Confirm your email address for Marquire.\n\nVerification token:\n\n  %[1]s\n\nPaste it into the box at the top of the console, or run:\n\n  marquire verify %[1]s\n\nWithout either, send it to POST /v1/verify-email as {\"token\":\"...\"}. It expires in 24 hours.", secret)
 	if err := s.cfg.Mailer.Send(ctx, mailer.Message{To: u.Email, Subject: "Confirm your Marquire email address", Body: body}); err != nil {
 		s.cfg.Logger.Error("send verification mail", slog.Any("err", err))
 	}

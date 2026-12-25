@@ -1,8 +1,14 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/harehare/marquire/client"
 )
 
 func TestTokenCreateListAndRevoke(t *testing.T) {
@@ -16,7 +22,7 @@ func TestTokenCreateListAndRevoke(t *testing.T) {
 
 	// A name is required, and a database the token is limited to has to exist.
 	_, _, err = run(t, tokenCmd, "create")
-	wantErr(t, err, "-name is required")
+	wantErr(t, err, "give the token a name")
 
 	_, _, err = run(t, tokenCmd, "create", "-name", "ci", "-db", "ghost")
 	wantErr(t, err)
@@ -26,6 +32,10 @@ func TestTokenCreateListAndRevoke(t *testing.T) {
 	secret, errOut, err := run(t, tokenCmd, "create", "-name", "ci", "-scope", "db:read,db:write", "-days", "30", "-db", "docs")
 	if err != nil || len(strings.TrimSpace(secret)) < 20 || !strings.Contains(errOut, "only once") {
 		t.Fatalf("create: %q %q %v", secret, errOut, err)
+	}
+
+	if out, _, err := run(t, tokenCmd, "create", "named"); err != nil || len(strings.TrimSpace(out)) < 20 {
+		t.Fatalf("name first: %q %v", out, err)
 	}
 
 	out, _, err := run(t, tokenCmd, "ls")
@@ -192,4 +202,35 @@ func TestWebhooksAreManaged(t *testing.T) {
 
 	_, _, err = run(t, webhookCmd, "frob")
 	wantErr(t, err, "unknown webhook command")
+}
+
+func TestVerifyEmail(t *testing.T) {
+	sv := startService(t)
+	c := client.New(os.Getenv("MARQUIRE_URL"), "")
+	res, err := c.Signup(t.Context(), "new@example.com", "a long enough pass", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MARQUIRE_TOKEN", res.Secret())
+
+	if _, _, err := run(t, verifyCmd, "-resend"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = run(t, verifyCmd, strings.Repeat("a", 26))
+	wantErr(t, err, "wrong, used or expired")
+
+	mails, _ := filepath.Glob(filepath.Join(sv.dir, "mailbox", "*.txt"))
+	slices.Sort(mails)
+	text, err := os.ReadFile(mails[len(mails)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`marquire verify ([a-z2-7]{26})`).FindSubmatch(text)
+	if m == nil {
+		t.Fatalf("no command in %s", text)
+	}
+
+	if out, _, err := run(t, verifyCmd, string(m[1])); err != nil || !strings.Contains(out, "confirmed") {
+		t.Fatalf("verify: %q %v", out, err)
+	}
 }

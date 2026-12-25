@@ -52,8 +52,57 @@ func authCmd(name string, args []string) error {
 	printf("signed in as %s (organization %s)\n", res.User.Email, res.Org.Name)
 
 	if name == "signup" && !res.User.EmailVerified {
-		fmt.Println("check your mail for the verification link: databases cannot be created until the address is verified")
+		fmt.Println("check your mail, then run marquire verify <token>: databases cannot be created until the address is verified")
 	}
+
+	return nil
+}
+
+// verifyCmd confirms an email address with the mailed token, or asks for the mail again.
+func verifyCmd(args []string) error {
+	fs := newFlags("verify")
+	url := fs.String("url", loadConfig().URL, "service URL")
+	resend := fs.Bool("resend", false, "send the mail again (signed in)")
+
+	var token string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		token, args = args[0], args[1:]
+	}
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, cancel := ctxTimeout(30 * time.Second)
+	defer cancel()
+
+	if *resend {
+		c, err := api()
+		if err != nil {
+			return err
+		}
+
+		if err := c.ResendVerification(ctx); err != nil {
+			return err
+		}
+		fmt.Println("sent again")
+
+		return nil
+	}
+
+	if *url == "" || token == "" {
+		return errors.New("give the token from the mail (and -url when not signed in), or -resend")
+	}
+
+	if err := newClient(*url, "").VerifyEmail(ctx, token); err != nil {
+		var p *client.Error
+		if errors.As(err, &p) && p.Status == 400 {
+			return errors.New("that token is wrong, used or expired; marquire verify -resend sends a new one")
+		}
+
+		return err
+	}
+	fmt.Println("email address confirmed")
 
 	return nil
 }
@@ -124,7 +173,7 @@ func tokenCmd(args []string) error {
 		if asJSON {
 			return writeJSON(ts)
 		}
-		w := newTable("no tokens: marquire token create -name <name>")
+		w := newTable("no tokens: marquire token create <name>")
 		fmt.Fprintln(w, "NAME\tID\tPREFIX\tSCOPES\tEXPIRES\tFROM")
 
 		for _, t := range ts {
@@ -142,18 +191,27 @@ func tokenCmd(args []string) error {
 		return w.Flush()
 	case "create":
 		fs := newFlags("token create")
-		name := fs.String("name", "", "token name")
+		name := fs.String("name", "", "token name; may also come first, as in token create ci")
 		scope := fs.String("scope", "db:read", "comma-separated: db:read, db:write, db:admin, org:admin")
 		days := fs.Int("days", 0, "expire after this many days (0: never)")
 
 		dbs := fs.String("db", "", "comma-separated databases (names or IDs) the token is limited to")
 		from := fs.String("from", "", "comma-separated addresses or CIDR ranges the token may be used from, such as 203.0.113.0/24")
-		if err := fs.Parse(args[1:]); err != nil {
+		rest, first := args[1:], ""
+		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+			first, rest = rest[0], rest[1:]
+		}
+
+		if err := fs.Parse(rest); err != nil {
 			return err
 		}
 
 		if *name == "" {
-			return errors.New("-name is required")
+			*name = first
+		}
+
+		if *name == "" {
+			return errors.New("give the token a name: marquire token create <name>")
 		}
 		var ids []string
 
@@ -216,7 +274,7 @@ func sessionCmd(args []string) error {
 		if asJSON {
 			return writeJSON(ss)
 		}
-		w := newTable("")
+		w := newTable("no sessions: the token from signup is an API token (marquire token ls)")
 		fmt.Fprintln(w, "ID\tCLIENT\tADDRESS\tSIGNED IN\tLAST USED\t")
 
 		for _, s := range ss {

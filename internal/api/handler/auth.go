@@ -200,7 +200,7 @@ func needUser(ctx context.Context, verified bool) (*principal, error) {
 	}
 
 	if verified && !p.Verified {
-		return nil, newError(403, problem.EmailNotVerified, "Email Not Verified", "confirm your email address first (POST /v1/verify-email)")
+		return nil, newError(403, problem.EmailNotVerified, "Email Not Verified", "confirm your email address first, with the token in the mail you were sent")
 	}
 
 	return p, nil

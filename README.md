@@ -99,7 +99,7 @@ marquire db create docs
 marquire upload docs ./notes                  # every .md file below ./notes; -n lists without uploading
 marquire upload -prune docs ./notes           # and delete the documents ./notes no longer holds
 marquire query docs "SELECT path FROM documents LIMIT 10"
-marquire token create -name ci -scope db:read -db docs -days 30
+marquire token create ci -scope db:read -db docs -days 30
 marquire session ls                           # where you are signed in; rm <id> | rm-others to sign out
 marquire backup create docs
 marquire db branch docs pr-142 -ttl 72h     # a copy that deletes itself; db detach <branch> keeps it

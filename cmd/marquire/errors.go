@@ -15,7 +15,7 @@ const problemPrefix = "urn:marquire:problem:"
 // hints say what to do about a kind of problem.
 var hints = map[string]string{
 	"unauthorized":       "sign in again: marquire login -url <url> -email <you>",
-	"email-not-verified": "open the link in the mail you were sent",
+	"email-not-verified": "marquire verify <token from the mail>, or marquire verify -resend",
 	"mfa-required":       "add the code from your app: -mfa 123456",
 	"quota-exceeded":     "marquire usage shows what is used",
 	"database-protected": "change a branch and merge it: marquire help db branch",

@@ -17,8 +17,7 @@ Run these in a second terminal, in the same directory.
 ```sh
 marquire signup -url http://127.0.0.1:8080 -email me@example.com
 marquire mailbox    # the verification token is in the newest mail
-curl -s -X POST http://127.0.0.1:8080/v1/verify-email \
-  -H 'content-type: application/json' -d '{"token":"..."}'
+marquire verify <token>
 ```
 
 Changes return `403` until the address is verified.

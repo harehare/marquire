@@ -46,6 +46,7 @@ func commandGroups() []commandGroup {
 			{name: "login", args: "-url <url> -email <you>", about: "sign in and save a token", flags: named(authCmd, "login")},
 			{name: "logout", about: "end the saved session and forget it"},
 			{name: "whoami", about: "show the signed-in user and organization"},
+			{name: "verify", args: "<token> | -resend", about: "confirm your email address", flags: verifyCmd},
 			{name: "password", about: "change a password, or reset a forgotten one", subs: []command{
 				{name: "change", about: "set a new one, knowing the old"},
 				{name: "reset", args: "-email <you> | -token <token>", about: "ask for a token by mail, then use it", flags: under(passwordCmd, "reset")},

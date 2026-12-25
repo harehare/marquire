@@ -44,7 +44,7 @@ Commit a `.mcp.json` to the project's repository:
 Each person creates their own token and sets it in their environment:
 
 ```sh
-marquire token create -name mcp -scope db:read -db myproject -days 90
+marquire token create mcp -scope db:read -db myproject -days 90
 ```
 
 ## Search
@@ -114,7 +114,7 @@ jobs:
 A token belongs to the person who created it, and stops working when they leave the organization. Create the CI token like this and store it as a repository secret:
 
 ```sh
-marquire token create -name ci -scope db:read,db:write -db myproject -days 90
+marquire token create ci -scope db:read,db:write -db myproject -days 90
 ```
 
 Uploads and queries count against the monthly [limit](../reference/limits.md).

@@ -22,7 +22,7 @@ OAuth is on when the service has a public address (`--public-url` or `MARQUIRE_P
 For scripts, CI and clients without a browser. Create a token for the client, with only what it needs. This one reads the database `notes` for 30 days:
 
 ```sh
-marquire token create -name mcp -scope db:read -db notes -days 30
+marquire token create mcp -scope db:read -db notes -days 30
 export MARQUIRE_MCP_TOKEN=mqr_...   # shown once; MARQUIRE_TOKEN would also change what the CLI signs in as
 ```
 

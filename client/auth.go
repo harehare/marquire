@@ -79,6 +79,12 @@ func (c *Client) VerifyEmail(ctx context.Context, token string) error {
 	return err
 }
 
+// ResendVerification mails the token that confirms the signed-in user's address again.
+func (c *Client) ResendVerification(ctx context.Context) error {
+	_, err := c.do(ctx, "POST", "/v1/verify-email/resend", nil, nil, nil)
+	return err
+}
+
 // RequestPasswordReset mails a reset token. It succeeds whether or not the address has an account.
 func (c *Client) RequestPasswordReset(ctx context.Context, email string) error {
 	_, err := c.do(ctx, "POST", "/v1/password-reset", map[string]string{"email": email}, nil, nil)
