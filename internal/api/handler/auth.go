@@ -72,6 +72,9 @@ func clientIP(ctx context.Context) string {
 	return ip
 }
 
+// callerKey is what limits by address count a request under.
+func callerKey(ctx context.Context) string { return rateKey(clientIP(ctx)) }
+
 // rateKey is what a caller's address counts as. An IPv6 host usually has a whole /64 to choose
 // from, so that is one caller.
 func rateKey(ip string) string {

@@ -481,6 +481,21 @@ func TestSignupRateLimit(t *testing.T) {
 	problem(t, e.do("POST", "/signup", "", map[string]string{"email": "late@example.com", "password": testPassword}), 429, "too-many-requests")
 }
 
+// One subscriber holds a whole IPv6 /64, so its addresses share a limit and the next network has its own.
+func TestLimitsCountAnIPv6NetworkAsOneCaller(t *testing.T) {
+	e := newEnv(t)
+
+	for i := 0; i < 10; i++ {
+		e.ip = fmt.Sprintf("[2001:db8:1:1::%x]:5000", i+1)
+		e.signup(fmt.Sprintf("u%d@example.com", i))
+	}
+	e.ip = "[2001:db8:1:1:ffff::1]:5000"
+	problem(t, e.do("POST", "/signup", "", map[string]string{"email": "late@example.com", "password": testPassword}), 429, "too-many-requests")
+
+	e.ip = "[2001:db8:1:2::1]:5000"
+	e.signup("neighbour@example.com")
+}
+
 func TestMFA(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")

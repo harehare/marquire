@@ -150,7 +150,7 @@ func (s *Server) inviteHow(secret string) string {
 
 // PreviewInvitation tells whoever holds a mailed token what it is for. All of it is in the mail too.
 func (s *Server) PreviewInvitation(ctx context.Context, req gen.PreviewInvitationRequestObject) (gen.PreviewInvitationResponseObject, error) {
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.confirmIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}
@@ -216,7 +216,7 @@ func (s *Server) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationR
 		return nil, err
 	}
 
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.confirmIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}

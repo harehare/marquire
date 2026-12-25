@@ -132,7 +132,7 @@ func (s *Server) StartOAuth(ctx context.Context, req gen.StartOAuthRequestObject
 		return nil, err
 	}
 
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.oauthIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}
@@ -245,7 +245,7 @@ func (s *Server) FinishOAuth(ctx context.Context, req gen.FinishOAuthRequestObje
 		return nil, err
 	}
 
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.oauthIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}
@@ -408,10 +408,10 @@ func (s *Server) identityUser(ctx context.Context, p oauth.Provider, profile oau
 			return err
 		}
 		// A new person. Creating accounts is limited per address like sign-up is.
-		if ok, wait := s.lim.signupIP.Allow(clientIP(ctx)); !ok {
+		if ok, wait := s.lim.signupIP.Allow(callerKey(ctx)); !ok {
 			return errTooMany(wait)
 		}
-		s.lim.signupIP.Fail(clientIP(ctx))
+		s.lim.signupIP.Fail(callerKey(ctx))
 
 		unusable, err := unusablePasswordHash()
 		if err != nil {
@@ -453,7 +453,7 @@ func unusablePasswordHash() (string, error) {
 }
 
 func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCodeRequestObject) (gen.ExchangeOAuthCodeResponseObject, error) {
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.oauthExchangeIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}
@@ -513,7 +513,7 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 			return err
 		}
 
-		unfamiliar = s.newSignInSource(ctx, tx, user.ID, ip)
+		unfamiliar = s.newSignInSource(ctx, tx, user.ID, clientIP(ctx))
 
 		tok, err := s.startSessionVia(ctx, tx, user, org, orgID != "")
 		if err != nil {

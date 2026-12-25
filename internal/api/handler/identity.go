@@ -139,7 +139,7 @@ func (s *Server) sendVerification(ctx context.Context, st store.Store, u store.U
 }
 
 func (s *Server) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.SignupResponseObject, error) {
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.signupIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}
@@ -364,7 +364,7 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 }
 
 func (s *Server) VerifyEmail(ctx context.Context, req gen.VerifyEmailRequestObject) (gen.VerifyEmailResponseObject, error) {
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.verifyIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}

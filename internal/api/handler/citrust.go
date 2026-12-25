@@ -169,7 +169,7 @@ func (s *Server) DeleteCiTrust(ctx context.Context, req gen.DeleteCiTrustRequest
 
 // ExchangeGithubToken needs no sign-in: the identity token is the credential.
 func (s *Server) ExchangeGithubToken(ctx context.Context, req gen.ExchangeGithubTokenRequestObject) (gen.ExchangeGithubTokenResponseObject, error) {
-	ip := rateKey(clientIP(ctx))
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.ciIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}

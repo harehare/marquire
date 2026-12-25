@@ -265,7 +265,7 @@ func (s *Server) SetSsoRequirement(ctx context.Context, req gen.SetSsoRequiremen
 }
 
 func (s *Server) StartSso(ctx context.Context, req gen.StartSsoRequestObject) (gen.StartSsoResponseObject, error) {
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.oauthIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}
@@ -354,7 +354,7 @@ func (s *Server) FinishSso(ctx context.Context, req gen.FinishSsoRequestObject) 
 		return nil, err
 	}
 
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.oauthIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}

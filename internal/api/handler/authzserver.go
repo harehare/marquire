@@ -154,7 +154,7 @@ func (z *authzServer) metadata(w http.ResponseWriter, _ *http.Request) {
 
 // allowed counts one call from the caller's address and says whether it may go on.
 func (z *authzServer) allowed(w http.ResponseWriter, r *http.Request, l RateLimiter) bool {
-	ip := clientIP(z.s.withClientIP(r))
+	ip := callerKey(z.s.withClientIP(r))
 	ok, wait := l.Allow(ip)
 	if !ok {
 		w.Header().Set("Retry-After", retryAfterSeconds(wait))
@@ -447,7 +447,7 @@ type errGrant string
 func (e errGrant) Error() string { return string(e) }
 
 func (z *authzServer) token(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(z.s.withClientIP(r))
+	ip := callerKey(z.s.withClientIP(r))
 	if ok, wait := z.s.lim.oauthTokenIP.Allow(ip); !ok {
 		w.Header().Set("Retry-After", retryAfterSeconds(wait))
 		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many failed requests")

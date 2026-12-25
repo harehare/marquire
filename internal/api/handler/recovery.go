@@ -24,7 +24,7 @@ const (
 // RequestPasswordReset mails a reset token. It answers 202 whether or not the address has an
 // account, and both cases count against the same limits, so it cannot be used to find accounts.
 func (s *Server) RequestPasswordReset(ctx context.Context, req gen.RequestPasswordResetRequestObject) (gen.RequestPasswordResetResponseObject, error) {
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 
 	email, err := normalizeEmail(string(req.Body.Email))
 	if err != nil {
@@ -67,7 +67,7 @@ func (s *Server) RequestPasswordReset(ctx context.Context, req gen.RequestPasswo
 // ConfirmPasswordReset sets a new password. The mailbox proves who the user is, but not their
 // second factor, so an account with MFA still needs a code. Every token of the user is revoked.
 func (s *Server) ConfirmPasswordReset(ctx context.Context, req gen.ConfirmPasswordResetRequestObject) (gen.ConfirmPasswordResetResponseObject, error) {
-	ip := clientIP(ctx)
+	ip := callerKey(ctx)
 	if ok, wait := s.lim.confirmIP.Allow(ip); !ok {
 		return nil, errTooMany(wait)
 	}
@@ -141,7 +141,7 @@ func (s *Server) ConfirmPasswordReset(ctx context.Context, req gen.ConfirmPasswo
 		return nil, err
 	}
 	s.lim.loginEmail.Reset(user.Email)
-	s.lim.loginPair.Reset(user.Email + " " + rateKey(ip))
+	s.lim.loginPair.Reset(user.Email + " " + ip)
 	s.notifyPasswordChanged(ctx, user.Email)
 
 	return gen.ConfirmPasswordReset204Response{}, nil
