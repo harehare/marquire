@@ -12,6 +12,7 @@ import (
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/plan"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -204,7 +205,7 @@ func (s *Server) exportState(b store.Backup, op store.InstanceOp) gen.BackupExpo
 			out.State, out.Message = gen.BackupExportStateFailed, ptr("the download expired; ask for a new export")
 		}
 	case store.InstanceOpFailed, store.InstanceOpRejected:
-		out.State, out.Message = gen.BackupExportStateFailed, ptr(op.Message)
+		out.State, out.Message = gen.BackupExportStateFailed, ptr(problem.Scrub(op.Message))
 	}
 
 	return out

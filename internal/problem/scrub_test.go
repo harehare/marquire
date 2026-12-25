@@ -1,12 +1,8 @@
-package jobs
+package problem
 
-import (
-	"encoding/json"
-	"errors"
-	"testing"
-)
+import "testing"
 
-func TestAnOperationErrorKeepsPathsAndURLsOut(t *testing.T) {
+func TestScrubKeepsPathsAndURLsOut(t *testing.T) {
 	for in, want := range map[string]string{
 		"mq-db restore: Storage error: /srv/data/agent/backups/a/b: bad page": "mq-db restore: Storage error: <path>: bad page",
 		`upload: put "s3://bucket/prefix/x": denied`:                          `upload: put "<path>": denied`,
@@ -14,9 +10,8 @@ func TestAnOperationErrorKeepsPathsAndURLsOut(t *testing.T) {
 		"agent a1 has not finished the backup yet":                            "agent a1 has not finished the backup yet",
 		"read/write/delete is refused for /sql":                               "read/write/delete is refused for /sql",
 	} {
-		var got struct{ Detail string }
-		if err := json.Unmarshal(errJSON("s", 1, errors.New(in)), &got); err != nil || got.Detail != want {
-			t.Errorf("%q: got %q, %v", in, got.Detail, err)
+		if got := Scrub(in); got != want {
+			t.Errorf("%q: got %q", in, got)
 		}
 	}
 }
