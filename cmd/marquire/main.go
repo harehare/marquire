@@ -180,6 +180,7 @@ func serve(args []string) error {
 	fs.StringVar(&s.MqdbBin, "mqdb-bin", s.MqdbBin, "path to the mq-db executable (default: mq-db on PATH)")
 	fs.DurationVar(&s.IdleAfter, "idle-after", s.IdleAfter, "scale a database to zero after this long without queries (default 5m)")
 	fs.BoolVar(&s.AutoUpgrade, "auto-upgrade", s.AutoUpgrade, "move databases to the mq-db version new ones get: at once if scaled to zero, in the organization's maintenance window if running")
+	fs.IntVar(&s.AuditDays, "audit-days", s.AuditDays, "remove audit log entries older than this many days; 0 (default) keeps them all")
 	fs.StringVar(&s.Role, "role", s.Role, "which part of the service to be: all (default), gateway (queries and documents) or control (the rest); the parts share -db and secrets, and need `marquire agent`")
 	fs.BoolVar(&s.NoAgent, "no-agent", s.NoAgent, "do not run an agent in this process; start `marquire agent` elsewhere")
 	fs.StringVar(&s.TLSDomain, "tls-domain", s.TLSDomain, "also serve this name on ports 443 and 80, with a certificate from Let's Encrypt (accepting its terms)")
@@ -507,7 +508,7 @@ func auditCmd(args []string) error {
 		return err
 	}
 
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "entries": res.Entries, "head_seq": res.HeadSeq, "head_hash": res.HeadHash, "anchors_checked": res.Anchors})
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "entries": res.Entries, "head_seq": res.HeadSeq, "head_hash": res.HeadHash, "anchors_checked": res.Anchors, "pruned_through": res.Pruned})
 }
 
 // probeCmd runs one synthetic check and exits non-zero if it failed.

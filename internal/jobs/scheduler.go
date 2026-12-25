@@ -29,6 +29,8 @@ type Scheduler struct {
 	Tel   *telemetry.Telemetry
 	// UpgradeTo, if set, is the mq-db version databases are moved to (see Upgrade).
 	UpgradeTo string
+	// AuditDays is how many days audit log entries are kept; 0 keeps them all.
+	AuditDays int
 }
 
 func NewScheduler(st store.Store, log *slog.Logger) *Scheduler {
@@ -66,6 +68,21 @@ func (s *Scheduler) RunOnce(ctx context.Context) error {
 
 	if _, err := s.Store.DeleteMetricsBefore(ctx, s.Now().Add(-store.MetricsRetention)); err != nil && first == nil {
 		first = err
+	}
+
+	if err := s.Store.DeleteStale(ctx, s.Now().AddDate(0, 0, -2)); err != nil && first == nil {
+		first = err
+	}
+
+	if s.AuditDays > 0 {
+		// By whole days, so that there is one record of it a day at most.
+		before := s.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -s.AuditDays)
+
+		if n, err := s.Store.PruneAudit(ctx, before, s.Now()); err != nil && first == nil {
+			first = err
+		} else if n > 0 {
+			s.Log.InfoContext(ctx, "scheduler: removed old audit log entries", "entries", n, "before", before)
+		}
 	}
 
 	if _, err := s.Upgrade(ctx); err != nil && first == nil {

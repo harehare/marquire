@@ -24,6 +24,8 @@ type Result struct {
 	HeadSeq  int64
 	HeadHash string
 	Anchors  int // anchors from the file that were checked
+	// Pruned is the last entry that retention removed, 0 if none. The log is checked from there on.
+	Pruned int64
 }
 
 const page = 500
@@ -38,6 +40,17 @@ func Verify(ctx context.Context, st store.Store, anchorFile string) (Result, err
 	anchors, err := readAnchors(anchorFile)
 	if err != nil {
 		return res, err
+	}
+
+	startSeq, startHash, err := st.AuditStart(ctx)
+	if err != nil {
+		return res, err
+	}
+	res.Pruned, res.HeadSeq, prev = startSeq, startSeq, startHash
+	recorded := "" // what the newest record of a prune says
+
+	if startSeq > 0 {
+		seen[startSeq] = startHash
 	}
 
 	for {
@@ -55,6 +68,10 @@ func Verify(ctx context.Context, st store.Store, anchorFile string) (Result, err
 		}
 
 		for _, e := range batch {
+			if e.Action == store.AuditLogPrune {
+				recorded = e.Detail
+			}
+
 			if _, ok := anchors[e.Seq]; ok {
 				seen[e.Seq] = e.Hash
 			}
@@ -63,7 +80,17 @@ func Verify(ctx context.Context, st store.Store, anchorFile string) (Result, err
 		res.HeadSeq, res.HeadHash = batch[len(batch)-1].Seq, prev
 	}
 
+	// Whoever cuts the start off by hand can move it too, but not without a record in the chain,
+	// which the next anchor would show to be forged.
+	if startSeq > 0 && recorded != store.PruneNote(startSeq, startHash) {
+		return res, fmt.Errorf("audit log: it starts after entry %d, and no record of a prune says so", startSeq)
+	}
+
 	for seq, want := range anchors {
+		if seq < startSeq {
+			continue // its entry is past retention
+		}
+
 		got, ok := seen[seq]
 		switch {
 		case !ok:

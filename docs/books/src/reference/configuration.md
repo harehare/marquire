@@ -11,6 +11,7 @@ Every setting is a flag or an environment variable.
 | `--provisioner` / `MARQUIRE_PROVISIONER_URL` | `agent:` if mq-db is found, else `fake:<data>/plane` | The layer that actually creates databases |
 | `--mqdb-bin` / `MARQUIRE_MQDB_BIN` | `mq-db` on `PATH` | The mq-db the agent runs. Its version is the default for new databases |
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |
+| `--audit-days` / `MARQUIRE_AUDIT_DAYS` | `0` (keep all) | Remove audit log entries older than this many days, once a day. `marquire audit verify` still checks the rest ([operating](operating.md#audit-log-retention)) |
 | `--auto-upgrade` / `MARQUIRE_AUTO_UPGRADE=1` | off | Move databases to the mq-db version new ones get (`MARQUIRE_MQDB_VERSION`, or the agent's), without anyone having to change them. See [upgrading mq-db](operating.md#upgrading-mq-db) |
 | `--role` / `MARQUIRE_ROLE` | `all` | Which part of the service to be: `all`, `gateway` (queries and documents) or `control` (the rest). See [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#gateways-apart-from-the-control-plane) |
 | `--no-agent` / `MARQUIRE_NO_AGENT=1` | agent runs in-process | Leave the work to a `marquire agent` on another host |

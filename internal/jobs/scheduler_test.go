@@ -362,3 +362,32 @@ func TestDeleteBackupRemovesTheArtifact(t *testing.T) {
 		t.Fatal("artifact still there")
 	}
 }
+
+func TestAuditLogRetentionIsOffUnlessAskedFor(t *testing.T) {
+	e := newEnv(t)
+
+	for range 3 {
+		_, err := e.st.AppendAudit(ctx, store.AuditEvent{At: e.clk.Now().AddDate(0, 0, -40), OrgID: e.org.ID, Actor: "u", Action: "x", Target: "t"})
+		must(t, err)
+	}
+	s := e.scheduler()
+	must(t, s.RunOnce(ctx))
+
+	if seq, _, err := e.st.AuditStart(ctx); err != nil || seq != 0 {
+		t.Fatalf("pruned through %d without being asked: %v", seq, err)
+	}
+	s.AuditDays = 30
+	must(t, s.RunOnce(ctx))
+	must(t, s.RunOnce(ctx))
+
+	if seq, _, err := e.st.AuditStart(ctx); err != nil || seq != 3 {
+		t.Fatalf("pruned through %d: %v", seq, err)
+	}
+
+	left, err := e.st.ListAudit(ctx, 0, 100)
+	must(t, err)
+
+	if len(left) != 1 || left[0].Action != store.AuditLogPrune {
+		t.Fatalf("%+v", left)
+	}
+}

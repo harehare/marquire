@@ -137,6 +137,73 @@ func (s *Store) AppendAudit(ctx context.Context, e store.AuditEvent) (store.Audi
 	return e, err
 }
 
+func (s *Store) AuditStart(ctx context.Context) (seq int64, hash string, err error) {
+	err = s.queryRow(ctx, `SELECT seq, hash FROM audit_start WHERE id = 1`).Scan(&seq, &hash)
+	return seq, hash, err
+}
+
+func (s *Store) PruneAudit(ctx context.Context, before, now time.Time) (removed int64, err error) {
+	err = s.Tx(ctx, func(tx store.Store) error {
+		t := tx.(*Store)
+
+		start, _, err := t.AuditStart(ctx)
+		if err != nil {
+			return err
+		}
+
+		// Up to the first entry to keep, or all of them. Entries made meanwhile come after it.
+		var last sql.NullInt64
+		if err := t.queryRow(ctx, `SELECT COALESCE((SELECT min(seq) - 1 FROM audit_log WHERE at >= ?), (SELECT max(seq) FROM audit_log))`, micros(before)).Scan(&last); err != nil {
+			return err
+		}
+
+		if !last.Valid || last.Int64 <= start {
+			return nil
+		}
+
+		var hash string
+		if err := t.queryRow(ctx, `SELECT hash FROM audit_log WHERE seq = ?`, last.Int64).Scan(&hash); err != nil {
+			return err
+		}
+		// Of several processes that prune at once, one moves the start.
+		res, err := t.exec(ctx, `UPDATE audit_start SET seq = ?, hash = ? WHERE id = 1 AND seq = ?`, last.Int64, hash, start)
+		if err != nil {
+			return err
+		}
+
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+
+		res, err = t.exec(ctx, `DELETE FROM audit_log WHERE seq <= ?`, last.Int64)
+		if err != nil {
+			return err
+		}
+
+		if removed, err = res.RowsAffected(); err != nil {
+			return err
+		}
+
+		_, err = t.AppendAudit(ctx, store.AuditEvent{At: now, Actor: "system", Action: store.AuditLogPrune, Target: "audit-log", Detail: store.PruneNote(last.Int64, hash)})
+
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return removed, nil
+}
+
+func (s *Store) DeleteStale(ctx context.Context, before time.Time) error {
+	if _, err := s.exec(ctx, `DELETE FROM email_tokens WHERE expires_at < ?`, micros(before)); err != nil {
+		return err
+	}
+	_, err := s.exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < ?`, micros(before))
+
+	return err
+}
+
 func (s *Store) ListOrgAudit(ctx context.Context, orgID ids.OrgID, action string, p store.Page) ([]store.AuditEvent, *store.Cursor, error) {
 	q := `SELECT seq, at, org_id, actor, action, target, detail, prev_hash, hash FROM audit_log WHERE org_id = ?`
 	args := []any{orgID}

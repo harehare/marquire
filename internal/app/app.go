@@ -98,6 +98,8 @@ type Settings struct {
 	// (MARQUIRE_AUTO_UPGRADE=1): at once for those scaled to zero, in the organization's
 	// maintenance window for those running. See jobs.Scheduler.Upgrade.
 	AutoUpgrade bool
+	// AuditDays is how many days audit log entries are kept (MARQUIRE_AUDIT_DAYS); 0 keeps them all.
+	AuditDays int
 	// BackupURL is where backups are also copied (MARQUIRE_BACKUP_URL): file:, s3: or rclone:.
 	BackupURL string
 	// Role is which part of the service this process is: all (default), gateway or control.
@@ -207,6 +209,10 @@ func FromEnv() Settings {
 	}
 
 	s.AutoUpgrade = os.Getenv("MARQUIRE_AUTO_UPGRADE") == "1"
+	// A mistake here must not remove anything: what is not a number from 1 up keeps everything.
+	if n, err := strconv.Atoi(os.Getenv("MARQUIRE_AUDIT_DAYS")); err == nil {
+		s.AuditDays = max(n, 0)
+	}
 	s.BackupURL = os.Getenv("MARQUIRE_BACKUP_URL")
 	if d, err := time.ParseDuration(os.Getenv("MARQUIRE_ARCHIVE_EVERY")); err == nil {
 		s.ArchiveEvery = d
@@ -828,6 +834,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		a.reconciler.Tel = tel
 		a.scheduler = jobs.NewScheduler(st, log.With("component", "scheduler"))
 		a.scheduler.Tel = tel
+		a.scheduler.AuditDays = s.AuditDays
 
 		if s.AutoUpgrade {
 			a.scheduler.UpgradeTo = s.DefaultMqdbVersion

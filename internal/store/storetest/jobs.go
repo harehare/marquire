@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -1055,6 +1056,68 @@ func observabilityCases() map[string]func(*testing.T, store.Store) {
 			if _, err := store.VerifyAudit(got[4].Hash, 5, page); err != nil {
 				t.Fatalf("verify page: %v", err)
 			}
+		},
+		"old audit entries are pruned and the rest still continue the chain": func(t *testing.T, s store.Store) {
+			for i := range 5 {
+				if _, err := s.AppendAudit(ctx, store.AuditEvent{At: base.Add(time.Duration(i) * time.Hour), OrgID: "o", Actor: "u", Action: "x", Target: "t"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if n, err := s.PruneAudit(ctx, base, base); err != nil || n != 0 {
+				t.Fatalf("nothing is old enough: %d %v", n, err)
+			}
+
+			// Two processes at once remove them once, and record it once.
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			var removed int64
+
+			for range 2 {
+				wg.Go(func() {
+					n, err := s.PruneAudit(ctx, base.Add(3*time.Hour), base.Add(9*time.Hour))
+					if err != nil {
+						t.Error(err)
+					}
+					mu.Lock()
+					removed += n
+					mu.Unlock()
+				})
+			}
+			wg.Wait()
+
+			seq, hash, err := s.AuditStart(ctx)
+			if err != nil || removed != 3 || seq != 3 {
+				t.Fatalf("removed %d, starts after %d: %v", removed, seq, err)
+			}
+
+			left, err := s.ListAudit(ctx, seq, 100)
+			if err != nil || len(left) != 3 || left[2].Action != store.AuditLogPrune || left[2].Detail != store.PruneNote(seq, hash) {
+				t.Fatalf("%+v %v", left, err)
+			}
+
+			if _, err := store.VerifyAudit(hash, seq, left); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"mailed codes and idempotency keys that no longer count are removed": func(t *testing.T, s store.Store) {
+			o, u := newOrg(t, s, "acme")
+
+			for i, at := range []time.Time{base, base.Add(72 * time.Hour)} {
+				name := strconv.Itoa(i)
+				is(t, s.PutEmailToken(ctx, store.EmailToken{Hash: name, UserID: u.ID, Purpose: "verify", ExpiresAt: at, CreatedAt: base}), nil)
+				is(t, s.PutIdempotency(ctx, store.Idempotency{OrgID: o.ID, Key: name, RequestHash: "h", Response: []byte("{}"), CreatedAt: at}), nil)
+			}
+			is(t, s.DeleteStale(ctx, base.Add(48*time.Hour)), nil)
+
+			_, err := s.GetIdempotency(ctx, o.ID, "0", base)
+			is(t, err, store.ErrNotFound)
+			_, err = s.GetIdempotency(ctx, o.ID, "1", base)
+			is(t, err, nil)
+			_, err = s.ConsumeEmailToken(ctx, "0", "verify", base.Add(-time.Hour))
+			is(t, err, store.ErrNotFound)
+			_, err = s.ConsumeEmailToken(ctx, "1", "verify", base)
+			is(t, err, nil)
 		},
 	}
 }

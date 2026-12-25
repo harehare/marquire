@@ -114,3 +114,11 @@ Nobody is added to the organization by signing in, and an email address from the
 
 
 The same can be done from the command line (`marquire sso show | set <issuer> -client-id <id> | require | unrequire | unlink | rm`; the client secret comes from `MARQUIRE_SSO_CLIENT_SECRET`, a prompt or stdin), the Go client (`SetOrgSSO`, `RequireSSO`), `@marquire/client` (`setOrgSso`, `requireSso`) and the Python SDK (`set_org_sso`, `require_sso`). Linking an account to the provider needs a browser, so it is done on the Account page.
+
+## Audit log retention
+
+The audit log is kept for good unless `MARQUIRE_AUDIT_DAYS` says for how many days. With it, older entries are removed once a day, for good: export them first if you must keep them.
+
+- The log is a hash chain. A prune leaves the number and hash of the last entry it removed, and an `audit.prune` entry that says the same, so `marquire audit verify` checks what is left, and tells a prune from entries that someone cut off. It reports `pruned_through`.
+- Anchors from before that point are passed over. Keep taking new ones: only an anchor shows that the end was not cut off or the whole chain not rewritten.
+- The service needs the right to `DELETE` from `audit_log`. If you revoked it, as the [runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/audit-log-integrity.md) advises, leave retention off or grant it back.

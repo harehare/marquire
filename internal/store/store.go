@@ -1142,6 +1142,14 @@ type Store interface {
 	AppendAudit(ctx context.Context, e AuditEvent) (AuditEvent, error)
 	// ListAudit returns up to limit entries with Seq greater than after, oldest first.
 	ListAudit(ctx context.Context, after int64, limit int) ([]AuditEvent, error)
+	// AuditStart is the last entry that was pruned, which the first one kept follows; 0 and "" when
+	// nothing was.
+	AuditStart(ctx context.Context) (seq int64, hash string, err error)
+	// PruneAudit removes the oldest entries, up to the first made at or after before, and returns how
+	// many. The log keeps where it now starts, and an entry (AuditLogPrune) that says so.
+	PruneAudit(ctx context.Context, before, now time.Time) (int64, error)
+	// DeleteStale removes mailed codes and idempotency keys that stopped counting before the time given.
+	DeleteStale(ctx context.Context, before time.Time) error
 	// ListOrgAudit returns the org's entries, newest first. A non-empty action keeps the entries
 	// whose action starts with it ("token." for every token event). The cursor's ID is a Seq.
 	ListOrgAudit(ctx context.Context, orgID ids.OrgID, action string, p Page) ([]AuditEvent, *Cursor, error)

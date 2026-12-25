@@ -121,3 +121,50 @@ func TestAnchorRefusesABrokenLogAndAnEmptyOne(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestAPrunedLogVerifiesAndACutOneDoesNot(t *testing.T) {
+	s, anchors := setup(t, 10)
+	if _, err := auditlog.Anchor(ctx, s, anchors, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := range 10 {
+		if _, err := s.AppendAudit(ctx, store.AuditEvent{At: time.Unix(int64(2000+i), 0), OrgID: "o", Actor: "u", Action: "x", Target: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := auditlog.Anchor(ctx, s, anchors, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Past the first anchor, twice: only the newest record says where the log starts.
+	for _, before := range []int64{2003, 2005} {
+		if _, err := s.PruneAudit(ctx, time.Unix(before, 0), time.Unix(3000, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := auditlog.Verify(ctx, s, anchors)
+	if err != nil || res.Pruned != 15 || res.HeadSeq != 22 || res.Entries != 7 || res.Anchors != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+
+	// Someone cuts more off by hand, and moves the start along with it.
+	all, _ := s.ListAudit(ctx, 15, 2)
+	if err := s.Exec(ctx, `DELETE FROM audit_log WHERE seq <= 17`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := auditlog.Verify(ctx, s, ""); err == nil {
+		t.Fatal("a cut log verifies")
+	}
+
+	if err := s.Exec(ctx, "UPDATE audit_start SET seq = 17, hash = '"+all[1].Hash+"'"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := auditlog.Verify(ctx, s, ""); err == nil || !strings.Contains(err.Error(), "no record of a prune") {
+		t.Fatalf("a cut log with its start moved: %v", err)
+	}
+}

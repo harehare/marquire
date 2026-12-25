@@ -42,6 +42,7 @@ const (
 	AuditMFARecoveryCodesRegenerate AuditAction = "mfa.recovery_codes.regenerate"
 	AuditTokenCreate                AuditAction = "token.create"
 	AuditTokenRevoke                AuditAction = "token.revoke"
+	AuditLogPrune                   AuditAction = "audit.prune"
 	AuditGrantCreate                AuditAction = "grant.create"
 	AuditGrantRevoke                AuditAction = "grant.revoke"
 	AuditOrgIPAllowlist             AuditAction = "org.ip_allowlist"
@@ -114,6 +115,9 @@ func AuditHash(e AuditEvent) string {
 
 	return hex.EncodeToString(sum[:])
 }
+
+// PruneNote is the detail of the entry that records a prune: the last entry that was removed.
+func PruneNote(seq int64, hash string) string { return fmt.Sprintf("through %d %s", seq, hash) }
 
 // VerifyAudit checks consecutive entries starting after prevHash (empty at the start of the
 // log). It returns the hash of the last entry.
