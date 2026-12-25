@@ -91,6 +91,23 @@ describe("console", () => {
     await waitFor(() => expect(screen.getByRole("cell", { name: "a.md" })).toBeInTheDocument());
   });
 
+  it("keeps the last result while a query runs, and can stop waiting", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ "GET /v1/databases/d1": dbs.items[0], "POST /v1/databases/d1/sql": [{ path: "a.md" }] });
+    mount("/databases/d1#query");
+    await userEvent.type(await screen.findByRole("textbox", { name: "Query" }), "SELECT path FROM documents");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByRole("cell", { name: "a.md" });
+    const answered = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => !init?.signal ? answered(url, init)
+      : new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))));
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByRole("cell", { name: "a.md" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText(/Stopped waiting/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+  });
+
   it("searches the documents and says which section a match is in", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({

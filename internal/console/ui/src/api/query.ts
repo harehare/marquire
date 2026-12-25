@@ -5,16 +5,17 @@ export interface QueryResult { status: number; ok: boolean; data: unknown; ms: n
 
 // Runs a query through the gateway. Unlike api(), it needs the response headers, and a
 // 503 + Retry-After while the database wakes up is retried once.
-export const runQuery = (id: string, query: string): Promise<QueryResult> => post(id, "sql", { query });
+export const runQuery = (id: string, query: string, signal?: AbortSignal): Promise<QueryResult> => post(id, "sql", { query }, signal);
 
-async function post(id: string, route: "sql" | "search", body: unknown): Promise<QueryResult> {
-  const send = () => fetch(`/v1/databases/${id}/${route}`, { method: "POST",
+async function post(id: string, route: "sql" | "search", body: unknown, signal?: AbortSignal): Promise<QueryResult> {
+  const send = () => fetch(`/v1/databases/${id}/${route}`, { method: "POST", signal,
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + tokenStore.token }, body: JSON.stringify(body) });
   const t0 = performance.now();
   let res = await send();
 
   if (res.status === 503) {
     await new Promise((r) => setTimeout(r, Math.min(5, Number(res.headers.get("Retry-After")) || 2) * 1000));
+    signal?.throwIfAborted();
     res = await send();
   }
   const raw = await res.text();

@@ -19,7 +19,7 @@ import { SchemaList } from "./schema-list";
 const HISTORY_MAX = 20;
 const CHANGES_TABLES = /\b(create|drop|alter)\b/i;
 
-type Out = { kind: "running" } | { kind: "done"; result: QueryResult } | { kind: "unreachable"; message: string };
+type Out = { kind: "done"; result: QueryResult } | { kind: "unreachable"; message: string } | { kind: "cancelled" };
 
 // The SQL editor and its results. History stays in this browser; saved queries are the service's.
 export function QueryPanel({ d, active, injected }: { d: Database; active: boolean; injected: { text: string; n: number } | null }) {
@@ -32,7 +32,8 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   const off = d.state !== "active" || !me.user.email_verified;
   const hk = `marquire.history.${d.id}`;
   const editor = useRef<SqlEditorHandle>(null);
-  const result = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const abort = useRef<AbortController | null>(null);
   const [text, setText] = useState("");
   const [out, setOut] = useState<Out | null>(null);
   const [history, setHistory] = useState<{ text: string }[]>(() => mem.get(hk));
@@ -61,18 +62,27 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
     if (!q || off || running) return;
     const next = [{ text: q }, ...history.filter((e) => e.text !== q)].slice(0, HISTORY_MAX);
     mem.set(hk, next); setHistory(next);
-    setRunning(true); setOut({ kind: "running" });
+    const control = new AbortController();
+    abort.current = control;
+    setRunning(true); // the last result stays on screen until this one arrives, so nothing moves
+    reveal();
+
     try {
-      const result = await runQuery(d.id, q);
+      const result = await runQuery(d.id, q, control.signal);
       setOut({ kind: "done", result });
 
       if (result.ok && CHANGES_TABLES.test(q)) void qc.invalidateQueries({ queryKey: ["sql", d.id, "tables"] });
-    } catch (e) { setOut({ kind: "unreachable", message: e instanceof Error ? e.message : String(e) }); }
+    } catch (e) { setOut(control.signal.aborted ? { kind: "cancelled" } : { kind: "unreachable", message: e instanceof Error ? e.message : String(e) }); }
     setRunning(false);
   };
 
-  // On a narrow screen the result is below the lists, out of sight.
-  useEffect(() => { if (out && out.kind !== "running") result.current?.scrollIntoView?.({ block: "nearest" }); }, [out]);
+  // With the editor low on the screen there is no room for the result: bring the editor to the
+  // top, under the header. Once there, running again does not move the page.
+  const reveal = () => {
+    const box = top.current?.getBoundingClientRect();
+
+    if (box && box.top > window.innerHeight * 0.3) top.current?.scrollIntoView?.({ block: "start" });
+  };
 
   const path = `/databases/${d.id}/queries/${openId}`;
   const remove = async (q: SavedQuery) => {
@@ -86,8 +96,9 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   return (
     <div>
       {wanted && saved.data && !linked && <Note>The saved query this link leads to is not here: it was deleted, or it is not shared with you.</Note>}
-      <div className="card query">
-        <div>
+      <div className="query-grid" ref={top}>
+        <div className="query-main">
+        <div className="card query">
           {off && <div className="muted gap-bottom">Queries are available when the database is active.</div>}
           {open && (
             <div className="saved-head">
@@ -102,13 +113,21 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
           )}
           <SqlEditor ref={editor} value={text} onChange={setText} tables={tables} onRun={() => void run()} />
           <div className="toolbar gap-top">
-            <button className="primary" type="button" disabled={off || running || !text.trim()} onClick={() => void run()}>Run</button>
+            <button className="primary" type="button" disabled={off || running || !text.trim()} onClick={() => void run()}>{running ? "Running…" : "Run"}</button>
+            {running && <button className="secondary" type="button" onClick={() => abort.current?.abort()}>Cancel</button>}
             <span className="muted grow" title="⌘/Ctrl+Enter runs the selected text, or the whole query. Ctrl+Space opens suggestions; Tab or Enter accepts one.">⌘/Ctrl+Enter</span>
             {open?.mine && <button className="secondary" type="button" disabled={off || !text.trim() || text === open.query} onClick={() => void act(() => api("PATCH", path, { query: text }), `Saved ${open.name}.`)}>Save changes</button>}
             <button className="secondary" type="button" disabled={off || !text.trim()} onClick={() => setDialog("new")}>{open ? "Save as new…" : "Save…"}</button>
           </div>
         </div>
-        <div className="side">
+        <div className={"card result" + (running ? " busy" : "")} aria-busy={running}>
+          {!out && <div className="muted">{running ? "Running…" : "Results appear here."}</div>}
+          {out?.kind === "cancelled" && <div className="notice">Stopped waiting for the answer. A statement that changes data may still have run.</div>}
+          {out?.kind === "unreachable" && <div className="notice error" role="alert">Could not reach the service: {out.message}</div>}
+          {out?.kind === "done" && <Done r={out.result} name={open?.name.replace(/[^\p{L}\p{N}_-]+/gu, "-") || d.name} />}
+        </div>
+        </div>
+        <div className="card side">
           <SchemaList id={d.id} active={active && !off} onInsert={(t) => editor.current?.insert(t)} onColumns={(s) => setTables((x) => ({ ...x, ...s }))} />
           <SavedQueries id={d.id} active={active} off={off} current={openId ?? undefined} onOpen={openSaved} onLoad={loadText} />
           {history.length > 0 && (
@@ -118,11 +137,6 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
             </div>
           )}
         </div>
-      </div>
-      <div className="card result" ref={result} hidden={!out}>
-        {out?.kind === "running" && <div className="muted">Running…</div>}
-        {out?.kind === "unreachable" && <div className="notice error" role="alert">Could not reach the service: {out.message}</div>}
-        {out?.kind === "done" && <Done r={out.result} name={open?.name.replace(/[^\p{L}\p{N}_-]+/gu, "-") || d.name} />}
       </div>
       {dialog && <SaveQueryDialog id={d.id} text={text} saved={dialog === "change" ? open : undefined} onClose={() => setDialog(null)} onSaved={(q) => { setOpenId(q.id); address(q.id); }} />}
     </div>

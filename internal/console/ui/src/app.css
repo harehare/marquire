@@ -137,16 +137,17 @@ main{padding:var(--s5) var(--s5) var(--s7)}
 
 .toolbar .grow{flex:1}.toolbar input{width:160px}
 .card.query .toolbar{flex-wrap:wrap}
-.card.query{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:var(--s5)}
-.side{border-left:1px solid var(--line);padding-left:var(--s5);display:grid;gap:var(--s5);align-content:start;min-width:0}
+.query-grid{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:0 var(--s5);align-items:start;scroll-margin-top:72px}
+.query-main{min-width:0}
+.side{display:grid;gap:var(--s5);align-content:start;min-width:0}
 ul.plain{list-style:none;margin:0 0 var(--s3);padding:0}ul.plain li{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2);min-width:0}
 button.link.item{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;font-size:13px;padding:var(--s1) 0}
 button.link.x{color:var(--faint);padding:0 var(--s1)}button.link.x:hover{color:var(--error);text-decoration:none}
 ul.cols{margin:0 0 var(--s2) var(--s3);font-size:12px}ul.cols li{display:block}
 details{margin-bottom:var(--s1)}summary{cursor:pointer}
-.card.query textarea{min-height:200px}
+.card.query textarea{min-height:128px}.card.query{margin-bottom:var(--s3)}.card.query,.card.result{padding:var(--s4)}
 svg.chart{max-width:960px}
-@media(max-width:1100px){.card.query{grid-template-columns:minmax(0,1fr)}.side{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:var(--s4)}}
+@media(max-width:1100px){.query-grid{grid-template-columns:minmax(0,1fr)}}
 .nowrap{white-space:nowrap}
 
 dialog.ask{background:var(--surface);color:var(--ink);border:1px solid var(--line);padding:var(--s5);width:min(440px,calc(100vw - 32px))}
@@ -224,8 +225,10 @@ button.usermenu .who{max-width:220px;overflow:hidden;text-overflow:ellipsis;whit
 .suggest-item.keyword .mono{color:var(--accent)}.suggest-item.function .mono{color:var(--info)}
 
 /* Query results: a card of its own, full width, with compact rows. */
-.result{padding:var(--s4)}.result[hidden]{display:none}
-.result .toolbar{margin-bottom:var(--s3)}
+/* The result keeps its height whatever it holds: a shorter one must not pull the page back up. */
+.result{min-height:max(280px,calc(100vh - 370px));transition:opacity .15s}.result.busy{opacity:.55}
+.result .scroll{max-height:max(200px,calc(100vh - 450px))}
+.result .toolbar{margin-bottom:var(--s3)}.result .toolbar>.grow{white-space:nowrap}@media(max-width:720px){.result .toolbar>.grow{white-space:normal}}
 .scroll{max-height:min(70vh,640px);border:1px solid var(--line);background:var(--base)}
 .scroll:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 table.grid-table{width:max-content;min-width:100%;font-size:13px}
