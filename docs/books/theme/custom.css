@@ -112,9 +112,9 @@ body {
     border-bottom: 1px solid rgba(42, 42, 46, 0.8);
 }
 
-/* Title: Space Grotesk, matching index.html hero */
+/* Title: Sora, matching index.html hero */
 .menu-title {
-    font-family: "Space Grotesk", sans-serif;
+    font-family: "Sora", sans-serif;
     font-weight: 700;
     font-size: 1.15em;
     letter-spacing: -0.02em;
@@ -174,14 +174,14 @@ body {
     line-height: 1.7;
 }
 
-/* Headings: Space Grotesk, matching index.html */
+/* Headings: Sora, matching index.html */
 h1,
 h2,
 h3,
 h4,
 h5,
 h6 {
-    font-family: "Space Grotesk", sans-serif;
+    font-family: "Sora", sans-serif;
     font-weight: 700;
     letter-spacing: -0.02em;
     color: var(--mq-ink);

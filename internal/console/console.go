@@ -26,7 +26,8 @@ type Options struct {
 // Handler serves the console at /. The console routes screens by path (/databases/<id>), so a GET
 // for any path without a file extension gets the page itself; a missing file is still a 404. Scripts
 // and styles are separate files, so a strict content-security-policy (no inline code, same-origin
-// only) can be sent with every response.
+// only apart from Google Fonts for the
+// wordmark) can be sent with every response.
 func Handler(opts ...Options) http.Handler {
 	var o Options
 	if len(opts) > 0 {
@@ -38,7 +39,7 @@ func Handler(opts ...Options) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data:; font-src https://fonts.gstatic.com; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
