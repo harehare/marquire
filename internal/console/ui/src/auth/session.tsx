@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError, onUnauthorized, tokenStore } from "../api/client";
-import { ALL_SCOPES, MEMBER_SCOPES, type List, type Me, OrgSummary, Provider, TokenResult } from "../api/types";
+import { ALL_SCOPES, type List, type Me, OrgSummary, Provider, TokenResult } from "../api/types";
 import { useFlash } from "../components/flash";
 import { bootParams } from "./boot";
 import { LINK_ERRORS, SSO_ERRORS } from "./messages";
@@ -42,8 +42,9 @@ export function useMe(): Me {
 
 const providerName = (list: Provider[], id: string) => id.startsWith("oidc:") ? "Single sign-on" : list.find((p) => p.id === id)?.name || id;
 
+// It asks for every scope: the role there limits it, also when the role changes later.
 const sessionIn = (org: OrgSummary) => api<TokenResult>("POST", "/tokens",
-  { name: "console", scopes: org.role === "member" ? MEMBER_SCOPES : ALL_SCOPES, expires_in_days: 30, org_id: org.id, kind: "session" });
+  { name: "console", scopes: ALL_SCOPES, expires_in_days: 30, org_id: org.id, kind: "session" });
 
 let booted = false; // the sign-in code can be used once, whatever the dev server does to effects
 

@@ -31,7 +31,7 @@ marquire member role teammate@example.com admin
 marquire member rm teammate@example.com
 ```
 
-A change works from the next request on. After a promotion the member signs in again to use the new role, because a session or token never gains what it was not made with. Removing someone stops their sessions and tokens for the organization; the databases, and the queries they shared, stay.
+A change works from the next request on. Nobody has to sign in again. API tokens are the exception after a promotion: a token never gains scopes it was not made with, so make a new one. Removing someone stops their sessions and tokens for the organization; the databases, and the queries they shared, stay.
 
 Anyone can leave, with **Leave** in the list of members. An organization keeps at least one owner, so the last one makes someone else an owner first. Someone who is in no organization any more gets a new one of their own at the next sign-in.
 

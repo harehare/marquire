@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { App } from "./App";
@@ -785,6 +785,22 @@ describe("console", () => {
       mount("/orgs/o1/settings/organization#general");
       expect(await screen.findByText(/It still has 1 database/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Delete organization" })).toBeNull();
+    });
+
+    it("moves to the same screen of another organization from the menu", async () => {
+      const calls = mockApi({
+        "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "member" }, { id: "o2", name: "globex", role: "owner" }] },
+        get "GET /v1/me"() { return sessionStorage.getItem("marquire.token") === "s2" ? { ...me, org: { ...me.org, id: "o2", name: "globex" } } : me; },
+        "POST /v1/tokens": { secret: "s2", token: { id: "t2" } },
+      });
+      sessionStorage.setItem("marquire.token", "s3");
+      mount("/orgs/o1/usage");
+      await userEvent.click(await screen.findByRole("button", { name: "Organization: acme" }));
+      const link = within(document.querySelector<HTMLElement>(".org-menu")!).getByRole("menuitemradio", { name: /globex/ });
+      expect(link).toHaveAttribute("href", "/orgs/o2/usage");
+      await userEvent.click(link);
+      expect(await screen.findByRole("button", { name: "Organization: globex" })).toBeInTheDocument();
+      expect(calls.filter((c) => c === "POST /v1/tokens")).toHaveLength(1);
     });
   });
 });

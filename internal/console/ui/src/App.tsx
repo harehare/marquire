@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { generatePath, Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router";
-import { api } from "./api/client";
-import type { List, OrgSummary } from "./api/types";
+import { useOrgs } from "./api/hooks";
 import { AuthScreen, ResetScreen, SsoMfaScreen } from "./auth/screens";
 import { meQuery, useMe, useSession } from "./auth/session";
 import { Shell } from "./components/shell";
@@ -58,7 +57,7 @@ function OrgScope() {
   const me = useMe();
   const { switchOrg } = useSession();
   const here = orgId === me.org.id;
-  const orgs = useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100"), enabled: !here });
+  const orgs = useOrgs();
   const other = here ? undefined : orgs.data?.items.find((o) => o.id === orgId);
   const asked = useRef<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; error: Error } | null>(null);

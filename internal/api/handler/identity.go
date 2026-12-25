@@ -100,7 +100,12 @@ func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID
 		action = store.AuditSessionCreate
 	}
 
-	if err := s.audit(ctx, st, orgID, userID, action, "tokens/"+t.ID, "name "+name+" scopes "+strings.Join(scopes, ",")+" databases "+strings.Join(databaseIDs, ",")+tokenCIDRNote(cidrs)); err != nil {
+	what := strings.Join(scopes, ",")
+	if person && len(scopes) == len(allScopes) {
+		what = "of the role"
+	}
+
+	if err := s.audit(ctx, st, orgID, userID, action, "tokens/"+t.ID, "name "+name+" scopes "+what+" databases "+strings.Join(databaseIDs, ",")+tokenCIDRNote(cidrs)); err != nil {
 		return gen.TokenCreated{}, err
 	}
 
@@ -192,7 +197,12 @@ func (s *Server) startSession(ctx context.Context, st store.Store, user store.Us
 
 func (s *Server) startSessionVia(ctx context.Context, st store.Store, user store.User, org store.OrgMembership, sso bool) (gen.TokenCreated, error) {
 	exp := s.cfg.Now().AddDate(0, 0, loginTokenDays)
-	return s.issueTokenVia(ctx, st, store.TokenSession, user.ID, org.ID, "login", roleScopes(org.Role), nil, &exp, sso, true)
+
+	// Every scope: the role limits a session on each request, so a changed role needs no new sign-in.
+	tok, err := s.issueTokenVia(ctx, st, store.TokenSession, user.ID, org.ID, "login", allScopes, nil, &exp, sso, true)
+	tok.Token.Scopes = within(tok.Token.Scopes, org.Role)
+
+	return tok, err
 }
 
 // holdsTo says whether a person's role in an organization is held to the requirement that they

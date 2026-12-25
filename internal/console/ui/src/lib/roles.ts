@@ -8,5 +8,4 @@ const RANK = ["member", "admin", "owner"];
 
 // The roles someone may give.
 export const rolesFor = (mine: string) => (mine === "owner" ? RANK : mine === "admin" ? RANK.slice(0, 2) : []);
-export const isRaise = (from: string, to: string) => RANK.indexOf(to) > RANK.indexOf(from);
 export const aRole = (role: string) => (role === "member" ? "a " : "an ") + role;

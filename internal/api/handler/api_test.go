@@ -714,9 +714,7 @@ func TestChangingRolesAndLeaving(t *testing.T) {
 	if m.Email != "bob@example.com" || m.Role != "admin" {
 		t.Fatalf("%+v", m)
 	}
-	// The session from before holds what it was made with; a new one has the role.
-	problem(t, role(bt, carol, "member"), 403, "forbidden")
-	bt = login(bob)
+	// The session from before has the new role at once.
 
 	// Taking a role away works on the next request, for a token made with more.
 	if r := role(bt, carol, "member"); r.Status != 200 {
@@ -749,6 +747,41 @@ func TestChangingRolesAndLeaving(t *testing.T) {
 	if len(log.Items) != 4 {
 		t.Fatalf("audit: %+v", log.Items)
 	}
+}
+
+// A session holds what the sign-in did, whatever the role was where it was made.
+func TestMovingBetweenOrganizationsWithDifferentRoles(t *testing.T) {
+	e := newEnv(t)
+	owner, bob := e.verifiedUser("owner@example.com"), e.verifiedUser("bob@example.com")
+	e.join(owner, bob, "bob@example.com", "member")
+
+	session := func(from string, org any, scopes ...string) resp {
+		return e.do("POST", "/tokens", from, map[string]any{"name": "console", "kind": "session", "expires_in_days": 1, "org_id": org, "scopes": scopes})
+	}
+	all := []string{"db:read", "db:write", "db:admin", "org:admin"}
+	var there, back, narrow gen.TokenCreated
+	session(e.session(bob), owner.OrgID, all...).decode(t, &there)
+
+	if fmt.Sprint(there.Token.Scopes) != "[db:read db:write]" {
+		t.Fatalf("shown as %v", there.Token.Scopes)
+	}
+	problem(t, e.do("GET", "/orgs/"+string(owner.OrgID)+"/invitations", there.Secret, nil), 403, "forbidden")
+
+	// From where he is a member to where he is the owner.
+	session(there.Secret, bob.OrgID, all...).decode(t, &back)
+
+	if r := e.do("GET", "/orgs/"+string(bob.OrgID)+"/invitations", back.Secret, nil); r.Status != 200 {
+		t.Fatalf("his own organization: %d %s", r.Status, r.Body)
+	}
+
+	// An API token still gets no more than the role, and a narrow session makes no wider one.
+	problem(t, e.do("POST", "/tokens", there.Secret, map[string]any{"name": "x", "scopes": []string{"db:admin"}}), 403, "forbidden")
+	session(back.Secret, bob.OrgID, "db:read").decode(t, &narrow)
+	problem(t, session(narrow.Secret, bob.OrgID, all...), 403, "forbidden")
+	// Neither does an API token, by way of a session.
+	var api gen.TokenCreated
+	e.do("POST", "/tokens", back.Secret, map[string]any{"name": "x", "scopes": []string{"db:read"}}).decode(t, &api)
+	problem(t, session(api.Secret, bob.OrgID, all...), 403, "forbidden")
 }
 
 func TestValidationAndErrorShape(t *testing.T) {

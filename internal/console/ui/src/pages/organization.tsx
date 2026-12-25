@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { api, ApiError } from "../api/client";
 import type { AuditEvent, Delivery, Identity, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSso, OrgSummary, Webhook } from "../api/types";
+import { useOrgs } from "../api/hooks";
 import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
 import { useConfirm } from "../components/dialog";
@@ -10,7 +11,7 @@ import { Badge, LoadError, Loading, Meter, PageHead, Table, Tabs, useHashTab, us
 import { ago, fmt, human, plural, shortIds } from "../lib/format";
 import { activityText } from "../lib/activity";
 import { useAction } from "../lib/hooks";
-import { aRole, isRaise, ROLE_HELP, rolesFor } from "../lib/roles";
+import { aRole, ROLE_HELP, rolesFor } from "../lib/roles";
 import { orgPath } from "../routes";
 import { useChecked } from "./settings";
 
@@ -180,7 +181,7 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
 
     if (!(await ask(self ? `Become ${aRole(to)}?` : `Make ${x.email} ${aRole(to)}?`, ROLE_HELP[to] + (self ? " You cannot take this back yourself." : ""), "Change role"))) return;
     await run(() => api("PATCH", `/orgs/${o.id}/members/${x.user_id}`, { role: to }),
-      `${self ? "You are" : x.email + " is"} now ${aRole(to)}.${isRaise(x.role, to) ? " They sign in again to use it." : ""}`);
+      `${self ? "You are" : x.email + " is"} now ${aRole(to)}.`);
   };
   const leave = async () => {
     if (!(await ask(`Leave ${o.name}?`, "You lose access to its databases, and your tokens for it stop working. To come back you need a new invitation.", "Leave"))) return;
@@ -265,8 +266,18 @@ export function YourOrganizations({ current }: { current: string }) {
   const run = useAction();
   const { switchOrg } = useSession();
   const navigate = useNavigate();
-  const mine = useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100") });
+  const mine = useOrgs();
   const [name, setName] = useState("");
+
+  // "New organization" in the menu leads to #new.
+  const { hash } = useLocation();
+  const field = useRef<HTMLInputElement>(null);
+  const ready = !!mine.data;
+  useEffect(() => {
+    if (hash !== "#new" || !ready) return;
+    const f = requestAnimationFrame(() => field.current?.focus()); // after the frame moved the focus to the screen
+    return () => cancelAnimationFrame(f);
+  }, [hash, ready]);
 
   if (!mine.data) return null;
   // The address follows at once, or it would move the console back.
@@ -289,7 +300,7 @@ export function YourOrganizations({ current }: { current: string }) {
           ev.preventDefault();
           void run(async () => go(await api<OrgSummary>("POST", "/orgs", { name })), `Created ${name}. Invite the people who work on it.`);
         }}>
-          <label>New organization<input required {...ORG_NAME} placeholder="acme-docs" autoComplete="off" aria-label="name of the new organization" value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label>New organization<input ref={field} required {...ORG_NAME} placeholder="acme-docs" autoComplete="off" aria-label="name of the new organization" value={name} onChange={(e) => setName(e.target.value)} /></label>
           <button className="secondary" type="submit" disabled={!me.user.email_verified}>Create</button>
         </form>
         <p className="muted gap-top">An organization has its own databases, members and limits. Use one for each team.</p>

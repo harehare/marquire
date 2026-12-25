@@ -75,7 +75,6 @@ export interface BackupExport { state: string; message?: string }
 export const Scope = { DbRead: "db:read", DbWrite: "db:write", DbAdmin: "db:admin", OrgAdmin: "org:admin" } as const;
 export type Scope = (typeof Scope)[keyof typeof Scope];
 /** The most a member may hold; owners and admins may hold every scope. */
-export const MEMBER_SCOPES: Scope[] = [Scope.DbRead, Scope.DbWrite];
 export const ALL_SCOPES: Scope[] = [Scope.DbRead, Scope.DbWrite, Scope.DbAdmin, Scope.OrgAdmin];
 export interface ApiToken { id: string; name: string; prefix: string; scopes: Scope[]; database_ids?: string[]; allowed_cidrs?: string[]; last_used_time?: string }
 export interface Member { user_id: string; email: string; role: string; create_time: string }

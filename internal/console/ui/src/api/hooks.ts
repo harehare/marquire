@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./client";
-import type { Database, List } from "./types";
+import type { Database, List, OrgSummary } from "./types";
 
 // Something is in flight when a database is being created or deleted: the screen polls until it settles.
 export const databaseBusy = (d: Database) => d.state === "creating" || d.state === "deleting";
@@ -13,3 +13,6 @@ export function useDatabases() {
     refetchInterval: (q) => (q.state.data?.items.some(databaseBusy) ? 1500 : false),
   });
 }
+
+// The organizations of the person, for the switcher and the screens.
+export const useOrgs = () => useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100") });

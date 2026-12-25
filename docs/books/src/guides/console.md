@@ -43,7 +43,7 @@ The history of what you ran stays in your browser. So did saved queries before t
 
 ## Getting around
 
-**⌘K** (Ctrl+K on Windows and Linux) opens a box that jumps to any database, section or screen: type a few letters of each, such as `docs back`. The open section is in the address, so a link leads to it. The account menu switches between the light and dark theme; without a choice, the console follows your system.
+**⌘K** (Ctrl+K on Windows and Linux) opens a box that jumps to any database, section, screen or organization: type a few letters of each, such as `docs back`. The open section is in the address, so a link leads to it. The name at the top left is the organization you are in: open it to move to another. On a phone the list is in the account menu. The account menu also switches between the light and dark theme; without a choice, the console follows your system.
 
 ## What counts as a query
 

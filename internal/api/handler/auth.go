@@ -28,6 +28,8 @@ type principal struct {
 	// person is set for a session someone signed in to make.
 	person bool
 	scopes map[string]bool
+	// held is what the token was made with, before the role limits it to scopes.
+	held map[string]bool
 	// refusedIP is set when the organization does not accept the caller's address.
 	refusedIP string
 	// tokenCIDRs is the token's own list of addresses, and tokenRefusedIP is set when the caller's
@@ -166,12 +168,14 @@ func roleScopes(role store.Role) []string {
 }
 
 // has reports whether the caller holds scope. org:admin grants everything; db:admin grants db:*.
-func (p *principal) has(scope gen.Scope) bool {
-	if p.scopes[string(scope)] || p.scopes[string(gen.OrgAdmin)] {
+func (p *principal) has(scope gen.Scope) bool { return covers(p.scopes, scope) }
+
+func covers(scopes map[string]bool, scope gen.Scope) bool {
+	if scopes[string(scope)] || scopes[string(gen.OrgAdmin)] {
 		return true
 	}
 
-	return strings.HasPrefix(string(scope), "db:") && p.scopes[string(gen.DbAdmin)]
+	return strings.HasPrefix(string(scope), "db:") && scopes[string(gen.DbAdmin)]
 }
 
 // need returns the caller if it holds scope. Anything but a read also needs a verified email.
@@ -267,7 +271,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		allowed[sc] = true
 	}
 
-	p := &principal{TokenID: t.ID, UserID: t.UserID, OrgID: t.OrgID, Role: h.Role, Verified: h.Verified, Kind: t.Kind, person: t.Person, scopes: map[string]bool{}, cidrs: h.AllowedCIDRs}
+	p := &principal{TokenID: t.ID, UserID: t.UserID, OrgID: t.OrgID, Role: h.Role, Verified: h.Verified, Kind: t.Kind, person: t.Person, scopes: map[string]bool{}, held: map[string]bool{}, cidrs: h.AllowedCIDRs}
 	if !addressAllowed(h.AllowedCIDRs, ip) {
 		p.refusedIP = ip
 	}
@@ -279,6 +283,8 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 	p.needsSSO = h.RequireSSO && t.Kind == store.TokenSession && !t.SSO && h.Role != store.RoleOwner
 	p.suspended = h.OrgSuspended
 	for _, sc := range t.Scopes {
+		p.held[sc] = true
+
 		if allowed[sc] {
 			p.scopes[sc] = true
 		}

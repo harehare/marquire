@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 import { api } from "../api/client";
-import { useDatabases } from "../api/hooks";
+import { useDatabases, useOrgs } from "../api/hooks";
 import type { Me } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { branchTree } from "../lib/branches";
 import { useAction } from "../lib/hooks";
 import { savedTheme, saveTheme, THEMES } from "../lib/theme";
-import { ADMIN, databasePath, inSettings, locate, NAV, orgPath, routePath, SETTINGS, type Route } from "../routes";
+import { ADMIN, databasePath, inSettings, locate, NAV, orgPath, routePath, ROUTES, SETTINGS, type Route } from "../routes";
 import { SiteFooter, StatusLink } from "./chrome";
 import { Toast } from "./flash";
 import { GoTo } from "./palette";
@@ -37,6 +37,7 @@ export function Shell() {
       </aside>
       <div className="content">
         <header className="topbar">
+          <OrgMenu me={me} />
           <Breadcrumbs />
           <GoTo />
           <div className="top-links"><a href="/api">API reference</a><StatusLink>Status</StatusLink></div>
@@ -103,24 +104,25 @@ function SideNav({ me }: { me: Me }) {
   );
 }
 
-// The account menu: who is signed in, and log out. A real ARIA menu, closed by a click elsewhere.
-function AccountMenu({ me }: { me: Me }) {
-  const { logout } = useSession();
+// Some items are for narrow screens only: the keys pass over what is not shown.
+const itemsOf = (panel: HTMLElement | null) => [...(panel?.querySelectorAll<HTMLElement>("a,button") ?? [])].filter((x) => getComputedStyle(x).display !== "none");
+
+// A button that opens a list: a real ARIA menu, closed by a click elsewhere.
+function Menu({ button, className, label, children }: { button: ReactNode; className?: string; label?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const [theme, setTheme] = useState(savedTheme);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    panel.current?.querySelector<HTMLElement>("a,button")?.focus();
+    itemsOf(panel.current)[0]?.focus();
     const close = () => setOpen(false);
     document.addEventListener("click", close);
     return () => document.removeEventListener("click", close);
   }, [open]);
 
   const keys = (e: KeyboardEvent) => {
-    const items = [...(panel.current?.querySelectorAll<HTMLElement>("a,button") ?? [])];
+    const items = itemsOf(panel.current);
     const i = items.indexOf(document.activeElement as HTMLElement);
 
     if (e.key === "Escape") { setOpen(false); btn.current?.focus(); }
@@ -129,23 +131,54 @@ function AccountMenu({ me }: { me: Me }) {
     else if (e.key === "Tab") setOpen(false);
   };
   return (
-    <div className="menu-wrap">
-      <button ref={btn} className="usermenu" type="button" aria-haspopup="menu" aria-expanded={open}
-        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>
-        <span className="avatar" aria-hidden="true">{(me.user.email[0] || "?").toUpperCase()}</span>
-        <span className="who">{me.user.email}</span>
-        <span className="chev" aria-hidden="true">▾</span>
+    <div className={cx("menu-wrap", className)}>
+      <button ref={btn} className="usermenu" type="button" aria-haspopup="menu" aria-expanded={open} aria-label={label}
+        onClick={(e) => { const was = open; if (!was) document.body.click(); e.stopPropagation(); setOpen(!was); }}>
+        {button}<span className="chev" aria-hidden="true">▾</span>
       </button>
-      <div ref={panel} className="menu" role="menu" hidden={!open} onKeyDown={keys}>
-        <div className="menu-head"><div className="mono">{me.user.email}</div><div className="muted">{me.org.name} · {me.org.plan}</div></div>
-        <a className="menu-item narrow-only" role="menuitem" href="/api">API reference</a>
-        <div className="menu-theme" role="group" aria-label="theme" onClick={(e) => e.stopPropagation()}>
-          <span className="muted">Theme</span>
-          <span className="seg">{THEMES.map(([t, label]) => <button key={t} type="button" role="menuitemradio" aria-checked={t === theme} className={t === theme ? "on" : ""} onClick={() => { saveTheme(t); setTheme(t); }}>{label}</button>)}</span>
-        </div>
-        <button className="menu-item" role="menuitem" type="button" onClick={() => void logout()}>Log out</button>
-      </div>
+      <div ref={panel} className="menu" role="menu" hidden={!open} onKeyDown={keys}>{children}</div>
     </div>
+  );
+}
+
+// The same screen in each organization. Following such an address moves the console there.
+function OrgLinks({ me, className }: { me: Me; className?: string }) {
+  const { pathname } = useLocation();
+  const { view, detail } = locate(pathname);
+  const r = ROUTES.find((x) => x.view === view && x.org && !detail) ?? NAV[0];
+  const orgs = useOrgs().data?.items ?? [me.org];
+  return orgs.map((o) => (
+    <Link key={o.id} className={cx("menu-item", "org", className)} role="menuitemradio" aria-checked={o.id === me.org.id} to={routePath(r, o.id)}>
+      <span className="name">{o.name}</span><span aria-hidden="true">{o.id === me.org.id ? "✓" : ""}</span>
+    </Link>
+  ));
+}
+
+function OrgMenu({ me }: { me: Me }) {
+  return (
+    <Menu className="org-menu" label={`Organization: ${me.org.name}`} button={<span className="who">{me.org.name}</span>}>
+      <OrgLinks me={me} />
+      <div className="menu-sep" />
+      <Link className="menu-item" role="menuitem" to={orgPath(me.org.id, "/settings/organization")}>Members and settings</Link>
+      <Link className="menu-item" role="menuitem" to={orgPath(me.org.id, "/settings/organization") + "#new"}>New organization</Link>
+    </Menu>
+  );
+}
+
+function AccountMenu({ me }: { me: Me }) {
+  const { logout } = useSession();
+  const [theme, setTheme] = useState(savedTheme);
+  return (
+    <Menu button={<><span className="avatar" aria-hidden="true">{(me.user.email[0] || "?").toUpperCase()}</span><span className="who">{me.user.email}</span></>}>
+      <div className="menu-head"><div className="mono">{me.user.email}</div><div className="muted">{me.org.name} · {me.org.plan}</div></div>
+      <OrgLinks me={me} className="narrow-only" />
+      <a className="menu-item narrow-only" role="menuitem" href="/api">API reference</a>
+      <div className="menu-theme" role="group" aria-label="theme" onClick={(e) => e.stopPropagation()}>
+        <span className="muted">Theme</span>
+        <span className="seg">{THEMES.map(([t, label]) => <button key={t} type="button" role="menuitemradio" aria-checked={t === theme} className={t === theme ? "on" : ""} onClick={() => { saveTheme(t); setTheme(t); }}>{label}</button>)}</span>
+      </div>
+      <button className="menu-item" role="menuitem" type="button" onClick={() => void logout()}>Log out</button>
+    </Menu>
   );
 }
 

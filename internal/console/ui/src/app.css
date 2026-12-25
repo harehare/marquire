@@ -121,7 +121,7 @@ textarea{resize:vertical;line-height:1.5}
 pre.mono{background:var(--base);border:1px solid var(--line);padding:var(--s3);overflow:auto;max-height:420px;font:13px var(--mono)}
 
 @media(max-width:900px){
-.app{grid-template-columns:minmax(0,1fr)}
+.app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
 .sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}
 .side-head{padding:var(--s3)}.navtoggle{display:block}
 .side-nav,.side-foot{display:none}.sidebar.open .side-nav,.sidebar.open .side-foot{display:flex;flex-direction:column}
@@ -423,3 +423,10 @@ label.choice{display:flex;align-items:flex-start;gap:var(--s3);padding:var(--s3)
 .result .toolbar{flex-wrap:wrap}
 
 .roles{margin:var(--s3) 0 0}.roles>div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:var(--s3);margin-bottom:var(--s2)}.roles dd{margin:0;color:var(--dim)}
+
+/* The organization, before the breadcrumbs. On a narrow screen the account menu has the list. */
+.org-menu{flex:none}.org-menu .usermenu{padding-left:0;color:var(--ink)}.org-menu .menu{left:0;right:auto}
+.menu-item.org{display:flex;justify-content:space-between;gap:var(--s4)}.menu-item.org .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu-item.org.narrow-only{display:none}
+.org-menu+.crumbs{padding-left:var(--s5);border-left:1px solid var(--line)}
+@media(max-width:900px){.org-menu{display:none}.org-menu+.crumbs{padding-left:0;border-left:0}.menu-item.org.narrow-only{display:flex}}

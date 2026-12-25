@@ -12,6 +12,12 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
+// within is what a role leaves of scopes.
+func within(scopes []gen.Scope, role store.Role) []gen.Scope {
+	allowed := roleScopes(role)
+	return slices.DeleteFunc(scopes, func(sc gen.Scope) bool { return !slices.Contains(allowed, string(sc)) })
+}
+
 func toToken(t store.Token) gen.Token {
 	out := gen.Token{Id: t.ID, OrgId: string(t.OrgID), Name: t.Name, Prefix: t.Prefix, CreateTime: t.CreatedAt, ExpireTime: t.ExpiresAt, LastUsedTime: t.LastUsedAt}
 	for _, sc := range t.Scopes {
@@ -116,10 +122,14 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		orgID, role = m.OrgID, m.Role
 	}
 	allowed := roleScopes(role)
+	// A session made from a sign-in may hold all that one holds: the role limits both on each request.
+	following := req.Body.Kind != nil && string(*req.Body.Kind) == store.TokenSession && p.signedIn()
 	var scopes []string
 
 	for _, sc := range req.Body.Scopes {
-		if !p.has(sc) || !slices.Contains(allowed, string(sc)) {
+		if following && covers(p.held, sc) {
+			// granted
+		} else if !p.has(sc) || !slices.Contains(allowed, string(sc)) {
 			return nil, errForbidden("cannot grant scope " + string(sc))
 		}
 
@@ -200,6 +210,7 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 	if err != nil {
 		return nil, err
 	}
+	tok.Token.Scopes = within(tok.Token.Scopes, role)
 
 	return gen.CreateToken201JSONResponse(tok), nil
 }

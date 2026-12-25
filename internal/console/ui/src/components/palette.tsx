@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { useDatabases } from "../api/hooks";
+import { useDatabases, useOrgs } from "../api/hooks";
 import { useMe } from "../auth/session";
 import { DATABASE_TABS } from "../pages/database/tabs";
 import { ADMIN, databasePath, locate, NAV, routePath, SETTINGS } from "../routes";
@@ -19,6 +19,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   const { pathname } = useLocation();
   const { detail } = locate(pathname);
   const dbs = useDatabases().data?.items ?? [];
+  const orgs = useOrgs().data?.items ?? [];
   const input = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
   const [at, setAt] = useState(0);
@@ -28,6 +29,7 @@ function Palette({ onClose }: { onClose: () => void }) {
     ...(here ? tabs(here.id, here.name) : []),
     ...dbs.map((d) => ({ key: d.id, label: d.name, hint: d.branch ? "Branch" : "Database", to: databasePath(me.org.id, d.id) })),
     ...[...NAV, ...SETTINGS, ...(me.platform_admin ? ADMIN : [])].map((r) => ({ key: r.view, label: r.label, hint: "Screen", to: routePath(r, me.org.id) })),
+    ...orgs.filter((o) => o.id !== me.org.id).map((o) => ({ key: o.id, label: o.name, hint: "Organization", to: routePath(NAV[0], o.id) })),
     ...(typed.trim() ? dbs.filter((d) => d !== here).flatMap((d) => tabs(d.id, d.name)) : []),
   ];
   const shown = all.filter((p) => matches(typed.trim(), p.label + " " + p.hint)).slice(0, MAX_SHOWN);
