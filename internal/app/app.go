@@ -777,6 +777,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 	root.Handle("GET /v1/openapi.yaml", docs)
 	root.Handle("GET /api", docs)
 	root.Handle("GET /api/style.css", docs)
+	root.Handle("GET /api/app.js", docs)
 	data := gw.Handler()
 	for _, p := range dataPaths {
 		root.Handle(p, data)

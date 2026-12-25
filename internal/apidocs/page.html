@@ -5,15 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · API reference</title>
 <link rel="stylesheet" href="/api/style.css">
+<script src="/api/app.js" defer></script>
 </head>
 <body>
 <nav class="side" aria-label="Sections">
   <a class="brand" href="/">Marquire</a>
+  <div class="find"><input id="search" type="search" placeholder="Search  /" aria-label="Search the reference" autocomplete="off" spellcheck="false"><div id="count" role="status"></div></div>
   <ul>
     <li><a href="#overview">Overview</a></li>
     <li><a href="#data">Querying a database</a></li>
     {{range .Groups}}<li><a href="#{{.Anchor}}">{{.Tag}}</a>
-      <ul>{{range .Ops}}<li><a href="#{{.ID}}"><span class="m {{lower .Method}}">{{.Method}}</span> {{.Path}}</a></li>{{end}}</ul></li>{{end}}
+      <ul>{{range .Ops}}<li><a href="#{{.ID}}" title="{{.Summary}}"><span class="m {{lower .Method}}">{{.Method}}</span> {{.Path}}</a></li>{{end}}</ul></li>{{end}}
     <li><a href="#schemas">Schemas</a></li>
   </ul>
 </nav>
@@ -30,6 +32,9 @@
 
   <h3>Authentication</h3>
   <p>Send a token as <code>Authorization: Bearer mqr_…</code>. Make one in the console under <em>Tokens</em>, or with <code>POST /tokens</code>. A token has scopes: <code>db:read</code> (run read-only queries), <code>db:write</code> (also change documents and rows), <code>db:admin</code> (also change the schema and manage databases) and <code>org:admin</code> (manage the organization). A token never holds more than its owner's role allows, and may be limited to some databases. Operations marked <span class="pub">public</span> need no token.</p>
+
+  <h3>Examples</h3>
+  <p>The examples read the address and the token from the environment, as the <code>marquire</code> command does: <code>MARQUIRE_URL</code> is this host, without a path, and <code>MARQUIRE_TOKEN</code> the token. Replace what is in capitals. JavaScript is for Node 20 or later; Python uses <code>requests</code>. There are also clients that retry and wait for you: see <a href="#data">Querying a database</a>.</p>
 
   <h3>Errors</h3>
   <p>Errors are <code>application/problem+json</code> (RFC 9457) with <code>type</code>, <code>title</code>, <code>status</code> and <code>detail</code>, and <code>errors</code> naming the fields of a rejected request. Rely on <code>type</code>, not on the text. A <code>429</code> says when to retry in <code>retry_after_seconds</code>, and a <code>503</code> from a database that is waking up is safe to retry.</p>
@@ -53,10 +58,10 @@
       <tr><td><span class="m post">POST</span> <code>/databases/{id}/import</code></td><td><code>db:write</code></td><td>A <code>.zip</code> or <code>.tar.gz</code> archive as the request body. Optional <code>?strip=N</code> drops N leading directories from each path, and <code>?prefix=</code> is put in front.</td><td><code>{"imported", "skipped_count", "ignored", "failed_count", "skipped", "failed", "truncated"}</code>. Only Markdown files are imported; other files are counted as ignored.</td></tr>
     </tbody>
   </table>
-  <pre><code>curl -X POST {{.Base}}/databases/$DB_ID/sql \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  <pre><code>curl -s "$MARQUIRE_URL/v1/databases/DATABASE_ID/sql" \
+  -H "Authorization: Bearer $MARQUIRE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"query": "SELECT path FROM documents LIMIT 10"}'</code></pre>
-  <p>The same calls are in the <a href="https://github.com/harehare/marquire/tree/main/sdk/typescript">TypeScript client</a>, the Go client (<code>github.com/harehare/marquire/client</code>) and the <code>marquire</code> command.</p>
+  <p>The same calls are in the <a href="https://github.com/harehare/marquire/tree/main/sdk/typescript">TypeScript client</a>, the <a href="https://github.com/harehare/marquire/tree/main/sdk/python">Python client</a>, the Go client (<code>github.com/harehare/marquire/client</code>) and the <code>marquire</code> command.</p>
 </section>
 
 {{range .Groups}}
@@ -65,18 +70,26 @@
   {{range .Ops}}
   <article id="{{.ID}}">
     <h3><span class="m {{lower .Method}}">{{.Method}}</span> <code>{{.Path}}</code>{{if .Public}} <span class="pub">public</span>{{end}}</h3>
-    {{if .Summary}}<p class="summary">{{.Summary}}</p>{{end}}
-    {{if .Description}}<p>{{.Description}}</p>{{end}}
+    {{if .Summary}}<p class="summary">{{text .Summary}}</p>{{end}}
+    {{if .Description}}<p class="about">{{text .Description}}</p>{{end}}
     {{if .Params}}<h4>Parameters</h4>
     <table><thead><tr><th>Name</th><th>In</th><th>Type</th><th></th></tr></thead><tbody>
-      {{range .Params}}<tr><td><code>{{.Name}}</code>{{if .Required}} <span class="req">required</span>{{end}}</td><td>{{.In}}</td><td>{{.Type}}</td><td>{{.Description}}</td></tr>{{end}}
+      {{range .Params}}<tr><td><code>{{.Name}}</code>{{if .Required}} <span class="req">required</span>{{end}}</td><td>{{.In}}</td><td>{{.Type}}</td><td>{{text .Description}}</td></tr>{{end}}
     </tbody></table>{{end}}
     {{with .Body}}<h4>Request body <span class="muted">{{template "type" .Type}}</span></h4>
     {{if .Fields}}{{template "fields" .Fields}}{{end}}{{end}}
     <h4>Responses</h4>
     <table><thead><tr><th>Status</th><th></th><th>Body</th></tr></thead><tbody>
-      {{range .Responses}}<tr><td><code>{{.Status}}</code></td><td>{{.Description}}{{range .Headers}} <span class="hdr">{{.}}</span>{{end}}</td><td>{{with .Type}}{{template "type" .}}{{end}}</td></tr>{{end}}
+      {{range .Responses}}<tr><td><code>{{.Status}}</code></td><td>{{text .Description}}{{range .Headers}} <span class="hdr">{{.}}</span>{{end}}</td><td>{{with .Type}}{{template "type" .}}{{end}}</td></tr>{{end}}
     </tbody></table>
+    {{if .Examples}}<h4>Example</h4>
+    {{$id := .ID}}{{range $i, $e := .Examples}}<details name="ex-{{$id}}" data-lang="{{$e.Lang}}"{{if not $i}} open{{end}}><summary>{{$e.Lang}}</summary><pre><code>{{$e.Code}}</code></pre></details>
+    {{end}}{{end}}
+    {{if .Try}}<form class="try" data-path="{{.Path}}"{{if .Public}} data-public{{end}} hidden>
+      {{range .Params}}{{if ne .In "header"}}<label><span><code>{{.Name}}</code>{{if .Required}} <span class="req">required</span>{{end}}</span><input name="{{.Name}}" data-in="{{.In}}" placeholder="{{.Placeholder}}"{{if .Required}} required{{end}} autocomplete="off" spellcheck="false"></label>{{end}}{{end}}
+      <button type="submit">Send</button> <span class="muted">Reads only. Sent as you, with what your role allows.</span>
+      <div class="try-out" role="status"></div>
+    </form>{{end}}
   </article>
   {{end}}
 </section>
@@ -87,7 +100,7 @@
   {{range .Schemas}}
   <article id="schema-{{.Name}}">
     <h3><code>{{.Name}}</code> <span class="muted">{{.Type.Text}}</span></h3>
-    {{if .Description}}<p>{{.Description}}</p>{{end}}
+    {{if .Description}}<p class="about">{{text .Description}}</p>{{end}}
     {{if .Enum}}<p>One of: {{range $i, $e := .Enum}}{{if $i}}, {{end}}<code>{{$e}}</code>{{end}}</p>{{end}}
     {{if .Fields}}{{template "fields" .Fields}}{{end}}
   </article>
@@ -98,5 +111,5 @@
 </html>
 {{define "type"}}{{if .Ref}}<a href="#schema-{{.Ref}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}
 {{define "fields"}}<table><thead><tr><th>Field</th><th>Type</th><th></th></tr></thead><tbody>
-  {{range .}}<tr><td><code>{{.Name}}</code>{{if .Required}} <span class="req">required</span>{{end}}</td><td>{{template "type" .Type}}</td><td>{{.Description}}</td></tr>{{end}}
+  {{range .}}<tr><td><code>{{.Name}}</code>{{if .Required}} <span class="req">required</span>{{end}}</td><td>{{template "type" .Type}}</td><td>{{text .Description}}</td></tr>{{end}}
 </tbody></table>{{end}}

@@ -1795,7 +1795,7 @@ func TestServesTheAPIReference(t *testing.T) {
 	a := open(t, app.Settings{DataDir: filepath.Join(t.TempDir(), "data")})
 	defer a.Close()
 
-	for path, want := range map[string]string{"/api": "createDatabase", "/api/style.css": "font", "/v1/openapi.yaml": "openapi: 3.0.3"} {
+	for path, want := range map[string]string{"/api": "createDatabase", "/api/style.css": "font", "/api/app.js": "Try it", "/v1/openapi.yaml": "openapi: 3.0.3"} {
 		rec := httptest.NewRecorder()
 		a.Handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 

@@ -1,19 +1,20 @@
-:root{color-scheme:light dark;--bg:#fff;--fg:#1b2030;--dim:#5d667a;--line:#dde1ea;--raised:#f4f6fa;--accent:#c2410c;--ok:#15803d;--info:#1d4ed8;--warn:#b45309;--err:#b91c1c}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1220;--fg:#e6e9f2;--dim:#9aa3b8;--line:#263049;--raised:#151c2e;--accent:#f97316;--ok:#4ade80;--info:#7aa2ff;--warn:#fbbf24;--err:#f87171}}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0D1220);--fg:light-dark(#0A0A0B,#F4F4F5);--dim:light-dark(#52525B,#A5ADC2);--line:light-dark(#DCDCE1,#27314A);--raised:light-dark(#F6F6F7,#141B2D);--accent:light-dark(#C2410C,#F97316);--on-accent:light-dark(#fff,#0D1220);--ok:light-dark(#0F766E,#86D6AA);--info:light-dark(#0369A1,#7DD3FC);--warn:light-dark(#B45309,#FBBF24);--err:light-dark(#B91C1C,#F87171)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+[hidden]{display:none!important}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.8 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-columns:fit-content(28rem) minmax(0,1fr)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.8 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-columns:26rem minmax(0,1fr)}
 a{color:var(--accent)}
 code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
 code{background:var(--raised);padding:.05em .3em}
 pre{background:var(--raised);padding:1.25rem;line-height:1.7;overflow:auto;border:1px solid var(--line)}pre code{background:none;padding:0}
 .side{position:sticky;top:0;height:100vh;overflow:auto;padding:1.5rem 1rem 3rem;border-right:1px solid var(--line);font-size:13px}
-.side .brand{display:block;font:600 18px system-ui,sans-serif;color:var(--fg);text-decoration:none;margin:0 .5rem 1.25rem}
+.side .brand{display:block;font:600 18px system-ui,sans-serif;color:var(--fg);text-decoration:none;margin:0 0 1rem}
 .side ul{list-style:none;margin:0;padding:0}.side ul ul{margin:.25rem 0 0}
 .side>ul>li{margin-top:.25rem}.side>ul>li:has(ul){margin-top:1.5rem}
 .side li li{margin:4px 0}
 .side a{display:block;text-decoration:none;color:var(--dim);padding:.45rem .5rem;border-radius:4px}.side a:hover{color:var(--fg);background:var(--raised)}
 .side>ul>li>a{color:var(--fg);font-weight:600}
-/* Method badges are one width, so the paths line up; the column is as wide as the longest path, and only a longer one than that wraps. */
+/* Method badges are one width, so the paths line up; the column keeps its width while a search shortens the list. */
 .side ul ul a{display:flex;align-items:baseline;gap:.75em;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .side ul ul .m{flex:none;width:4.5em;padding:0;font-size:10px;line-height:2}
 main{padding:2rem 3rem 6rem;max-width:62rem}
@@ -25,9 +26,23 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin:.5rem 0 1.5rem}
 th,td{text-align:left;vertical-align:top;padding:.7rem .75rem;border-bottom:1px solid var(--line)}
 th{font-weight:600;color:var(--dim);font-size:12px}
 table.plain td{vertical-align:top}
-.m{display:inline-block;width:5em;text-align:center;padding:.05em .4em;font:600 11px/1.6 ui-monospace,monospace;color:#fff;background:var(--dim)}
+.m{display:inline-block;width:5em;text-align:center;padding:.05em .4em;font:600 11px/1.6 ui-monospace,monospace;color:var(--on-accent);background:var(--dim)}
 .m.get{background:var(--info)}.m.post{background:var(--ok)}.m.put,.m.patch{background:var(--warn)}.m.delete{background:var(--err)}
 .pub,.req,.hdr{font:600 11px system-ui,sans-serif;padding:.05em .4em;border:1px solid var(--line);color:var(--dim)}
 .req{color:var(--err);border-color:currentColor}.pub{color:var(--ok);border-color:currentColor}
 main code{overflow-wrap:anywhere}pre code{overflow-wrap:normal}
+/* What needs the script is not there without it. */
+.find{display:none}.js .find{display:block;position:sticky;top:-1.5rem;z-index:1;background:var(--bg);padding:.5rem;margin:0 0 .5rem}#count{min-height:1.5em;color:var(--dim)}
+input{width:100%;font:14px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--raised);border:1px solid var(--line);padding:.45rem .6rem}
+input:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible,pre:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+details{border:1px solid var(--line);margin-top:-1px}summary{cursor:pointer;padding:.4rem .75rem;font-size:13px;color:var(--dim)}details[open]>summary{color:var(--fg);border-bottom:1px solid var(--line)}
+details pre{margin:0;border:0}
+button{font:600 13px system-ui,sans-serif;color:var(--fg);background:none;border:1px solid var(--line);padding:.4rem .8rem;cursor:pointer}button:hover{border-color:var(--accent)}button:disabled{opacity:.5}
+.copy-row{position:relative;height:0}.copy{position:absolute;right:.5rem;top:.5rem;z-index:1;background:var(--bg);font-size:12px;padding:.2rem .6rem}
+.try-open{margin-top:1rem}.try{margin-top:1rem;padding:1rem;border:1px solid var(--line);border-left:3px solid var(--accent)}.try p{margin:0 0 .5rem}
+.try label{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr);align-items:center;gap:.75rem;margin-bottom:.6rem}
+.try button[type=submit]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);margin-right:.5rem}
+.try-out{margin-top:1rem}.try-out:empty{margin:0}.try-out pre{max-height:28rem;margin:0}.good{color:var(--ok);font-weight:600}.bad{color:var(--err);font-weight:600}
+article{scroll-margin-top:1rem}td:first-child code{white-space:nowrap}h4 .muted{text-transform:none}
+@media (max-width:900px){.js main pre{padding-top:3rem}.js .try-out pre{padding-top:1rem}.js .find{top:0}.side ul{max-height:40vh;overflow:auto}.side ul ul{max-height:none}.try label{grid-template-columns:minmax(0,1fr);gap:.25rem}}
 @media (max-width:900px){main table{display:block;overflow-x:auto}body{display:block}.side{position:static;height:auto;border:0;border-bottom:1px solid var(--line)}main{padding:1.5rem 1rem}}

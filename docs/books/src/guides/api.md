@@ -1,6 +1,6 @@
 # HTTP API and Clients
 
-Every running service serves its API reference at `/api` and the OpenAPI document at `/v1/openapi.yaml`, with no sign-in.
+Every running service serves its API reference at `/api` and the OpenAPI document at `/v1/openapi.yaml`, with no sign-in. Each operation has an example for curl, JavaScript and Python. Press `/` to search. If you are signed in to the console in the same tab, **Try it** sends the operations that only read, as you.
 
 ```sh
 curl -s -X POST $URL/v1/databases -H "authorization: Bearer $TOKEN" \

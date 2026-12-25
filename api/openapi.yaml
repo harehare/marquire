@@ -140,6 +140,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     delete:
       operationId: deleteDocument
+      summary: Delete one document by its path
       tags: [data]
       parameters: [{name: path, in: query, required: true, schema: {type: string}}]
       responses:
@@ -181,6 +182,7 @@ paths:
   /verify-email:
     post:
       operationId: verifyEmail
+      summary: Confirm an email address with the code that was mailed
       tags: [identity]
       security: []
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/VerifyEmailRequest'}}}}
@@ -190,6 +192,7 @@ paths:
   /verify-email/resend:
     post:
       operationId: resendVerification
+      summary: Mail the confirmation code again
       tags: [identity]
       responses:
         '204': {description: Sent}
@@ -226,6 +229,7 @@ paths:
   /me:
     get:
       operationId: getMe
+      summary: 'Who the caller is: the user, the current organization, its limits and usage, and their role'
       tags: [identity]
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Me'}}}}
@@ -298,6 +302,7 @@ paths:
   /mfa/recovery-codes/regenerate:
     post:
       operationId: regenerateRecoveryCodes
+      summary: Replace the recovery codes. The old ones stop working
       tags: [mfa]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TotpCode'}}}}
       responses:
@@ -333,6 +338,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       operationId: listMembers
+      summary: List the members of an organization
       tags: [orgs]
       parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
       responses:
@@ -371,6 +377,7 @@ paths:
   /admin/orgs:
     get:
       operationId: listAdminOrgs
+      summary: List every organization, with its usage and limits
       tags: [admin]
       parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
       responses:
@@ -437,6 +444,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       operationId: listWebhooks
+      summary: List the webhooks of an organization
       tags: [webhooks]
       parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
       responses:
@@ -456,12 +464,14 @@ paths:
       - {name: webhook_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
     get:
       operationId: getWebhook
+      summary: Get one webhook
       tags: [webhooks]
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Webhook'}}}}
         default: {$ref: '#/components/responses/Problem'}
     patch:
       operationId: updateWebhook
+      summary: Change a webhook, or pause and resume it
       tags: [webhooks]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WebhookPatch'}}}}
       responses:
@@ -521,6 +531,7 @@ paths:
       - {name: invitation_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
     delete:
       operationId: revokeInvitation
+      summary: Withdraw an invitation
       tags: [orgs]
       responses:
         '204': {description: Revoked}
@@ -540,6 +551,7 @@ paths:
       - {name: user_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
     delete:
       operationId: removeMember
+      summary: Remove a member from the organization
       tags: [orgs]
       responses:
         '204': {description: Removed}
@@ -595,6 +607,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     post:
       operationId: createToken
+      summary: Create a token. Its secret is in this answer only
       tags: [tokens]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TokenCreate'}}}}
       responses:
@@ -604,6 +617,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     delete:
       operationId: revokeToken
+      summary: Revoke a token. It stops working at once
       tags: [tokens]
       responses:
         '204': {description: Revoked}
@@ -913,6 +927,7 @@ paths:
   /databases:
     get:
       operationId: listDatabases
+      summary: List the databases
       tags: [databases]
       parameters:
         - {$ref: '#/components/parameters/PageSize'}
@@ -923,6 +938,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     post:
       operationId: createDatabase
+      summary: Create a database
       tags: [databases]
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DatabaseCreate'}}}}
@@ -933,6 +949,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       operationId: getDatabase
+      summary: Get one database
       tags: [databases]
       responses:
         '200':
@@ -942,6 +959,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     patch:
       operationId: updateDatabase
+      summary: Rename a database or change its settings
       tags: [databases]
       parameters: [{$ref: '#/components/parameters/IfMatch'}, {$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DatabasePatch'}}}}
@@ -950,6 +968,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     delete:
       operationId: deleteDatabase
+      summary: Delete a database
       tags: [databases]
       description: |
         Where the service keeps deleted databases for a while, the database can be brought back with
@@ -1110,6 +1129,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       operationId: listBackups
+      summary: List the backups of a database
       tags: [backups]
       parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
       responses:
@@ -1117,6 +1137,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     post:
       operationId: createBackup
+      summary: Take a backup now
       tags: [backups]
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       responses:
@@ -1367,6 +1388,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     put:
       operationId: putMaintenanceWindow
+      summary: Set when scheduled work may run (UTC)
       tags: [orgs]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MaintenanceWindow'}}}}
       responses:
@@ -1374,6 +1396,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
     delete:
       operationId: deleteMaintenanceWindow
+      summary: 'Remove the maintenance window: scheduled work may run at any time'
       tags: [orgs]
       responses:
         '204': {description: Deleted}
@@ -1382,12 +1405,14 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       operationId: getBackup
+      summary: Get one backup
       tags: [backups]
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Backup'}}}}
         default: {$ref: '#/components/responses/Problem'}
     delete:
       operationId: deleteBackup
+      summary: Delete a backup
       tags: [backups]
       responses:
         '204': {description: Deleted}
@@ -1433,6 +1458,7 @@ paths:
   /operations:
     get:
       operationId: listOperations
+      summary: 'List operations: what the service is doing, or did, to the databases'
       tags: [operations]
       parameters:
         - {$ref: '#/components/parameters/PageSize'}
@@ -1445,6 +1471,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       operationId: getOperation
+      summary: Get one operation, to see whether it is done
       tags: [operations]
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}
@@ -1453,6 +1480,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
       operationId: cancelOperation
+      summary: Cancel an operation that has not finished
       tags: [operations]
       responses:
         '200': {description: Cancelled, content: {application/json: {schema: {$ref: '#/components/schemas/Operation'}}}}

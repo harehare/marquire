@@ -1,6 +1,6 @@
 // Package apidocs renders the OpenAPI document as a reference page the service itself serves.
-// It is plain HTML and one stylesheet, with no script: the console's strict content-security
-// policy applies, nothing is fetched from elsewhere, and it works offline.
+// It is plain HTML and one stylesheet, complete without script. One script of our own adds search,
+// copy buttons and trying the operations that only read. The policy allows nothing from elsewhere.
 package apidocs
 
 import (
@@ -19,10 +19,13 @@ import (
 //go:embed style.css
 var styleCSS []byte
 
+//go:embed app.js
+var appJS []byte
+
 //go:embed page.html
 var pageHTML string
 
-// Handler serves the reference at /api, its stylesheet, and the document itself at
+// Handler serves the reference at /api, its stylesheet and script, and the document itself at
 // /v1/openapi.yaml. spec is the OpenAPI YAML.
 func Handler(spec []byte) (http.Handler, error) {
 	page, err := Render(spec)
@@ -33,7 +36,7 @@ func Handler(spec []byte) (http.Handler, error) {
 	headers := func(w http.ResponseWriter, ct string) {
 		h := w.Header()
 		h.Set("Content-Type", ct)
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
@@ -45,6 +48,10 @@ func Handler(spec []byte) (http.Handler, error) {
 	mux.HandleFunc("GET /api/style.css", func(w http.ResponseWriter, _ *http.Request) {
 		headers(w, "text/css; charset=utf-8")
 		_, _ = w.Write(styleCSS)
+	})
+	mux.HandleFunc("GET /api/app.js", func(w http.ResponseWriter, _ *http.Request) {
+		headers(w, "text/javascript; charset=utf-8")
+		_, _ = w.Write(appJS)
 	})
 	mux.HandleFunc("GET /v1/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
 		headers(w, "application/yaml; charset=utf-8")
@@ -64,11 +71,25 @@ func Render(spec []byte) ([]byte, error) {
 	v := build(doc)
 
 	var buf bytes.Buffer
-	if err := template.Must(template.New("page").Funcs(template.FuncMap{"lower": strings.ToLower}).Parse(pageHTML)).Execute(&buf, v); err != nil {
+	if err := template.Must(template.New("page").Funcs(template.FuncMap{"lower": strings.ToLower, "text": inlineCode}).Parse(pageHTML)).Execute(&buf, v); err != nil {
 		return nil, err
 	}
 
 	return buf.Bytes(), nil
+}
+
+// inlineCode escapes a description and shows what is between backticks as code.
+func inlineCode(s string) template.HTML {
+	parts := strings.Split(template.HTMLEscapeString(s), "`")
+	if len(parts)%2 == 0 { // a backtick without its pair
+		return template.HTML(strings.Join(parts, "`")) //nolint:gosec // escaped above
+	}
+
+	for i := 1; i < len(parts); i += 2 {
+		parts[i] = "<code>" + parts[i] + "</code>"
+	}
+
+	return template.HTML(strings.Join(parts, "")) //nolint:gosec // escaped above
 }
 
 type view struct {
@@ -89,11 +110,15 @@ type opView struct {
 	Params                                 []paramView
 	Body                                   *bodyView
 	Responses                              []respView
+	Examples                               []exampleView
+	// Try is set for an operation that only reads and answers with JSON.
+	Try bool
 }
 
 type paramView struct {
 	Name, In, Type, Description string
 	Required                    bool
+	Placeholder                 string
 }
 
 type bodyView struct {
@@ -194,7 +219,7 @@ func operation(doc *openapi3.T, method, path string, item *openapi3.PathItem, op
 	o.Public = op.Security != nil && len(*op.Security) == 0
 	for _, list := range []openapi3.Parameters{item.Parameters, op.Parameters} {
 		for _, p := range list {
-			o.Params = append(o.Params, paramView{Name: p.Value.Name, In: p.Value.In, Type: typeOf(p.Value.Schema, false).Text, Description: p.Value.Description, Required: p.Value.Required})
+			o.Params = append(o.Params, paramView{Name: p.Value.Name, In: p.Value.In, Type: typeOf(p.Value.Schema, false).Text, Description: p.Value.Description, Required: p.Value.Required, Placeholder: hint(path, p.Value)})
 		}
 	}
 
@@ -221,9 +246,23 @@ func operation(doc *openapi3.T, method, path string, item *openapi3.PathItem, op
 			}
 		}
 		o.Responses = append(o.Responses, rv)
+		o.Try = o.Try || method == "get" && code == "200" && r.Content.Get("application/json") != nil
 	}
+	o.Examples = examples(method, path, item, op, o.Public)
 
 	return o
+}
+
+// hint is what an empty input for the parameter shows.
+func hint(path string, p *openapi3.Parameter) string {
+	switch t := typeOf(p.Schema, false).Text; {
+	case p.In == "path":
+		return placeholder(path, p.Name)
+	case p.Schema != nil && p.Schema.Value != nil && p.Schema.Value.Default != nil:
+		return fmt.Sprint(p.Schema.Value.Default)
+	default:
+		return strings.TrimPrefix(t, "one of ")
+	}
 }
 
 func statusKey(c string) string {
