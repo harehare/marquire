@@ -342,11 +342,11 @@ func specKey(in agentapi.Instance) string {
 	return string(b)
 }
 
-// processConfig is c without the settings that are none of the process's business (a copy kept
-// elsewhere, when the control plane stops it, what the gateway notes), so changing them does not restart mq-db.
+// processConfig is what of c the process is started with. The rest is the control plane's or the
+// gateway's business (when to stop it, who may write, what to note), so changing that does not
+// restart mq-db. A setting that becomes one of its arguments belongs here.
 func processConfig(c store.DatabaseConfig) store.DatabaseConfig {
-	c.Replicated, c.IdleAfterS, c.SearchLog = nil, nil, nil
-	return c
+	return store.DatabaseConfig{TimeoutS: c.TimeoutS, RateLimitRPS: c.RateLimitRPS}
 }
 
 // size reads how big the running database is, as something to add to a report; nil if no
