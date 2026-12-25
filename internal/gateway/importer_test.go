@@ -268,3 +268,40 @@ func TestImportRejectsAnArchiveOverTheLimit(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 }
+
+// A file that is not imported is still unpacked to get past it, so it counts too.
+func TestImportStopsUnpackingWhatItIgnores(t *testing.T) {
+	const member = 16 << 20
+
+	var b bytes.Buffer
+
+	write := func(p []byte) {
+		gz := gzip.NewWriter(&b)
+		_, _ = gz.Write(p)
+		_ = gz.Close()
+	}
+
+	var head bytes.Buffer
+
+	tw := tar.NewWriter(&head)
+	_ = tw.WriteHeader(&tar.Header{Name: "first.md", Typeflag: tar.TypeReg, Size: 7, Mode: 0o644})
+	_, _ = tw.Write([]byte("# First"))
+	_ = tw.WriteHeader(&tar.Header{Name: "zeros.bin", Typeflag: tar.TypeReg, Size: 128 * member, Mode: 0o644})
+	write(head.Bytes())
+
+	at := b.Len()
+
+	write(make([]byte, member))
+	zeros := bytes.Clone(b.Bytes()[at:]) // gzip members in a row unpack as one stream
+
+	for range 127 {
+		b.Write(zeros)
+	}
+
+	r := newRig(t, "active", "running", "running")
+
+	code, _, body := r.importArchive(b.String(), "", r.tok(gen.DbWrite))
+	if code != 413 || !strings.Contains(body, "payload-too-large") || !strings.Contains(body, "1 documents were imported") {
+		t.Fatalf("%d %s", code, body)
+	}
+}

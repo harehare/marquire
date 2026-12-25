@@ -24,6 +24,7 @@ import (
 const (
 	maxArchive  = 32 << 20  // the archive as sent
 	maxExpanded = 128 << 20 // everything it unpacks to, which stops a decompression bomb
+	maxUnpacked = 1 << 30   // what a tar.gz unpacks to, files that are not imported included
 	maxFiles    = 5000      // Markdown files in one import
 	maxDocBytes = 900 << 10 // one document; the instance refuses bodies over 1 MiB, JSON escaping included
 	maxPathLen  = 512
@@ -219,6 +220,7 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID id
 		}
 		// The declared size is not trusted: read at most one byte more than allowed.
 		content, err := io.ReadAll(io.LimitReader(rd, maxDocBytes+1))
+		expanded += int64(len(content)) // skipped or not, it was unpacked
 		if err != nil {
 			res.skip(name, "cannot be read")
 			return true
@@ -229,7 +231,6 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID id
 			return true
 		}
 
-		expanded += int64(len(content))
 		if expanded > maxExpanded {
 			res.Truncated = true
 			return false
@@ -265,6 +266,9 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID id
 	case errors.As(walkErr, &tooBig):
 		g.problem(w, r, http.StatusRequestEntityTooLarge, problem.PayloadTooLarge, "Payload Too Large", fmt.Sprintf("the archive is over %d MiB", maxArchive>>20))
 		return false
+	case errors.Is(walkErr, errUnpacked):
+		g.problem(w, r, http.StatusRequestEntityTooLarge, problem.PayloadTooLarge, "Payload Too Large", fmt.Sprintf("the archive unpacks to over %d MiB; %d documents were imported before that", maxUnpacked>>20, res.Imported))
+		return false
 	case upstreamDown != nil:
 		g.Log.WarnContext(r.Context(), "gateway: import: database stopped answering", "error", upstreamDown)
 		g.problem(w, r, http.StatusBadGateway, problem.UpstreamUnavailable, "Bad Gateway", fmt.Sprintf("the database stopped answering after %d documents; retry", res.Imported))
@@ -280,6 +284,26 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID id
 	return false
 }
 
+var errUnpacked = errors.New("the archive unpacks to too much")
+
+// unpackLimit fails once more than left bytes were read. A tar.gz has to be unpacked to get past a
+// file, so what is not imported costs as much as what is.
+type unpackLimit struct {
+	r    io.Reader
+	left int64
+}
+
+func (l *unpackLimit) Read(p []byte) (int, error) {
+	if l.left <= 0 {
+		return 0, errUnpacked
+	}
+
+	n, err := l.r.Read(p[:min(int64(len(p)), l.left)])
+	l.left -= int64(n)
+
+	return n, err
+}
+
 type visitFunc = func(entry string, regular bool, size int64, open func() (io.Reader, error)) bool
 
 func walkTarGz(r io.Reader, visit visitFunc) error {
@@ -289,7 +313,7 @@ func walkTarGz(r io.Reader, visit visitFunc) error {
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(&unpackLimit{gz, maxUnpacked})
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
