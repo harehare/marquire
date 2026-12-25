@@ -96,6 +96,7 @@ func (g *Gateway) sqlTransaction(w http.ResponseWriter, r *http.Request, orgID i
 	}
 
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Server-Timing", serverTiming(took*time.Duration(n)))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(answer)
 

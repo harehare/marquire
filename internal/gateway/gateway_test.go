@@ -770,6 +770,7 @@ func TestARefusedStatementIsAProblem(t *testing.T) {
 				Status                     int
 			}
 			if err := json.Unmarshal([]byte(got), &p); err != nil || code != 400 || hdr.Get("Content-Type") != "application/problem+json" ||
+				!strings.HasPrefix(hdr.Get("Server-Timing"), "db;dur=") ||
 				p.Type != "urn:marquire:problem:bad-request" || p.Status != 400 || p.Detail != "unknown table: nope" || p.Error != p.Detail {
 				t.Fatalf("%s %q: %d %s %v", path, said, code, got, err)
 			}

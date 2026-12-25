@@ -19,6 +19,9 @@ curl -s -X POST $URL/v1/databases/$DB_ID/sql -H "authorization: Bearer $TOKEN" \
 - Creating requests need an `Idempotency-Key`.
 - Errors are `application/problem+json`; `detail` says what went wrong. When the database refuses a statement (bad SQL, an unknown table), `detail` is its message, also given as `error`.
 
+- SQL answers carry `Server-Timing: db;dur=1.5`: the milliseconds the database took, without the way to and from you.
+- An answer over 32 MiB is refused with `413`. Read a large result in pages, in a fixed order: `SELECT path FROM documents ORDER BY path LIMIT 1000 OFFSET 2000`. Each page counts as a query, and documents changed between pages can shift what they hold.
+
 ## TypeScript
 
 `@marquire/client` (in `sdk/typescript`) has no dependencies and runs on Node 20+, Deno, Bun, Workers and browsers.

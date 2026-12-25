@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/harehare/marquire/internal/problem"
 )
@@ -34,6 +35,12 @@ func refuseLargeAnswer(resp *http.Response) error {
 	resp.ContentLength, resp.Body = int64(len(body)), io.NopCloser(bytes.NewReader(body))
 
 	return nil
+}
+
+// serverTiming says how long the database took to answer, apart from the time on the way to and
+// from the caller.
+func serverTiming(took time.Duration) string {
+	return "db;dur=" + strconv.FormatFloat(float64(took.Microseconds())/1000, 'f', 1, 64)
 }
 
 // maxRefusal is the longest answer of a database to a refused request that is put in a problem.

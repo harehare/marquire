@@ -675,10 +675,13 @@ func upstreamURL(addr, path string) *url.URL {
 // proxyTo relays a request to the instance, replacing the caller's identity with the platform's key.
 func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseProxy {
 	upstream := upstreamURL(t.addr, rt.path)
+	began := time.Now()
 
 	return &httputil.ReverseProxy{
 		Transport: g.proxy.Transport,
 		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Set("Server-Timing", serverTiming(time.Since(began)))
+
 			if err := describeRefusal(resp); err != nil {
 				return err
 			}

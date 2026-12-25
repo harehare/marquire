@@ -29,6 +29,7 @@ paths:
       operationId: querySql
       tags: [data]
       summary: Run one SQL statement
+      description: The Server-Timing header says how long the database took to answer, in milliseconds (db;dur=1.5).
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SqlStatement'}}}}
       responses:
         '200': {description: 'The rows, one object each; over 32 MiB the answer is 413', content: {application/json: {schema: {}}}}
