@@ -130,8 +130,11 @@ func (m *memory) prune(now time.Time, maxAge time.Duration) {
 type breaker struct {
 	fails     int
 	openUntil time.Time
-	trial     bool
+	trial     *trial // the one under way, if any
 }
+
+// trial tells one trial from another. It is not empty, so that each has an address of its own.
+type trial struct{ _ byte }
 
 type breakers struct {
 	mu sync.Mutex
@@ -139,22 +142,32 @@ type breakers struct {
 }
 
 // allow reports whether a request may go to the instance. A request that is allowed while the
-// circuit was open is the trial; its result decides whether the circuit closes.
-func (b *breakers) allow(id ids.DatabaseID, now time.Time, threshold int) bool {
+// circuit was open is the trial; its result decides whether the circuit closes. The caller must
+// call giveBack when it is done: a trial that ended without a result makes room for another.
+func (b *breakers) allow(id ids.DatabaseID, now time.Time, threshold int) (ok bool, giveBack func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	c := b.m[id]
 	if c == nil || c.fails < threshold {
-		return true
+		return true, func() {}
 	}
 
-	if now.Before(c.openUntil) || c.trial {
-		return false
+	if now.Before(c.openUntil) || c.trial != nil {
+		return false, func() {}
 	}
-	c.trial = true
 
-	return true
+	mine := new(trial)
+	c.trial = mine
+
+	return true, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+
+		if c.trial == mine { // not another's, begun since this one had its result
+			c.trial = nil
+		}
+	}
 }
 
 func (b *breakers) record(id ids.DatabaseID, ok bool, now time.Time, threshold int, openFor time.Duration) {
@@ -170,7 +183,7 @@ func (b *breakers) record(id ids.DatabaseID, ok bool, now time.Time, threshold i
 		c = &breaker{}
 		b.m[id] = c
 	}
-	c.trial = false
+	c.trial = nil
 
 	if ok {
 		delete(b.m, id)

@@ -21,7 +21,7 @@ tags:
   - {name: webhooks}
   - {name: status}
   - {name: admin}
-  - {name: data, description: 'Queries and documents. Served by the gateway, which wakes the database: a 503 or 429 with Retry-After is to be sent again'}
+  - {name: data, description: 'Queries and documents. Served by the gateway, which wakes the database: a 503 or 429 with Retry-After is to be sent again. A 502 says the database stopped answering and the request may have taken effect: look before sending it again'}
 paths:
   /databases/{id}/sql:
     parameters: [{$ref: '#/components/parameters/Id'}]

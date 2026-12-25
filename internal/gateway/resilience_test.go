@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"strings"
@@ -9,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/harehare/marquire/client"
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/plan"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -424,4 +427,162 @@ func TestMemoryDoesNotBypassTheAddressList(t *testing.T) {
 	if in, out := send("inside"), send("outside"); in != 200 || out != 403 {
 		t.Fatalf("from memory: inside %d, outside %d", in, out)
 	}
+}
+
+// A trial that is refused after the circuit let it through (here by the monthly allowance) has no
+// result. The next request must be able to try.
+func TestATrialThatIsRefusedMakesRoomForAnother(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	clk := newClock()
+	r.gw.Now, r.gw.BreakerThreshold, r.gw.BreakerOpenFor = clk.Now, 3, 10*time.Second
+	live := r.up.Listener.Addr().String()
+	point := func(addr string) {
+		t.Helper()
+
+		if err := r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: "running", Addr: addr, ObservedGeneration: 1}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlimited, few, many := 0, int64(3), int64(1000)
+	r.limit(plan.Override{MaxQueriesPerMonth: &few, MaxConcurrentQueries: &unlimited, MaxRequestsPerSecond: &unlimited})
+	point(deadAddr(t))
+
+	for range 3 {
+		r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+	}
+	point(live)
+	clk.Add(11 * time.Second)
+
+	if code, body, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 403 || problemCode(t, body) != "quota-exceeded" {
+		t.Fatalf("the trial should be refused: %d %s", code, body)
+	}
+
+	r.limit(plan.Override{MaxQueriesPerMonth: &many, MaxConcurrentQueries: &unlimited, MaxRequestsPerSecond: &unlimited})
+	clk.Add(6 * time.Minute) // the allowance is read again
+
+	if code, body, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 200 {
+		t.Fatalf("the circuit stayed open: %d %s", code, body)
+	}
+}
+
+// waitSeen waits until n requests have reached the database.
+func waitSeen(t *testing.T, r *rig, n int) {
+	t.Helper()
+
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if h, _ := r.seenCopy(); len(h) >= n {
+			return
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("request %d never reached the upstream", n)
+		}
+	}
+}
+
+func TestCallersThatGoAwayDoNotOpenTheCircuit(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	r.gw.BreakerThreshold = 2
+	r.gw.MaxInflightPerDB = 1 // a slot is free again once a request is wholly done
+	hold := make(chan struct{})
+	r.block = hold
+	defer close(hold)
+
+	for i := range 3 {
+		// The slot of the request before is given back shortly after its caller has gone.
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			c, cancel := context.WithCancel(ctx)
+			req, _ := http.NewRequestWithContext(c, http.MethodPost, r.srv.URL+r.path("sql"), strings.NewReader(`{}`))
+			req.Header.Set("Authorization", "Bearer "+r.tok(gen.DbRead))
+
+			answered := make(chan int, 1)
+			go func() {
+				res, err := http.DefaultClient.Do(req)
+				if err != nil {
+					answered <- 0
+					return
+				}
+				res.Body.Close()
+				answered <- res.StatusCode
+			}()
+
+			early := 0
+			select {
+			case early = <-answered:
+			case <-time.After(50 * time.Millisecond):
+				waitSeen(t, r, i+1)
+				cancel()
+				<-answered
+			}
+			cancel()
+
+			if early == 0 {
+				break
+			}
+
+			if early != 429 || time.Now().After(deadline) {
+				t.Fatalf("request %d: %d", i, early)
+			}
+		}
+	}
+
+	r.mu.Lock()
+	r.block = nil
+	r.mu.Unlock()
+
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		code, body, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`)
+		if code == 200 {
+			return
+		}
+
+		if code != 429 || time.Now().After(deadline) {
+			t.Fatalf("after callers went away: %d %s", code, body)
+		}
+	}
+}
+
+// The clients send a 503 again. A statement that may have run must not be answered with one.
+func TestAStatementThatMayHaveRunIsNotSentAgain(t *testing.T) {
+	const insert, read = `INSERT INTO t VALUES (1)`, `SELECT 1`
+
+	for _, tt := range []struct {
+		name, sql string
+		scopes    []gen.Scope
+		status    int
+	}{
+		{"a write", insert, []gen.Scope{gen.DbRead, gen.DbWrite}, 502},
+		{"a write by an administrator", insert, []gen.Scope{gen.DbRead, gen.DbAdmin}, 502},
+		{"a read by a writer", read, []gen.Scope{gen.DbRead, gen.DbWrite}, 503},
+		{"anything with the reader's key", insert, []gen.Scope{gen.DbRead}, 503},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRig(t, "active", "running", "running")
+			r.reply = func(string) (int, string) { panic(http.ErrAbortHandler) } // it ran; the answer is lost
+
+			code, body, hdr := r.post(r.path("sql"), r.tok(tt.scopes...), `{"query":"`+tt.sql+`"}`)
+			if code != tt.status || problemCode(t, body) != "upstream-unavailable" || (hdr.Get("Retry-After") != "") != (code == 503) {
+				t.Fatalf("%d %s %v", code, body, hdr)
+			}
+		})
+	}
+
+	t.Run("through the client", func(t *testing.T) {
+		r := newRig(t, "active", "running", "running")
+		r.reply = func(string) (int, string) { panic(http.ErrAbortHandler) }
+
+		_, err := client.New(r.srv.URL, r.tok(gen.DbRead, gen.DbWrite)).SQL(ctx, string(r.db.ID), insert)
+		if seen, _ := r.seenCopy(); err == nil || len(seen) != 1 {
+			t.Fatalf("reached the database %d times: %v", len(seen), err)
+		}
+	})
+
+	t.Run("a write that was never sent", func(t *testing.T) {
+		r := newRig(t, "active", "running", "running")
+		r.up.Close()
+
+		if code, body, hdr := r.post(r.path("sql"), r.tok(gen.DbRead, gen.DbWrite), `{"query":"`+insert+`"}`); code != 503 || hdr.Get("Retry-After") == "" {
+			t.Fatalf("%d %s", code, body)
+		}
+	})
 }

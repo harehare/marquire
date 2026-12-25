@@ -304,3 +304,13 @@ test("a token that may only write cannot change protection", async () => {
   // It still renames, which is a write like any other.
   assert.equal((await writer.updateDatabase(db.id, { name: "guarded2" })).name, "guarded2");
 });
+
+test("a statement that may have run is not sent again", async () => {
+  let calls = 0;
+  const c = new Marquire({
+    baseUrl: "http://fake.test", token: "t",
+    fetch: async () => { calls++; return new Response(JSON.stringify({ title: "Bad Gateway" }), { status: 502 }); },
+  });
+  await assert.rejects(c.sql("d", "INSERT INTO t VALUES (1)"), (e: unknown) => e instanceof MarquireError && e.status === 502);
+  assert.equal(calls, 1);
+});

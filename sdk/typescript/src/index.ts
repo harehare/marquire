@@ -747,6 +747,7 @@ export class Marquire {
     await this.data("DELETE", `/v1/databases/${dbId}/documents?path=${encodeURIComponent(path)}`);
   }
 
+  // A 502 is not sent again: the database stopped answering, and the request may have taken effect.
   private async data<T>(method: string, path: string, body?: unknown): Promise<T> {
     for (let i = 0; ; i++) {
       try {

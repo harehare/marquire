@@ -101,7 +101,8 @@ class Marquire:
         return (json.loads(raw) if raw else None), out_headers
 
     def _data(self, method: str, path: str, body: Any = None) -> Any:
-        """A request on the data path. A database that is starting answers 503, and a busy service 429, with a hint: wait and ask again."""
+        """A request on the data path. A database that is starting answers 503, and a busy service 429, with a hint: wait and ask again.
+        A 502 is not sent again: the request may have taken effect."""
         for attempt in range(6):
             try:
                 return self._request(method, path, body)[0]

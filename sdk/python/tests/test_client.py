@@ -145,6 +145,12 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(self.c.sql("d", "SELECT 1"), {"rows": []})
         self.assertEqual(len(Fake.calls), 2)
 
+    def test_a_statement_that_may_have_run_is_not_sent_again(self):
+        Fake.script = {("POST", "/v1/databases/d/sql"): [(502, {"title": "Bad Gateway", "type": "urn:marquire:problem:upstream-unavailable"}, {})]}
+        with self.assertRaises(MarquireError) as cm:
+            self.c.sql("d", "INSERT INTO t VALUES (1)")
+        self.assertEqual((cm.exception.status, len(Fake.calls)), (502, 1))
+
     def test_problems_carry_their_code(self):
         Fake.script = {("POST", "/v1/databases/d/sql"): [(403, {"title": "Quota Exceeded", "detail": "full", "type": "urn:marquire:problem:quota-exceeded"}, {})]}
         with self.assertRaises(MarquireError) as cm:

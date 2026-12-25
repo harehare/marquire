@@ -13,11 +13,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/harehare/marquire/internal/api/gen"
@@ -178,6 +180,7 @@ func (g *Gateway) init() {
 				TLSClientConfig: g.UpstreamTLS.Clone(), TLSHandshakeTimeout: 5 * time.Second},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				// The instance vanished between lookup and proxy (it was stopped, or it crashed).
+				// The clients send a 503 again, so it is only for what may run twice (see proxyTo).
 				g.Log.WarnContext(r.Context(), "gateway: upstream error", "error", err)
 				g.Auth.Problem(w, r, http.StatusServiceUnavailable, problem.UpstreamUnavailable, "Service Unavailable", "the database is not reachable right now; retry", time.Second)
 			},
@@ -289,6 +292,8 @@ type target struct {
 	// logSearches keeps what is searched for (see recordSearch).
 	logSearches bool
 	semantic    bool
+	// reader says key is the reader's, with which nothing can be changed.
+	reader bool
 }
 
 // serve runs one request through the checks, in the order that matters, and forwards it.
@@ -446,7 +451,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 
 	t.logSearches, t.semantic = db.Config.LogsSearches(), db.Config.Semantic()
 
-	if !g.breakers.allow(id, g.Now(), g.BreakerThreshold) {
+	allowed, giveBack := g.breakers.allow(id, g.Now(), g.BreakerThreshold)
+	// The request may still be refused below, or end with a panic (a caller that went away while the
+	// answer was relayed). It then says nothing of the instance, and the next one is the trial.
+	defer giveBack()
+
+	if !allowed {
 		refuse(&refusal{"circuit_open", http.StatusServiceUnavailable, problem.CircuitOpen, "Service Unavailable", "the database is not accepting connections; retry shortly", g.BreakerOpenFor})
 		return
 	}
@@ -485,6 +495,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	switch {
 	case !g.forward(w, r, rt, caller.OrgID, t):
 		result = "upstream_unavailable"
+		if r.Context().Err() != nil {
+			result = "canceled"
+		}
 	case staleCaller || staleDB:
 		result = "ok_stale"
 	}
@@ -597,15 +610,17 @@ func (g *Gateway) route(r *http.Request, caller Caller, id ids.DatabaseID) (targ
 	// The key is the narrowest one the caller's scopes need: the instance itself refuses
 	// whatever that key may not do, whatever the request says. Only db:admin gets the full key,
 	// which is the one that may change schema.
+	reader := false
+
 	switch {
 	case caller.Can(gen.DbAdmin):
 	case caller.Can(gen.DbWrite):
 		key = datakey.Derive(key, datakey.Writer)
 	default:
-		key = datakey.Derive(key, datakey.Reader)
+		key, reader = datakey.Derive(key, datakey.Reader), true
 	}
 
-	return target{id: id, addr: in.Addr, key: key, cold: cold}, nil
+	return target{id: id, addr: in.Addr, key: key, cold: cold, reader: reader}, nil
 }
 
 // forward sends an admitted request to its instance and records the usage. It returns false if
@@ -624,9 +639,14 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgI
 
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 
+	// repeatable: running the request a second time changes nothing more. Documents are put and
+	// deleted by path, so only SQL can be otherwise.
+	repeatable := rt.path != "/sql" || t.reader
+
 	// A statement is read for the insights before it is relayed, and noted when it has run.
 	if rt.handle == nil && rt.path == "/sql" {
 		if sql := readStatement(r); sql != "" {
+			repeatable = repeatable || isRead(sql)
 			began := time.Now()
 			defer func() {
 				g.recordInsight(r.Context(), orgID, t.id, sql, time.Since(began), failed || sw.status >= 400, sw.bytes)
@@ -652,12 +672,16 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgI
 			g.mem.forget(t.id)
 		}
 	} else {
-		g.proxyTo(rt, t, func() {
+		g.proxyTo(rt, t, repeatable, func() {
 			failed = true
 			g.mem.forget(t.id) // the instance may have moved; look it up again
 		}).ServeHTTP(w, r)
 	}
-	g.breakers.record(t.id, !failed, g.Now(), g.BreakerThreshold, g.BreakerOpenFor)
+
+	// A caller that went away ends the request the same way a dead instance does.
+	if !failed || r.Context().Err() == nil {
+		g.breakers.record(t.id, !failed, g.Now(), g.BreakerThreshold, g.BreakerOpenFor)
+	}
 
 	return !failed
 }
@@ -673,11 +697,17 @@ func upstreamURL(addr, path string) *url.URL {
 }
 
 // proxyTo relays a request to the instance, replacing the caller's identity with the platform's key.
-func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseProxy {
+// If the instance fails, a request that is repeatable, or never got a connection, is answered 503,
+// which clients send again. Any other may have run, and is answered 502, which they do not.
+func (g *Gateway) proxyTo(rt route, t target, repeatable bool, onError func()) http.Handler {
 	upstream := upstreamURL(t.addr, rt.path)
 	began := time.Now()
 
-	return &httputil.ReverseProxy{
+	var connected atomic.Bool
+
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+
+	proxy := &httputil.ReverseProxy{
 		Transport: g.proxy.Transport,
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Set("Server-Timing", serverTiming(time.Since(began)))
@@ -690,6 +720,13 @@ func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseP
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			onError()
+
+			if connected.Load() && !repeatable {
+				g.Log.WarnContext(r.Context(), "gateway: upstream error after the statement was sent", "error", err)
+				g.problem(w, r, http.StatusBadGateway, problem.UpstreamUnavailable, "Bad Gateway", "the database stopped answering; whether the statement took effect is not known")
+
+				return
+			}
 			g.proxy.ErrorHandler(w, r, err)
 		},
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -709,6 +746,10 @@ func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseP
 			telemetry.Inject(pr.In.Context(), pr.Out.Header)
 		},
 	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxy.ServeHTTP(w, r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
+	})
 }
 
 // begin admits a request unless the database or the gateway is at its limit.

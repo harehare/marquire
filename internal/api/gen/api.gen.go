@@ -16202,7 +16202,8 @@ var swaggerSpec = []string{
 	"/6fHS92/xc3Xk2vqZnu1Lt7t0CgQg67JhdVtUktpD0MRqlxn3Yfn/0wMdluJu3cYs/v5TAnTpRkiDXAA",
 	"NN11rrU2MX/vfSe4EQbugEBb2KqgrQUZVZuqd9Y7uXmASo1v7/cIrBTa/VTE35CRk7+nI57+6cVt8ks0",
 	"dKeNoMKd/DA2XLnWK41HLPnRI+K1mmpQrJNfY4xAOhCvGTe/EDzkqinxHyQAfK46ZehYuB4an58PyzLm",
-	"Tsz5IuQIzDHPOQWWP2OcPTl9xLSBMu7EsW+FM4tjSh2QwRZhhXJxTZPpw/nz/w0A",
+	"Tsz5IuQIzDHPOQWWP2OcPTl9xLSBMu7EsW+FM4tjSh2QwRZhhXK0pnC9e3L6kFm+aLcV0QfpFKcLbpmi",
+	"3CAqBWY3OA4uW0rgPmMVBEUOxEgb7IggylxkoYTacNz9fwMA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

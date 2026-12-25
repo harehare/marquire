@@ -62,7 +62,8 @@ func (c *Client) Wait(ctx context.Context, opID string) error {
 }
 
 // retryable says whether a data request can be sent again after a wait: the database is starting
-// (503), or the service had no room for it (429). Neither ran it.
+// (503), or the service had no room for it (429). Neither ran it, or it is one that may run twice. A
+// statement that may have run when the database stopped answering is a 502, which is not retried.
 func retryable(status int) bool {
 	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
 }

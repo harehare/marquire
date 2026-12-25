@@ -21,7 +21,7 @@ Limits apply per organization.
 
 Going over returns `403 quota-exceeded`. Where a plan allows an overage (`query_overage_percent`), queries are refused only after the monthly limit plus that percent. Those past the limit carry `X-Marquire-Over-Limit: true`, and the emails at 80% and 100% still come. Owners and admins get an email at 80% and 100% of the monthly query limit. A platform operator changes an organization's plan, or sets limits for it alone. A service can define other plans.
 
-Past the requests in flight or the requests a second, the answer is `429 too-many-requests` with `Retry-After`; the request did not run, so send it again. The SDKs do. A database can set a shorter time for itself with `config.timeout_s`, not a longer one.
+Past the requests in flight or the requests a second, the answer is `429 too-many-requests` with `Retry-After`; the request did not run, so send it again. The SDKs do. They do the same with a `503`, but not with a `502`: the database stopped answering after a statement that may change something was sent, so it may have taken effect. Look before you send it again. A database can set a shorter time for itself with `config.timeout_s`, not a longer one.
 
 No file of a database may grow past twice the storage limit (at least 256 MiB): a write beyond that fails at once, without waiting for the next measurement. A database that has reached that size can be read, but no statement can change it, not even one that removes rows; compact it (`marquire db compact`, needs `db:admin`), which is allowed although the organization is over its storage limit. While the host of a database is short of disk, it takes no writes (document writes and imports answer `503`, and SQL runs read-only with `X-Marquire-Storage-Full: true`).
 
