@@ -146,8 +146,8 @@ func (s *Server) tools() []tool {
 	ts := []tool{
 		{"list_databases", "List the databases you can use.", map[string]any{"type": "object", "properties": map[string]any{}}},
 		{"list_documents", "List documents (path, title, tags), optionally under a path prefix.", obj(nil, on(map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")}))},
-		{"search", "Full-text search over document blocks. Returns matching blocks with their document path, best match first.", obj([]string{"query"}, on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")}))},
-		{"read_document", "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md")}))},
+		{"search", "Full-text search over document blocks. Returns matching blocks with their document path and section, best match first. To read around a match, pass both to read_document.", obj([]string{"query"}, on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")}))},
+		{"read_document", "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md"), "section": str("Read only this section and those below it: the section of a search result, e.g. deploy/rollback. Default: the whole document")}))},
 		{"list_branches", "List the branches of a database: copies to try changes on, which expire.", obj(nil, map[string]any{})},
 		{"diff_branch", "Say which documents a branch adds, removes and changes compared with its database. With path, show what changed in that document.", obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id"), "path": str("Show this document's changes, line by line")})},
 	}
@@ -221,9 +221,9 @@ func asJSON(v any) (string, error) {
 
 func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	var a struct {
-		Database, Prefix, After, Query, Path, Content, Branch, Name string
-		Limit                                                       int
-		TTLHours                                                    int `json:"ttl_hours"`
+		Database, Prefix, After, Query, Path, Section, Content, Branch, Name string
+		Limit                                                                int
+		TTLHours                                                             int `json:"ttl_hours"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -343,6 +343,19 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 
 		return asJSON(h)
 	case "read_document":
+		if a.Section != "" {
+			t, found, err := s.c.ReadSection(ctx, id, a.Path, a.Section)
+			if err != nil {
+				return "", err
+			}
+
+			if !found {
+				return "", fmt.Errorf("no section %q in a document at %q: use the section of a search result, or leave it out to read the whole document", a.Section, a.Path)
+			}
+
+			return t, nil
+		}
+
 		t, found, err := s.c.ReadDocument(ctx, id, a.Path)
 		if err != nil {
 			return "", err

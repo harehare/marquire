@@ -21,7 +21,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `upload [-prune] <db> <dir\|file>...` | Upload Markdown files. `-prune` then deletes the documents the directories no longer hold |
 | `import <db> <archive>` | Import a `.zip` or `.tar.gz` of Markdown |
 | `docs <db> [prefix]` | List documents |
-| `search <db> "words"` | Full-text search, best match first |
+| `search <db> "words"` | Full-text search, best match first. A match is shown as `path#section`, the section being the headings above it |
 | `rm-doc <db> <path>` | Delete a document |
 | `token ls \| create \| rm` | [API tokens](../guides/tokens.md) |
 | `ci ls \| add <owner/repo> -db a \| rm <id> \| token` | [Let GitHub Actions workflows in without a stored secret](../guides/tokens.md#github-actions-without-a-stored-secret) |

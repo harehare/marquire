@@ -528,7 +528,12 @@ func searchCmd(args []string) error {
 		if r := []rune(text); len(r) > 100 {
 			text = string(r[:100]) + "…"
 		}
-		printf("%s  [%s]  %s\n", h.Path, h.BlockType, text)
+
+		where := h.Path
+		if h.Section != "" {
+			where += "#" + h.Section
+		}
+		printf("%s  [%s]  %s\n", where, h.BlockType, text)
 	}
 
 	if len(hits) == 0 {

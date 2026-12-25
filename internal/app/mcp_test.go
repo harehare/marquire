@@ -92,6 +92,7 @@ func TestMCPServer(t *testing.T) {
 	if _, err := c.ImportFiles(ctx, filepath.Base(fmt.Sprint(op["resource"])), []client.File{
 		{Path: "a/one.md", Content: []byte("# One\n\nThe zebra crossing.\n\n- a\n- b\n\n```sh\nls\n```\n")},
 		{Path: "b/two.md", Content: []byte("# Two\n\nNothing here.\n")},
+		{Path: "c/long.md", Content: []byte("Preface.\n\n# 配備\n\nintro\n\n## Steps\n\nfirst\n\n## Steps\n\n```sh\n# 配備\n## Steps\n```\n\n### Undo\n\n| do | then |\n| --- | --- |\n| restore the okapi | wait |\n\n## After\n\nrest\n")},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +131,34 @@ func TestMCPServer(t *testing.T) {
 
 	if txt, isErr := p.tool("read_document", map[string]any{"database": "notes", "path": "a/one.md"}); isErr || txt != "# One\n\nThe zebra crossing.\n\n- a\n- b\n\n```sh\nls\n```\n" {
 		t.Fatalf("%s %v", txt, isErr)
+	}
+
+	// A match says which section it is in, and that section can be read alone.
+	for query, section := range map[string]string{"okapi": "配備/steps-2/undo", "Preface": ""} {
+		txt, isErr := p.tool("search", map[string]any{"database": "notes", "query": query})
+
+		var hits []client.SearchHit
+		if err := json.Unmarshal([]byte(txt), &hits); isErr || err != nil || len(hits) != 1 || hits[0].Section != section {
+			t.Fatalf("search %s: %s %v", query, txt, err)
+		}
+	}
+
+	for section, want := range map[string]string{
+		"配備/steps":        "## Steps\n\nfirst\n",
+		"配備/steps-2":      "## Steps\n\n```sh\n# 配備\n## Steps\n```\n\n### Undo\n\n| do | then |\n| --- | --- |\n| restore the okapi | wait |\n",
+		"配備/steps-2/undo": "### Undo\n\n| do | then |\n| --- | --- |\n| restore the okapi | wait |\n",
+		"配備/after":        "## After\n\nrest\n",
+	} {
+		if txt, isErr := p.tool("read_document", map[string]any{"database": "notes", "path": "c/long.md", "section": section}); isErr || txt != want {
+			t.Errorf("section %s: %q %v, want %q", section, txt, isErr, want)
+		}
+	}
+
+	for _, args := range []map[string]any{{"path": "c/long.md", "section": "nope"}, {"path": "nope.md", "section": "配備"}} {
+		args["database"] = "notes"
+		if txt, isErr := p.tool("read_document", args); !isErr || !strings.Contains(txt, "no section") {
+			t.Errorf("%v: %q %v", args, txt, isErr)
+		}
 	}
 
 	if _, isErr := p.tool("read_document", map[string]any{"database": "notes", "path": "nope.md"}); !isErr {

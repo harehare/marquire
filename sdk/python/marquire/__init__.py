@@ -333,11 +333,13 @@ class Marquire:
         return self.sql(db_id, q + f" ORDER BY path LIMIT {_clamp(limit)}")
 
     def search(self, db_id: str, query: str, *, limit: int = 20) -> list[dict]:
-        """Blocks that match a full-text query, best match first: {"path", "block_type", "content"}. A
-        block that holds the query as it is written matches too, which finds the words inside a run of
-        Japanese or Chinese. At most 1000."""
+        """Blocks that match a full-text query, best match first: {"path", "section", "block_type",
+        "content"}. section is where in the document the block is: the slugs of the headings above it,
+        such as "deploy/rollback", or empty above the first heading. A block that holds the query as it
+        is written matches too, which finds the words inside a run of Japanese or Chinese. At most 1000."""
         words, like = _quote(query), _quote("%" + _like_escape(query) + "%")
-        return self.sql(db_id, "SELECT d.path AS path, b.block_type AS block_type, b.content AS content "
+        return self.sql(db_id, "SELECT d.path AS path, split_part(b.anchor, '::', 1) AS section, "
+                        "b.block_type AS block_type, b.content AS content "
                         "FROM blocks b JOIN documents d ON d.id = b.document_id "
                         f"WHERE match(b.content, {words}) OR b.content LIKE {like} ESCAPE '\\' "
                         f"ORDER BY bm25(b.content, {words}) DESC, d.path, b.pre LIMIT {_clamp(limit)}")

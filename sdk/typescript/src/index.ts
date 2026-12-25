@@ -116,8 +116,11 @@ export interface BatchAnswer {
 }
 
 export interface DocumentInfo { path: string; title: string | null; tags: string | null }
-/** A block that matched a full-text search. */
-export interface SearchHit { path: string; block_type: string; content: string }
+/**
+ * A block that matched a full-text search. `section` is where in the document it is: the slugs of the
+ * headings above it, such as "deploy/rollback", or empty above the first heading.
+ */
+export interface SearchHit { path: string; section: string; block_type: string; content: string }
 
 /** One entry of an organization's audit log. */
 export interface AuditEvent { seq: number; time: string; actor: string; action: string; target: string; detail: string }
@@ -666,7 +669,7 @@ export class Marquire {
     const n = Math.min(Math.max(Math.trunc(limit), 1), 1000);
     const words = sqlString(query);
     return this.sql<SearchHit[]>(dbId,
-      `SELECT d.path AS path, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${words}) OR b.content LIKE ${likeContains(query)} ESCAPE '\\' ORDER BY bm25(b.content, ${words}) DESC, d.path, b.pre LIMIT ${n}`);
+      `SELECT d.path AS path, split_part(b.anchor, '::', 1) AS section, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${words}) OR b.content LIKE ${likeContains(query)} ESCAPE '\\' ORDER BY bm25(b.content, ${words}) DESC, d.path, b.pre LIMIT ${n}`);
   }
 
   /**

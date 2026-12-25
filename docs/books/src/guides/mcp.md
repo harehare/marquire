@@ -63,8 +63,8 @@ Another client needs the same two things: the URL and the `Authorization` header
 | --- | --- | --- |
 | `list_databases` | The databases the token can use | always |
 | `list_documents` | Paths, titles and tags, optionally under a prefix | always |
-| `search` | Full-text search over the blocks of documents, best match first | always |
-| `read_document` | One document, as Markdown rebuilt from its blocks. Inline markup such as emphasis and links is lost | always |
+| `search` | Full-text search over the blocks of documents, best match first. Each match says its `section`: the headings above it, such as `deploy/rollback` | always |
+| `read_document` | One document, as Markdown rebuilt from its blocks. Inline markup such as emphasis and links is lost. With `section`, as a search gives it, only that section and those below it | always |
 | `put_document` | Create or replace a Markdown document | `write=true` |
 | `delete_document` | Delete a document | `write=true` |
 | `query_sql` | Run SQL (`mq()` is available) | `write=true` |

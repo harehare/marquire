@@ -219,7 +219,10 @@ func (c *Client) ListDocuments(ctx context.Context, dbID, prefix, after string, 
 
 // SearchHit is a block that matched a full-text search.
 type SearchHit struct {
-	Path      string `json:"path"`
+	Path string `json:"path"`
+	// Section is where in the document the block is: the slugs of the headings above it, such as
+	// "deploy/rollback", which ReadSection takes. It is empty above the first heading.
+	Section   string `json:"section"`
 	BlockType string `json:"block_type"`
 	Content   string `json:"content"`
 }
@@ -235,7 +238,7 @@ func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]S
 
 	words := sqlString(query)
 
-	raw, err := c.SQL(ctx, dbID, "SELECT d.path AS path, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, "+words+") OR b.content LIKE "+likeContains(query)+` ESCAPE '\' ORDER BY bm25(b.content, `+words+") DESC, d.path, b.pre LIMIT "+strconv.Itoa(limit))
+	raw, err := c.SQL(ctx, dbID, "SELECT d.path AS path, split_part(b.anchor, '::', 1) AS section, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, "+words+") OR b.content LIKE "+likeContains(query)+` ESCAPE '\' ORDER BY bm25(b.content, `+words+") DESC, d.path, b.pre LIMIT "+strconv.Itoa(limit))
 	if err != nil {
 		return nil, err
 	}
@@ -248,20 +251,33 @@ func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]S
 // such as emphasis and links is not stored, so it is not restored. found is false if the path
 // does not exist.
 func (c *Client) ReadDocument(ctx context.Context, dbID, path string) (text string, found bool, err error) {
+	id, found, err := c.documentID(ctx, dbID, path)
+	if err != nil || !found {
+		return "", false, err
+	}
+
+	return c.exportMarkdown(ctx, dbID, id, path)
+}
+
+func (c *Client) documentID(ctx context.Context, dbID, path string) (id int64, found bool, err error) {
 	raw, err := c.SQL(ctx, dbID, "SELECT id FROM documents WHERE path = "+sqlString(path))
 	if err != nil {
-		return "", false, err
+		return 0, false, err
 	}
 
 	var docs []struct {
 		ID int64 `json:"id"`
 	}
 	if err := json.Unmarshal(raw, &docs); err != nil || len(docs) == 0 {
-		return "", false, err
+		return 0, false, err
 	}
 
-	// export_markdown takes one id; the path check covers a change since the lookup.
-	raw, err = c.SQL(ctx, dbID, "SELECT markdown FROM export_markdown("+strconv.FormatInt(docs[0].ID, 10)+") WHERE path = "+sqlString(path))
+	return docs[0].ID, true, nil
+}
+
+// exportMarkdown rebuilds the document id. The path check covers a change since the id was looked up.
+func (c *Client) exportMarkdown(ctx context.Context, dbID string, id int64, path string) (text string, found bool, err error) {
+	raw, err := c.SQL(ctx, dbID, "SELECT markdown FROM export_markdown("+strconv.FormatInt(id, 10)+") WHERE path = "+sqlString(path))
 	if err != nil {
 		return "", false, err
 	}
