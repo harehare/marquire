@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./client";
-import { selectFrom, selectRows } from "./query";
+import { toBlock, type Block } from "../lib/document";
+import { selectFrom, selectObjects, selectRows } from "./query";
 import type { ImportResult } from "./types";
 
 export const MAX_DOC_BYTES = 900 * 1024; // the gateway refuses a request body over 1 MiB, JSON escaping included
@@ -48,9 +49,14 @@ export function useBlockCounts(id: string, enabled: boolean) {
 
 const sqlText = (v: string) => "'" + v.replace(/'/g, "''") + "'";
 
-// The blocks of one document, in reading order: (block_type, content, depth, lang).
-export const documentBlocks = (id: string, path: string) =>
-  selectRows(id, `SELECT b.block_type, b.content, b.depth, b.lang FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.path = ${sqlText(path)} ORDER BY b.pre`);
+// The blocks of one document, in reading order.
+export const documentBlocks = async (id: string, path: string): Promise<Block[]> =>
+  (await selectObjects(id, `SELECT b.pre, b.block_type, b.content, b.depth, b.lang, b.properties FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.path = ${sqlText(path)} ORDER BY b.pre`)).map(toBlock);
+
+// The documents that link to this one. An mq-db without the links table has none to tell.
+export const backlinks = (id: string, path: string): Promise<string[]> =>
+  selectRows(id, `SELECT DISTINCT d.path AS path FROM links l JOIN documents d ON d.id = l.document_id JOIN documents t ON t.id = l.target_document_id WHERE t.path = ${sqlText(path)} AND d.path <> ${sqlText(path)} ORDER BY path LIMIT 50`)
+    .then((rows) => rows.map((r) => String(r[0])), () => []);
 
 export const MAX_HITS = 50;
 

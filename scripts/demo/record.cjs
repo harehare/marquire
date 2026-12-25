@@ -86,9 +86,7 @@ async function tour(page) {
   await click(page.getByRole("tab", { name: "Documents" }));
   await wait(1200);
   await click(page.getByRole("button", { name: "reference/api.md", exact: true }));
-  await wait(2500);
-  await click(page.getByRole("button", { name: "Close" }));
-  await wait(800);
+  await wait(3300);
 }
 
 async function main() {

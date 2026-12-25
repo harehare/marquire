@@ -47,7 +47,7 @@ Implementation notes: React builds the DOM from text nodes only (no `dangerously
 - Width: the screen takes the whole window. Settings, Connect and Backups stop at 960px.
 - Secondary buttons are neutral; orange is for the primary action and the current position.
 - Database page: a summary (ID, size, documents, version) above its tabs: Overview (what the documents hold: block kinds, code languages, tags, largest documents), Search, Query, Documents, Insights, Branches, Backups, Connect, Settings. On a narrow screen the bar scrolls. The open tab is in the address (`#documents`). The per-day chart is on Usage.
-- Documents: a filterable list; a path opens a preview built from the stored blocks. mq-db does not keep the source Markdown, so the preview is not the file and there is no editor.
+- Documents: a filterable folder tree beside the open document (one of them at a time below 900px), whose path is in the address. The document is laid out from the stored blocks (`lib/document.ts`), at most 76 characters wide. mq-db does not keep the source Markdown, so there is no editor.
 - Settings are rows (`Setting` in `components/ui.tsx`): the name and what it does on the left, the control on the right. Several rows share a card.
 - What an action led to shows as a toast at the foot of the screen, so it is seen however far down the button was. Success goes away by itself; an error stays until dismissed.
 - Go to… (⌘K, Ctrl+K) jumps to a database, a section or a screen.

@@ -175,6 +175,31 @@ describe("console", () => {
 
   const row = { path: "a.md", title: "A", tags: "[]", block_count: 3, code_languages: "[]", block_type: "heading", lang: null, n: 3 };
 
+  it("reads a document beside its folders, and follows a link to another", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ "GET /v1/databases/d1": dbs.items[0] });
+    const list = ["guides/start.md", "reference/api.md"].map((path) => ({ ...row, path, tags: '["ops"]' }));
+    const blocks = (path: string) => path === "guides/start.md"
+      ? [{ pre: 1, block_type: "paragraph", content: "See the API or the moon.", depth: 0, lang: null, properties: { links: [["link", "../reference/api.md", "the API", ""], ["link", "moon.md", "the moon", ""]] } }]
+      : [{ pre: 1, block_type: "heading", content: "Errors", depth: 1, lang: null, properties: '{"slug":"errors"}' }];
+    const other = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (!String(url).endsWith("/sql")) return other(url, init);
+      const { query } = JSON.parse(String(init?.body)) as { query: string };
+      const path = /d\.path = '([^']*)'/.exec(query)?.[1];
+      return new Response(JSON.stringify(query.includes("FROM links") ? [] : path ? blocks(path) : list));
+    });
+    mount("/databases/d1#documents");
+    await userEvent.click(await screen.findByRole("button", { name: "guides/start.md" }));
+    expect(await screen.findByText("the moon")).toHaveAttribute("title", "moon.md is not in this database");
+    await userEvent.click(screen.getByRole("button", { name: "the API" }));
+    expect(await screen.findByRole("heading", { name: "Errors" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "reference/api.md" })).toHaveAttribute("aria-current", "true");
+    await userEvent.type(screen.getByLabelText("filter documents"), "start");
+    expect(screen.queryByRole("button", { name: "reference/api.md" })).toBeNull();
+    expect(screen.getByText("1 of 2 documents")).toBeInTheDocument();
+  });
+
   it("does not call a database empty before its size was measured", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     const unmeasured = { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 0, queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }] };

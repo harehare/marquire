@@ -36,7 +36,7 @@ export function SearchPanel({ d }: { d: Database }) {
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
   const [markdown, setMarkdown] = useState(false);
-  const [previewing, setPreviewing] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState<Hit | null>(null);
   const hits = useQuery({ queryKey: ["sql", d.id, "find", query], queryFn: () => findBlocks(d.id, query), enabled: !off && !!query, staleTime: Infinity });
 
   const search = (e: FormEvent) => {
@@ -70,7 +70,7 @@ export function SearchPanel({ d }: { d: Database }) {
                 <ul className="plain hits">
                   {hits.data.map((h, i) => (
                     <li key={i}>
-                      <div className="hit-where"><button className="link" type="button" onClick={() => setPreviewing(h.path)}>{h.path}</button>{h.section && <span className="muted">{h.section}</span>}<span className="badge chip">{h.block_type}</span></div>
+                      <div className="hit-where"><button className="link" type="button" onClick={() => setPreviewing(h)}>{h.path}</button>{h.section && <span className="muted">{h.section}</span>}<span className="badge chip">{h.block_type}</span></div>
                       <div>{snippet(h.content, query).map((s, j) => s.hit ? <mark key={j}>{s.text}</mark> : <span key={j}>{s.text}</span>)}</div>
                     </li>
                   ))}
@@ -80,7 +80,7 @@ export function SearchPanel({ d }: { d: Database }) {
           ) : <div className="empty">Nothing matches.</div>
         )}
       </div>
-      {previewing && <PreviewDialog id={d.id} path={previewing} onClose={() => setPreviewing(null)} />}
+      {previewing && <PreviewDialog id={d.id} path={previewing.path} at={{ pre: previewing.pre }} onClose={() => setPreviewing(null)} />}
     </div>
   );
 }

@@ -14,7 +14,7 @@ The first screen shows totals for the organization, a card for each database, qu
 | Query | A SQL editor with completion and highlighting, and sortable results |
 | Search | Full-text search of what the documents say, best match first. Turn on **Markdown** to read the matches as one text, grouped by document, and copy or download it |
 | Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. Also what people search for, if you choose to keep it. [More](insights.md) |
-| Documents | Upload, filter by path, title or `#tag`, preview and delete |
+| Documents | Folders on the left, the open document on the right. Filter by path, title or `#tag`, add, replace and delete |
 | Connect | Commands and code for this database |
 | Branches | The branches of this database, and a form to make one (it deletes itself). On a branch that shares its source's pages: review, **Merge** and **Reset** |
 | Backups | The schedule, back up now, restore into a new database, download |
@@ -22,7 +22,11 @@ The first screen shows totals for the organization, a card for each database, qu
 
 Usage comes from a reading the host takes about once a minute while the database runs, and is kept for 7 days (`GET /v1/databases/{id}/metrics`). Looking at it does not wake the database or count as a query. Memory and CPU need cgroups on the host (see `MARQUIRE_CGROUP`); without them only the size of the store is shown.
 
-The preview shows the blocks mq-db parsed, as plain text. mq-db does not keep the Markdown source, so keep your own copy of the files.
+## Reading documents
+
+An open document has its own address (`?doc=guides/start.md#documents`), so it can be bookmarked or sent to a colleague. Links to other documents in the database open here, a link to one that is not there has a dashed underline, and **Linked from** lists the documents that link to this one (with an mq-db that has the `links` table). A match in Search opens the document at that place.
+
+The document is put together from the blocks mq-db parsed: headings, lists, tables, code, links and front matter. Bold and italic are not kept, and images show as their description. mq-db does not keep the Markdown source, so keep your own copy of the files.
 
 ## Getting around
 
@@ -30,7 +34,7 @@ The preview shows the blocks mq-db parsed, as plain text. mq-db does not keep th
 
 ## What counts as a query
 
-The console reads your data through the same gateway as the API, so its requests count against the monthly [limit](../reference/limits.md): opening the overview or the document list, previewing a document and each upload.
+The console reads your data through the same gateway as the API, so its requests count against the monthly [limit](../reference/limits.md): opening the overview or the document list, opening a document (two: its text, and what links to it) and each upload.
 
 ## Settings
 
