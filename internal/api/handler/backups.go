@@ -12,8 +12,8 @@ import (
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/ids"
-	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/plan"
+	"github.com/harehare/marquire/internal/problem"
 	"github.com/harehare/marquire/internal/store"
 )
 
