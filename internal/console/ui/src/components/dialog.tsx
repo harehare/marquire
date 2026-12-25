@@ -8,9 +8,12 @@ export function Modal({ onClose, children, wide, label, labelledBy, initialFocus
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dlg = ref.current;
+    // A dialog that is removed, not closed, drops the focus: give it back to what opened it.
+    const from = document.activeElement as HTMLElement | null;
 
     if (dlg && !dlg.open) dlg.showModal();
     initialFocus?.current?.focus();
+    return () => { dlg?.close?.(); from?.focus(); };
   }, [initialFocus]);
   return (
     <dialog ref={ref} className={"ask" + (wide ? " wide" : "")} aria-label={label} aria-labelledby={labelledBy}

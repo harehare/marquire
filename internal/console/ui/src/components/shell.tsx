@@ -169,7 +169,7 @@ function AccountMenu({ me }: { me: Me }) {
   const { logout } = useSession();
   const [theme, setTheme] = useState(savedTheme);
   return (
-    <Menu button={<><span className="avatar" aria-hidden="true">{(me.user.email[0] || "?").toUpperCase()}</span><span className="who">{me.user.email}</span></>}>
+    <Menu label={`Account: ${me.user.email}`} button={<><span className="avatar" aria-hidden="true">{(me.user.email[0] || "?").toUpperCase()}</span><span className="who">{me.user.email}</span></>}>
       <div className="menu-head"><div className="mono">{me.user.email}</div><div className="muted">{me.org.name} · {me.org.plan}</div></div>
       <OrgLinks me={me} className="narrow-only" />
       <a className="menu-item narrow-only" role="menuitem" href="/api">API reference</a>

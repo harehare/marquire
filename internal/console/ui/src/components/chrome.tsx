@@ -29,5 +29,5 @@ export const Brand = ({ children = "Marquire" }: { children?: ReactNode }) => (
 
 // The frame of the screens people see before they sign in.
 export function AuthFrame({ children, wide, brand }: { children: ReactNode; wide?: boolean; brand?: string }) {
-  return <div className={wide ? "auth wide" : "auth"}><Brand>{brand}</Brand><Flash />{children}</div>;
+  return <main className={wide ? "auth wide" : "auth"}><h1 className="auth-title"><Brand>{brand}</Brand></h1><Flash />{children}</main>;
 }

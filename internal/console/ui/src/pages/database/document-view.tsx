@@ -35,7 +35,7 @@ export function DocumentView({ id, path, at, onOpen, onTag, actions }: {
     <article aria-label={path}>
       <header className="doc-head">
         <div>
-          <h3 className="mono">{path}</h3>
+          <h2 className="sub mono">{path}</h2>
           <div className="muted doc-facts">
             {doc?.tags.map((t) => onTag ? <button key={t} className="badge chip" type="button" aria-label={"filter by " + t} onClick={() => onTag(t)}>{t}</button> : <span key={t} className="badge chip">{t}</span>)}
             {blocks.data && <span>{blocks.data.length} blocks</span>}
@@ -58,7 +58,7 @@ export function DocumentView({ id, path, at, onOpen, onTag, actions }: {
       </div>
       {from.length > 0 && (
         <footer className="doc-links">
-          <h4>Linked from</h4>
+          <h3>Linked from</h3>
           <ul className="plain">{from.map((p) => <li key={p}><button className="link mono" type="button" onClick={() => onOpen(p)}>{p}</button></li>)}</ul>
         </footer>
       )}

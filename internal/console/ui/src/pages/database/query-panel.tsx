@@ -113,7 +113,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
           <SavedQueries id={d.id} active={active} off={off} current={openId ?? undefined} onOpen={openSaved} onLoad={loadText} />
           {history.length > 0 && (
             <div>
-              <div className="side-top"><h3>History</h3><button className="link" type="button" onClick={() => { mem.set(hk, []); setHistory([]); }}>Clear</button></div>
+              <div className="side-top"><h2 className="sub">History</h2><button className="link" type="button" onClick={() => { mem.set(hk, []); setHistory([]); }}>Clear</button></div>
               <ul className="plain">{history.map((e) => <li key={e.text}><button className="link item" type="button" title={e.text} onClick={() => loadText(e.text)}>{e.text.replace(/\s+/g, " ").slice(0, 60)}</button></li>)}</ul>
             </div>
           )}

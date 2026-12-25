@@ -298,7 +298,7 @@ describe("console", () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     const calls = mockApi({ "GET /v1/databases/d1": dbs.items[0], "DELETE /v1/databases/d1": { id: "op1", state: "pending" } });
     mount("/databases/d1#settings");
-    await userEvent.click(await screen.findByRole("button", { name: "delete notes" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete database notes" }));
     expect(calls).not.toContain("DELETE /v1/databases/d1");
     await userEvent.click(screen.getAllByRole("button", { name: "Delete database" }).at(-1)!);
     expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
@@ -309,7 +309,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ "GET /v1/databases/d1": { ...dbs.items[0], config: { require_review: true } } });
     mount("/databases/d1#settings");
-    expect(await screen.findByRole("button", { name: "delete notes" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Delete database notes" })).toBeDisabled();
   });
 
   it("jumps to a section of a database from the keyboard", async () => {

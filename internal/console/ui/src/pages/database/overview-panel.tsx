@@ -25,7 +25,7 @@ function Bars({ rows, onPick }: { rows: [string, number][]; onPick?: (label: str
   );
 }
 
-const Panel = ({ title, children }: { title: string; children: ReactNode }) => <div className="card"><h3>{title}</h3>{children}</div>;
+const Panel = ({ title, children }: { title: string; children: ReactNode }) => <div className="card"><h2 className="sub">{title}</h2>{children}</div>;
 const Stat = ({ label, v }: { label: string; v: ReactNode }) => <div><div className="muted">{label}</div><div className="stat">{v}</div></div>;
 
 // What is in the database: block kinds, code languages, tags and the largest documents.

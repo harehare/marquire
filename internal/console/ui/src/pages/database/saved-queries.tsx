@@ -35,7 +35,7 @@ function LocalQueries({ id, off, onLoad }: { id: string; off: boolean; onLoad: (
   if (!items.length) return null;
   return (
     <div>
-      <h3>Saved in this browser</h3>
+      <h2 className="sub">Saved in this browser</h2>
       <ul className="plain">{items.map((e, i) => <li key={i}><button className="link item" type="button" title={e.text} onClick={() => onLoad(e.text)}>{e.name || e.text.slice(0, 60)}</button></li>)}</ul>
       {error && <Note kind="error">{error}</Note>}
       <button className="secondary small" type="button" disabled={off || busy} onClick={() => void move()}>Move to my account</button>
@@ -47,7 +47,7 @@ export function SavedQueries({ id, active, off, current, onOpen, onLoad }: { id:
   const saved = useSavedQueries(id, active);
   const group = (title: string, items: SavedQuery[] = []) => items.length > 0 && (
     <div>
-      <h3>{title}</h3>
+      <h2 className="sub">{title}</h2>
       <ul className="plain">
         {items.map((q) => (
           <li key={q.id}>
@@ -60,7 +60,7 @@ export function SavedQueries({ id, active, off, current, onOpen, onLoad }: { id:
   );
   return (
     <>
-      {saved.isError && <div><h3>Saved</h3><div className="muted">Could not load the saved queries: {saved.error.message}</div></div>}
+      {saved.isError && <div><h2 className="sub">Saved</h2><div className="muted">Could not load the saved queries: {saved.error.message}</div></div>}
       {group("My queries", saved.data?.filter((q) => q.mine))}
       {group("Shared with me", saved.data?.filter((q) => !q.mine))}
       <LocalQueries id={id} off={off} onLoad={onLoad} />

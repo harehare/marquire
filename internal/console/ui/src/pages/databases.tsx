@@ -55,7 +55,7 @@ function ActivityCard({ events, names }: { events: AuditEvent[]; names: Map<stri
   const shown = events.filter((e) => !e.action.startsWith("session.") && !atSignup.has(e.target)).slice(0, 4);
   return (
     <div className="card">
-      <h3>Recent activity</h3>
+      <h2 className="sub">Recent activity</h2>
       {shown.length ? (
         <ul className="plain recent">
           {shown.map((e, i) => <li key={i}><span title={e.action + " " + e.target}>{activityText(e.action)}<span className="mono muted"> {names.get(e.target.replace("databases/", ""))}</span></span><span className="muted" title={fmt(e.time)}>{ago(e.time)}</span></li>)}
@@ -70,8 +70,8 @@ function StartCard() {
   const line = `curl -s ${location.origin}/v1/databases \\\n  -H "Authorization: Bearer $MARQUIRE_TOKEN"`;
   return (
     <div className="card connect">
-      <h3>Connect from code</h3>
-      <pre className="mono">{line}</pre>
+      <h2 className="sub">Connect from code</h2>
+      <pre className="mono" tabIndex={0}>{line}</pre>
       <div className="toolbar">
         <span className="grow"><Link to="/settings/tokens">Create a token</Link> · <a href="/api">API reference</a></span>
         <CopyButton text={line} />
@@ -98,10 +98,10 @@ function RecentlyDeleted() {
 
   return (
     <div className="card">
-      <h3>Recently deleted</h3>
+      <h2 className="sub">Recently deleted</h2>
       <p className="muted">They still count against your storage until they are removed.</p>
       <table>
-        <thead><tr><th>Name</th><th>Removed on</th><th /></tr></thead>
+        <thead><tr><th>Name</th><th>Removed on</th><th><span className="visually-hidden">Actions</span></th></tr></thead>
         <tbody>
           {list.map((d) => (
             <tr key={d.id}>
@@ -109,7 +109,7 @@ function RecentlyDeleted() {
               <td>{d.purge_time ? fmt(d.purge_time) : ""}</td>
               <td className="actions">
                 <button className="secondary small" aria-label={"restore " + d.name} disabled={!me.user.email_verified} onClick={() => void restore(d)}>Restore</button>{" "}
-                <button className="danger small" aria-label={"remove " + d.name + " for good"} disabled={!me.user.email_verified} onClick={() => void purge(d)}>Remove now</button>
+                <button className="danger small" aria-label={"Remove now: " + d.name} disabled={!me.user.email_verified} onClick={() => void purge(d)}>Remove now</button>
               </td>
             </tr>
           ))}
@@ -190,14 +190,14 @@ export function DatabasesPage() {
           </div>
           <div className="tiles">{branchTree(list).map(tile)}</div>
           <div className="pair">
-            {!queried ? <StartCard /> : usage.data ? <div className="card"><h3>Queries per day, {usage.data.month}</h3><DayChart usage={usage.data} /></div> : null}
+            {!queried ? <StartCard /> : usage.data ? <div className="card"><h2 className="sub">Queries per day, {usage.data.month}</h2><DayChart usage={usage.data} /></div> : null}
             {recent.data ? <ActivityCard events={recent.data} names={new Map(list.map((d) => [d.id, d.name]))} /> : null}
           </div>
           {queried && <StartCard />}
         </div>
       ) : (
         <div className="card">
-          <h3>Create your first database</h3>
+          <h2 className="sub">Create your first database</h2>
           <ol className="steps">
             <li>Name a database and press Create. It is ready in a few seconds.</li>
             <li>Add your Markdown, or the sample documents.</li>

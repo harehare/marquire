@@ -13,7 +13,7 @@ function CellDialog({ column, value, onClose }: { column: string; value: unknown
   return (
     <Modal wide labelledBy="cell-title" onClose={onClose}>
       <h3 id="cell-title">{column}</h3>
-      <pre className="mono cellfull">{text}</pre>
+      <pre className="mono cellfull" tabIndex={0}>{text}</pre>
       <div className="toolbar end">
         <CopyButton text={text} className="secondary" />
         <button className="primary" type="button" onClick={onClose}>Close</button>
@@ -33,7 +33,7 @@ export function ResultTable({ data, name = "result", status }: { data: unknown; 
 
   if (t && t.rows.length === 0) return <div><div className="toolbar">{stat(" · 0 rows")}</div><div className="empty">No rows.</div></div>;
 
-  if (!t) return <div><div className="toolbar">{stat()}</div><pre className="mono scroll">{JSON.stringify(data, null, 2)}</pre></div>;
+  if (!t) return <div><div className="toolbar">{stat()}</div><pre className="mono scroll" tabIndex={0}>{JSON.stringify(data, null, 2)}</pre></div>;
   const { cols, rows } = t;
   const isNum = cols.map((_, i) => rows.every((r) => r[i] == null || typeof r[i] === "number"));
   let list = rows;

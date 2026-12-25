@@ -27,18 +27,22 @@ export function SchemaList({ id, active, onInsert, onColumns }: { id: string; ac
 
   return (
     <div>
-      <div className="side-top"><h3>Tables</h3><button className="link" type="button" disabled={!active || tables.isFetching} onClick={() => void tables.refetch()}>Refresh</button></div>
+      <div className="side-top"><h2 className="sub">Tables</h2><button className="link" type="button" disabled={!active || tables.isFetching} onClick={() => void tables.refetch()}>Refresh</button></div>
       {tables.isFetching && !tables.data && <div className="muted" role="status">Loading…</div>}
       {tables.isError && <div className="muted">Could not load the tables: {tables.error.message}</div>}
       {tables.data?.map(({ name: t }) => {
         const c = cols[t];
         return (
-          <details key={t} onToggle={(e) => { if (e.currentTarget.open) void describe(t); }}>
-            <summary><button className="link item" type="button" title={"Insert " + t} onClick={(e) => { e.preventDefault(); onInsert(t); }}>{t}</button></summary>
+          <div key={t} className="schema-table">
+          <details onToggle={(e) => { if (e.currentTarget.open) void describe(t); }}>
+            <summary><span className="visually-hidden">columns of {t}</span></summary>
             {Array.isArray(c)
               ? <ul className="plain cols">{c.map(([n, type]) => <li key={n}><button className="link item" type="button" title={"Insert " + n} onClick={() => onInsert(n)}>{n}</button> <span className="muted">{type}</span></li>)}</ul>
               : <div className="muted cols">{c ?? "Loading…"}</div>}
           </details>
+          {/* Beside the summary, not in it: a button inside a button cannot be reached. */}
+          <button className="link item" type="button" title={"Insert " + t} onClick={() => onInsert(t)}>{t}</button>
+          </div>
         );
       })}
     </div>

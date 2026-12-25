@@ -107,13 +107,13 @@ export function Table({ head, numeric, className, children }: { head?: string[];
     const t = ref.current;
 
     if (!t || !head) return;
-    const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent || "");
+    const heads = [...t.querySelectorAll<HTMLElement>("thead th")].map((th) => th.dataset.label ?? (th.textContent || ""));
 
     for (const tr of t.querySelectorAll("tbody tr")) [...(tr as HTMLTableRowElement).cells].forEach((c, i) => { c.dataset.label = heads[i] || ""; });
   });
   return (
     <table ref={ref} className={cx(className, head && "rows")}>
-      {head && <thead><tr>{head.map((x, i) => <th key={i} className={numeric?.includes(i) ? "num" : undefined}>{x}</th>)}</tr></thead>}
+      {head && <thead><tr>{head.map((x, i) => <th key={i} className={numeric?.includes(i) ? "num" : undefined} data-label={x === "" ? "" : undefined}>{x === "" ? <span className="visually-hidden">Actions</span> : x}</th>)}</tr></thead>}
       <tbody>{children}</tbody>
     </table>
   );

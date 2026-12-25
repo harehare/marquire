@@ -69,7 +69,7 @@ export function ConnectPanel({ d }: { d: Database }) {
           {all[lang].map(([title, text]) => (
             <div key={title} className="gap-top">
               <div className="toolbar"><span className="muted grow">{title}</span><CopyButton text={text} className="secondary" /></div>
-              <pre className="mono">{text}</pre>
+              <pre className="mono" tabIndex={0}>{text}</pre>
             </div>
           ))}
         </div>

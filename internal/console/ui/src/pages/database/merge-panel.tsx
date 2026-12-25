@@ -37,7 +37,7 @@ function Changes({ source, branch, path }: { source: string; branch: string; pat
 
   if (!lines.length) return <p className="muted">It differs in something that is not shown as text.</p>;
   return (
-    <pre className="mono patch" aria-label={`changes in ${path}`}>
+    <pre className="mono patch" tabIndex={0} aria-label={`changes in ${path}`}>
       {lines.map((l, i) => l ? <span key={i} className={l.op === "+" ? "add" : l.op === "-" ? "del" : undefined}>{l.op + l.text + "\n"}</span> : <span key={i} className="muted">{"…\n"}</span>)}
     </pre>
   );

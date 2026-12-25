@@ -127,7 +127,7 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({
       <pre ref={layer} className="hl-layer" aria-hidden="true">{nodes}</pre>
       <textarea ref={ta} className="mono" rows={7} spellCheck={false} autoComplete="off" autoCapitalize="off" aria-label="Query" placeholder="SELECT path FROM documents LIMIT 10"
         value={value} onChange={(e) => { onChange(e.target.value); open(e.target, false); }} onKeyDown={keys} onScroll={syncScroll} onBlur={close} onClick={close}
-        aria-autocomplete="list" aria-controls={listId} aria-expanded={cur !== null} aria-activedescendant={cur ? `${listId}-${active}` : undefined} />
+        aria-autocomplete="list" aria-controls={listId} aria-activedescendant={cur ? `${listId}-${active}` : undefined} />
       <ul ref={box} className="suggest" id={listId} role="listbox" hidden={!cur} style={{ left: at.left, top: at.top }}>
         {cur?.items.map((it, i) => (
           <li key={it.kind + it.label} id={`${listId}-${i}`} role="option" aria-selected={i === active} className={"suggest-item " + it.kind}

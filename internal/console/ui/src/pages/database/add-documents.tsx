@@ -89,7 +89,7 @@ export function AddDocuments({ d, off, docs, changed, onSaved }: { d: Database; 
   return (
     <div className="card">
       {off && <div className="muted gap-bottom">Documents can be added when the database is active.</div>}
-      <h3>Upload Markdown files</h3>
+      <h2 className="sub">Upload Markdown files</h2>
       <div className={cx("dropzone", off && "off", over && "over")} role="button" tabIndex={off ? -1 : 0} aria-disabled={off} aria-label="Choose Markdown files or an archive to upload"
         onClick={choose} onKeyDown={zoneKeys} onDragOver={(e) => { e.preventDefault(); if (!off) setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
         <div className="dz-title">Drop Markdown files or a .zip / .tar.gz archive here</div>

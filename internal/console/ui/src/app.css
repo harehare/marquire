@@ -7,12 +7,12 @@
 --line:light-dark(#DCDCE1,#27314A);
 --ink:light-dark(#0A0A0B,#F4F4F5);
 --dim:light-dark(#52525B,#A5ADC2);
---faint:light-dark(#6B6B74,#7F89A3);
+--faint:light-dark(#6B6B74,#8590AA);
 --accent:light-dark(#C2410C,#F97316);
 --accent-hover:light-dark(#9A3412,#FB923C);
 --accent-dim:light-dark(#FFEDD5,#3A1D08);
 --on-accent:light-dark(#fff,#0D1220);
---ok:light-dark(#0F766E,#86D6AA);
+--ok:light-dark(#0B635C,#86D6AA);
 --info:light-dark(#0369A1,#7DD3FC);
 --error:light-dark(#B91C1C,#F87171);
 --syn-fn:light-dark(#6D28D9,#C4B5FD);
@@ -181,7 +181,7 @@ select:disabled{cursor:default}
 .dropzone:hover,.dropzone.over{border-color:var(--accent);background:var(--accent-dim)}
 .dropzone:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .dropzone.off{opacity:.5;cursor:default}.dropzone.off:hover{border-color:var(--faint);background:var(--raised)}
-.dz-title{font:600 14px var(--sans)}.dz-link{color:var(--accent)}
+.dz-title{font:600 14px var(--sans)}.dz-link{color:var(--accent-hover)}
 ul.files{margin:var(--s3) 0 0}ul.files li{gap:var(--s4);padding:var(--s2) var(--s3);border-bottom:1px solid var(--line)}
 ul.files .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .divider{border-top:1px solid var(--line);margin:var(--s5) 0}
@@ -266,7 +266,7 @@ padding:var(--s2) var(--s3);font:14px var(--mono);line-height:1.5;color:var(--in
 
 .menu-head .mono{font-family:var(--sans);font-weight:600}
 .auth .brand{font-size:24px;margin-bottom:var(--s2)}.auth .tagline{margin:0 0 var(--s6);color:var(--dim)}
-.card>h3:first-child{margin-bottom:var(--s3)}
+.card>h2.sub:first-child,.card>h3:first-child{margin-bottom:var(--s3)}
 .tabs button{letter-spacing:0}
 
 label.inline { display: inline-flex; flex-direction: row; align-items: center; gap: 0.4rem; margin: 0; font-weight: normal; }
@@ -337,9 +337,9 @@ ul.plain.recent li{padding:var(--s2) 0;border-bottom:1px solid var(--line);font-
 .card .more{display:inline-block;font-size:13px}.connect pre.mono{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 var(--s3)}
 .hits{display:grid;gap:var(--s4)}.hits li>div{overflow-wrap:anywhere}
 
-.metrics{margin:var(--s4) 0}.metrics h3{margin:0}
+.metrics{margin:var(--s4) 0}.metrics h2{margin:0}
 .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:var(--s4);margin:var(--s3) 0}
-.metric h4{margin:0 0 var(--s2);font-size:13px;display:flex;gap:var(--s3);align-items:baseline}
+.metric h3{margin:0 0 var(--s2);font-size:13px;display:flex;gap:var(--s3);align-items:baseline}
 svg.chart.line .series{fill:none;stroke-width:1.6;stroke-linejoin:round}svg.chart.line .series.bar{stroke:var(--accent)}svg.chart.line .series.err{stroke:var(--error)}
 svg.chart.line .dot.bar{fill:var(--accent)}svg.chart.line .limit{stroke:var(--faint);stroke-dasharray:4 3}
 /* A choice of one among a few, such as the time range of a chart. */
@@ -392,10 +392,10 @@ form.row+p{margin-top:var(--s3)}
 .tree button.tree-folder{color:var(--dim)}.tree button.tree-file{flex-direction:column;align-items:stretch;gap:0}
 .tree-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--faint);font:12px var(--sans)}
 .tree button[aria-current=true]{background:var(--raised);border-left-color:var(--accent)}
-.doc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s4);padding-bottom:var(--s4);margin-bottom:var(--s4);border-bottom:1px solid var(--line)}.doc-head h3{margin:0 0 var(--s2);overflow-wrap:anywhere}
+.doc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s4);padding-bottom:var(--s4);margin-bottom:var(--s4);border-bottom:1px solid var(--line)}.doc-head h2{margin:0 0 var(--s2);overflow-wrap:anywhere}
 .doc-facts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);font-size:12px}.doc-facts .chip{margin:0;border:0}button.chip{cursor:pointer}button.chip:hover{color:var(--accent)}
 .outline{margin:0 0 var(--s4);font-size:13px}.outline summary{color:var(--dim)}.outline ul{margin:var(--s2) 0 0}.outline li{padding:2px 0}.outline .link{text-align:left}.outline .depth-2{padding-left:var(--s4)}.outline .depth-3{padding-left:var(--s6)}.outline .depth-4{padding-left:var(--s7)}
-.doc-links{margin-top:var(--s6);padding-top:var(--s4);border-top:1px solid var(--line)}.doc-links h4{margin:0 0 var(--s2);font-size:13px}.doc-links .link{font-size:13px;text-align:left}
+.doc-links{margin-top:var(--s6);padding-top:var(--s4);border-top:1px solid var(--line)}.doc-links h3{margin:0 0 var(--s2);font-size:13px}.doc-links .link{font-size:13px;text-align:left}
 .doc-scroll{max-height:65vh;overflow:auto;margin-bottom:var(--s4)}
 /* The document itself, at a width that reads well. */
 .md{max-width:76ch;overflow-wrap:anywhere;line-height:1.7}.md>:first-child{margin-top:0}
@@ -435,3 +435,12 @@ label.choice{display:flex;align-items:flex-start;gap:var(--s3);padding:var(--s3)
 @media(max-width:720px){.card.grid{gap:var(--s3) var(--s4)}.stat,.grid.five .stat{font-size:20px}.card.meta{gap:var(--s3)}.card.meta{font-size:13px}.card.meta .idline{flex-wrap:nowrap}.card.meta .idline code{font-size:12px}}
 td.nowrap{white-space:nowrap}td.nowrap select{width:auto;margin:0}
 .stat .figure{white-space:nowrap}
+
+h2.sub{font:600 14px/1.4 var(--sans);letter-spacing:0;margin:0 0 var(--s3)}
+.auth-title{margin:0;font:inherit}
+/* A link in a sentence is told apart by more than its colour. */
+p a,.muted a,.notice a{text-decoration:underline}
+.schema-table{position:relative}.schema-table summary{width:14px;min-height:24px;cursor:pointer}.schema-table>button{position:absolute;top:0;left:22px}
+input[type=radio]{width:16px;height:16px;min-height:0;flex:none;margin:0;padding:0;accent-color:var(--accent)}
+/* The lines that differ go under the document's name, the whole width. */
+.diff ul.plain li{flex-wrap:wrap;justify-content:flex-start}.diff ul.plain li>pre,.diff ul.plain li>p,.diff ul.plain li>div{flex:0 0 100%;min-width:0}

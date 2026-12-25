@@ -52,7 +52,7 @@ export function FirstSteps({ d, documents, onTab, onQuery, onHide }: { d: Databa
   return (
     <div className="card first">
       <div className="toolbar">
-        <h3 className="grow">{!filled ? "This database is empty" : asked ? "Ready to use" : "Now try a query"}</h3>
+        <h2 className="sub grow">{!filled ? "This database is empty" : asked ? "Ready to use" : "Now try a query"}</h2>
         {filled && <button className="link" type="button" onClick={onHide}>Hide</button>}
       </div>
       <ol className="steps">

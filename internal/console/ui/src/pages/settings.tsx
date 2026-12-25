@@ -86,7 +86,7 @@ export function TokensPage() {
         </form>
       </div>
       <div className="card">
-        <h3>What each permission allows</h3>
+        <h2 className="sub">What each permission allows</h2>
         <table><tbody>{SCOPE_HELP.map(([s, t]) => <tr key={s}><td className="mono nowrap">{s}</td><td className="muted">{t}</td></tr>)}</tbody></table>
       </div>
       <div className="card">

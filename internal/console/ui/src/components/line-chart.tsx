@@ -9,7 +9,7 @@ export function LineChart({ title, series, gapMs, limit, format, color = "bar" }
 }) {
   const W = 360, H = 110, padL = 6, padT = 16, padB = 6;
 
-  if (!series.length) return <div className="metric"><h4>{title}</h4><div className="muted">No readings in this range.</div></div>;
+  if (!series.length) return <div className="metric"><h3 className="chart-title">{title}</h3><div className="muted">No readings in this range.</div></div>;
   const t0 = series[0].time, t1 = Math.max(series[series.length - 1].time, t0 + 1);
   const top = Math.max(1e-9, limit ?? 0, ...series.map((p) => p.value)) * 1.1;
   const x = (t: number) => padL + ((t - t0) / (t1 - t0)) * (W - padL * 2);
@@ -25,7 +25,7 @@ export function LineChart({ title, series, gapMs, limit, format, color = "bar" }
   const last = series[series.length - 1].value;
   return (
     <div className="metric">
-      <h4>{title} <span className="mono muted">{format(last)}</span></h4>
+      <h3 className="chart-title">{title} <span className="mono muted">{format(last)}</span></h3>
       <svg viewBox={`0 0 ${W} ${H}`} className="chart line" role="img" aria-label={`${title}, now ${format(last)}`}>
         <line x1={padL} x2={W - padL} y1={H - padB} y2={H - padB} className="axis" />
         {limit ? <><line x1={padL} x2={W - padL} y1={y(limit)} y2={y(limit)} className="limit" /><text x={W - padL} y={y(limit) - 3} textAnchor="end" className="tick">limit {format(limit)}</text></> : null}

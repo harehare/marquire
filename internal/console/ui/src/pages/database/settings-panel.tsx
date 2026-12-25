@@ -142,7 +142,7 @@ function Delete({ d }: { d: Database }) {
     if (await run(() => deleteDatabase(d.id), `Deleting ${d.name}…`)) navigate(orgPath(me.org.id, "/databases"));
   };
   return (
-    <Setting title="Delete" control={<button className="danger" type="button" aria-label={"delete " + d.name} disabled={d.state === "deleting" || locked || !me.user.email_verified} onClick={() => void remove()}>Delete database</button>}>
+    <Setting title="Delete" control={<button className="danger" type="button" aria-label={"Delete database " + d.name} disabled={d.state === "deleting" || locked || !me.user.email_verified} onClick={() => void remove()}>Delete database</button>}>
       {locked ? "Turn off protection and review first." : "It stops serving at once. Where this service keeps deleted databases, it can be brought back for a while from the list of databases."}
     </Setting>
   );

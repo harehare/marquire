@@ -20,7 +20,7 @@ export function MetricsCard({ d: { id, create_time }, active }: { d: Database; a
   return (
     <div className="card metrics">
       <div className="toolbar">
-        <h3 className="grow">Usage</h3>
+        <h2 className="sub grow">Usage</h2>
         <div role="group" aria-label="range" className="seg">
           {RANGES.map((r) => <button key={r} type="button" className={r === range ? "on" : ""} aria-pressed={r === range} onClick={() => setRange(r)}>{r}</button>)}
         </div>
