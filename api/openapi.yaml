@@ -320,7 +320,7 @@ paths:
     post:
       operationId: createOrg
       tags: [orgs]
-      summary: Create an organization. The creator is the owner. Needs a verified email
+      summary: Create an organization. The creator is the owner. Needs a verified email, and a sign-in or a token with org:admin
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OrgCreate'}}}}
       responses:
         '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Org'}}}}

@@ -53,6 +53,12 @@ func (s *Server) CreateOrg(ctx context.Context, req gen.CreateOrgRequestObject) 
 	if err != nil {
 		return nil, err
 	}
+	// A token handed to code for something narrower must not make organizations in its owner's name.
+	// A member's sign-in may: what counts is what the token was made with, not the role here.
+	if !p.signedIn() && !covers(p.held, gen.OrgAdmin) {
+		return nil, errForbidden("an API token needs org:admin to create an organization; or sign in")
+	}
+
 	now := s.cfg.Now()
 	org := store.Org{ID: ids.NewOrgID(), Name: req.Body.Name, Plan: "free", CreatedAt: now}
 

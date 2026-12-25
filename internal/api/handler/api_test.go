@@ -806,6 +806,21 @@ func TestRemovalEndsTokensForGood(t *testing.T) {
 	problem(t, e.do("GET", "/me", made.Secret, nil), 401, "unauthorized")
 }
 
+func TestCreatingAnOrgTakesASignInOrOrgAdmin(t *testing.T) {
+	e := newEnv(t)
+	owner := e.verifiedUser("owner@example.com")
+
+	var narrow gen.TokenCreated
+	e.do("POST", "/tokens", owner.Token, map[string]any{"name": "ci", "scopes": []string{"db:read", "db:write", "db:admin"}}).decode(t, &narrow)
+	problem(t, e.do("POST", "/orgs", narrow.Secret, map[string]any{"name": "junk"}), 403, "forbidden")
+
+	for name, token := range map[string]string{"by-token": owner.Token, "by-session": e.session(owner)} {
+		if r := e.do("POST", "/orgs", token, map[string]any{"name": name}); r.Status != 201 {
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
+		}
+	}
+}
+
 func TestValidationAndErrorShape(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
