@@ -1,7 +1,8 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api, idempotencyKey } from "../api/client";
+import { MAX_LISTED, type Doc } from "../api/docs";
 import { useDatabases } from "../api/hooks";
 import type { AuditEvent, Database, List, Usage } from "../api/types";
 import { useMe } from "../auth/session";
@@ -9,7 +10,7 @@ import { DayChart, LimitNotices, Sparkline } from "../components/charts";
 import { activityText } from "../lib/activity";
 import { useConfirm } from "../components/dialog";
 import { Badge, CopyButton, LoadError, Loading, PageHead, PageSub, Stat, useTitle, BranchBadge } from "../components/ui";
-import { ago, DB_NAME_PATTERN, fmt, human, plural } from "../lib/format";
+import { ago, DB_NAME_PATTERN, fmt, human, isNew, plural } from "../lib/format";
 import { branchTree, type Listed } from "../lib/branches";
 import { useAction } from "../lib/hooks";
 import { databasePath, orgPath } from "../routes";
@@ -23,15 +24,20 @@ const SERVING_HINT = {
 } as const;
 const SPARK_CARDS = 12; // cards that get a chart: each one is a request of its own
 
+// Opens the database once it is asked for: its page says when it is ready, and what to do first.
 function CreateForm() {
   const me = useMe();
+  const navigate = useNavigate();
   const run = useAction();
   const [name, setName] = useState("");
   return (
-    <form className="create" onSubmit={async (ev) => {
+    <form className="create" onSubmit={(ev) => {
       ev.preventDefault();
 
-      if (await run(() => api("POST", "/databases", { name }, idempotencyKey()), `Creating ${name}…`)) setName("");
+      void run(async () => {
+        const { resource } = await api<{ resource: string }>("POST", "/databases", { name }, idempotencyKey());
+        void navigate(databasePath(me.org.id, resource.replace("databases/", "")));
+      });
     }}>
       <input placeholder="database name" required pattern={DB_NAME_PATTERN} aria-label="database name" value={name} onChange={(e) => setName(e.target.value)} />
       <button className="primary" disabled={!me.user.email_verified} type="submit">Create database</button>
@@ -42,7 +48,10 @@ function CreateForm() {
 // The latest changes, without the sign-ins that would otherwise be most of them.
 function ActivityCard({ events, names }: { events: AuditEvent[]; names: Map<string, string> }) {
   const me = useMe();
-  const shown = events.filter((e) => !e.action.startsWith("session.")).slice(0, 4);
+  // Signing up makes a token and drops it once the console has a session.
+  const dropped = new Set(events.filter((e) => e.action === "token.revoke").map((e) => e.target));
+  const atSignup = new Set(events.filter((e) => e.action === "token.create" && e.detail?.startsWith("name default ") && dropped.has(e.target)).map((e) => e.target));
+  const shown = events.filter((e) => !e.action.startsWith("session.") && !atSignup.has(e.target)).slice(0, 4);
   return (
     <div className="card">
       <h3>Recent activity</h3>
@@ -112,10 +121,12 @@ function RecentlyDeleted() {
 export function DatabasesPage() {
   useTitle("Databases");
   const me = useMe();
+  const qc = useQueryClient();
   const dbs = useDatabases();
   const items = dbs.data?.items;
 
-  const usage = useQuery({ queryKey: ["usage"], queryFn: () => api<Usage>("GET", "/usage").catch(() => null) });
+  const usage = useQuery({ queryKey: ["usage"], queryFn: () => api<Usage>("GET", "/usage").catch(() => null),
+    refetchInterval: (q) => (items?.some((d) => isNew(d) && q.state.data?.databases.find((x) => x.database_id === d.id)?.document_count == null) ? 10_000 : false) });
   // Only owners and admins may read the log; for the others the card is left out.
   const recent = useQuery({
     queryKey: ["audit-log", me.org.id, 100], enabled: !!items?.length,
@@ -132,11 +143,18 @@ export function DatabasesPage() {
   if (dbs.isError) return <LoadError error={dbs.error} />;
   const list = dbs.data.items;
   const mine = new Map((usage.data?.databases || []).map((x) => [x.database_id, x]));
-  const total = (k: "document_count" | "size_bytes") => list.reduce((n, d) => n + (mine.get(d.id)?.[k] || 0), 0);
+  // What a screen has read since the last measurement is newer than it.
+  const documents = (id: string) => {
+    const m = mine.get(id), read = qc.getQueryState<Doc[]>(["sql", id, "docs"]);
+    return read?.data && read.data.length <= MAX_LISTED && read.dataUpdatedAt > Date.parse(m?.measured_time ?? "1970-01-01") ? read.data.length : m?.document_count;
+  };
+  const queried = !!usage.data?.totals.queries;
+  const counts = list.map((d) => documents(d.id));
 
   const tile = ({ db: d, source }: Listed) => {
     const m = mine.get(d.id), days = daily[list.indexOf(d)]?.data;
-    const facts = m?.document_count == null ? "Not measured yet" : m.document_count === 0 ? "No documents yet" : `${plural(m.document_count, "document")} · ${human(m.size_bytes || 0)}`;
+    const n = documents(d.id);
+    const facts = n == null ? (isNew(d) ? "New: measured within a minute" : "Not measured yet") : n === 0 ? "No documents yet" : plural(n, "document") + (m?.size_bytes ? " · " + human(m.size_bytes) : "");
     const reclaim = d.serving?.reclaimable_bytes ? ` · ${human(d.serving.reclaimable_bytes)} to reclaim` : "";
     const serving = d.state === "active" ? d.serving?.state : undefined;
     return (
@@ -164,16 +182,16 @@ export function DatabasesPage() {
         <div className="dash">
           <div className="card grid">
             <Stat label="Databases" value={me.org.usage.databases} of={me.org.limits.max_databases} />
-            <Stat label="Documents" value={list.some((d) => mine.get(d.id)?.document_count != null) ? total("document_count") : "—"} />
+            <Stat label="Documents" value={counts.some((n) => n != null) ? counts.reduce<number>((n, c) => n + (c ?? 0), 0) : "—"} />
             <Stat label="Queries this month" value={me.org.usage.queries_this_month} of={me.org.limits.max_queries_per_month} />
             <Stat label="Stored, with backups" value={human(me.org.usage.storage_bytes)} of={human(me.org.limits.max_storage_bytes)} />
           </div>
           <div className="tiles">{branchTree(list).map(tile)}</div>
           <div className="pair">
-            {usage.data ? <div className="card"><h3>Queries per day, {usage.data.month}</h3><DayChart usage={usage.data} /></div> : null}
+            {!queried ? <StartCard /> : usage.data ? <div className="card"><h3>Queries per day, {usage.data.month}</h3><DayChart usage={usage.data} /></div> : null}
             {recent.data ? <ActivityCard events={recent.data} names={new Map(list.map((d) => [d.id, d.name]))} /> : null}
           </div>
-          <StartCard />
+          {queried && <StartCard />}
         </div>
       ) : (
         <div className="card">

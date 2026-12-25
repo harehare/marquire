@@ -10,7 +10,7 @@ The first screen shows totals for the organization, a card for each database, qu
 
 | Tab | What is there |
 | --- | --- |
-| Overview | **Usage** (CPU, memory and the size of the store over the last hour, day or week, with the plan's limits as a dashed line; a gap means the database was stopped), then counts of documents, headings, code blocks and tags, code by language, and the largest documents. An empty database offers sample documents instead |
+| Overview | **Usage** (CPU, memory and the size of the store over the last hour, day or week, with the plan's limits as a dashed line; a gap means the database was stopped), then counts of documents, headings, code blocks and tags, code by language, and the largest documents. A new database shows three steps instead: add documents (samples are offered), run a query, connect |
 | Query | A SQL editor with completion and highlighting, sortable results to copy or download, and [saved queries](#saved-queries) |
 | Search | Full-text search of what the documents say, best match first. Turn on **Markdown** to read the matches as one text, grouped by document, and copy or download it |
 | Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. Also what people search for, if you choose to keep it. [More](insights.md) |

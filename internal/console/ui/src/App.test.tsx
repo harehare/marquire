@@ -242,6 +242,37 @@ describe("console", () => {
     expect(await screen.findByText("This database is empty")).toBeInTheDocument();
   });
 
+  it("opens a new database and leads from empty to a first query", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    let filled = false;
+    const calls = mockApi({
+      "GET /v1/databases": { items: [] }, "POST /v1/databases": { id: "op1", resource: "databases/d1" }, "GET /v1/databases/d1": { ...dbs.items[0], create_time: new Date().toISOString() },
+      get "PUT /v1/databases/d1/documents"() { filled = true; return {}; },
+      get "POST /v1/databases/d1/sql"() { return filled ? [row] : []; },
+      "GET /v1/databases/d1/metrics": { range: "24h", step_seconds: 60, points: [] },
+    });
+    mount("/databases");
+    await userEvent.type(await screen.findByLabelText("database name"), "notes");
+    await userEvent.click(screen.getByRole("button", { name: "Create database" }));
+    expect(await screen.findByText("This database is empty")).toBeInTheDocument();
+    expect(screen.queryByText("Largest documents")).toBeNull();
+    expect(screen.queryByRole("group", { name: "range" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Headings" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add sample documents" }));
+    expect(await screen.findByText("Now try a query")).toBeInTheDocument();
+    expect(await screen.findByText("Largest documents")).toBeInTheDocument();
+    expect(await screen.findByText(/first reading comes within/)).toBeInTheDocument();
+    expect(calls.filter((c) => c === "PUT /v1/databases/d1/documents")).toHaveLength(3);
+
+    await userEvent.click(screen.getByRole("button", { name: "Headings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(await screen.findByText("Ready to use")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByText("Ready to use")).toBeNull();
+  });
+
   it("deletes a database from its settings, once confirmed", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };

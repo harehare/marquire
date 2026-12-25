@@ -34,3 +34,6 @@ export const DB_NAME_PATTERN = "[a-z]([a-z0-9\\-]{0,61}[a-z0-9])?";
 
 /** A duration given in milliseconds. */
 export const millis = (n: number) => (n >= 60000 ? (n / 60000).toFixed(1) + " min" : n >= 1000 ? (n / 1000).toFixed(2) + " s" : n >= 10 ? Math.round(n) + " ms" : n.toFixed(1) + " ms");
+
+// Whether a database is so new that its first measurement, taken about once a minute, may be to come.
+export const isNew = (d: { create_time: string }) => Date.now() - Date.parse(d.create_time) < 5 * 60_000;

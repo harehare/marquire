@@ -66,9 +66,7 @@ async function tour(page) {
   await click(name);
   await name.pressSequentially("notes", { delay: 90 });
   await click(page.getByRole("button", { name: "Create database" }));
-  await page.locator(".tile .badge.active, .tile [class*=serving-]").first().waitFor({ timeout: 20000 });
-  await wait(1200);
-  await click(page.locator(".tile-name"));
+  await page.getByText("This database is empty").waitFor({ timeout: 20000 });
   await wait(1500);
   await click(page.getByRole("button", { name: "Add sample documents" }));
   await page.getByText("Added 3 sample documents.").waitFor({ timeout: 20000 });

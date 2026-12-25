@@ -36,11 +36,15 @@ export function OverviewPanel({ d, active, onTag }: { d: Database; active: boole
   const blocksQ = useBlockCounts(d.id, on);
   const [previewing, setPreviewing] = useState<string | null>(null);
 
+  if (d.state === "creating") return <div className="card muted" role="status">Creating the database. It takes a few seconds.</div>;
+
   if (d.state !== "active") return <div className="card muted">The overview is available when the database is active.</div>;
 
   if (docsQ.isError || blocksQ.isError) return <Note kind="error">{(docsQ.error ?? blocksQ.error)!.message}</Note>;
 
   if (!docsQ.data || !blocksQ.data) return on ? <div className="card muted" role="status">Reading the database…</div> : null;
+
+  if (!docsQ.data.length) return null; // the first steps are shown instead
   const docs = docsQ.data, blocks = blocksQ.data;
   const count = (type: string) => blocks.filter((b) => b[0] === type).reduce((n, b) => n + Number(b[2]), 0);
   const kinds = new Map<string, number>(), langs = new Map<string, number>(), tags = new Map<string, number>();
@@ -64,10 +68,10 @@ export function OverviewPanel({ d, active, onTag }: { d: Database; active: boole
         <Stat label="Tags" v={tags.size} />
       </div>
       <div className="overview">
-        <Panel title="What the documents are made of">{kinds.size ? <Bars rows={[...kinds]} /> : none("Nothing yet.")}</Panel>
+        <Panel title="What the documents are made of">{kinds.size ? <Bars rows={[...kinds]} /> : none("Nothing.")}</Panel>
         <Panel title="Code by language">{langs.size ? <Bars rows={[...langs]} /> : none("No code blocks.")}</Panel>
         <Panel title="Tags">{tags.size ? <Bars rows={[...tags]} onPick={onTag} /> : none("No tags. Add tags to a document's front matter.")}</Panel>
-        <Panel title="Largest documents">{docs.length ? <Bars rows={docs.map((x): [string, number] => [x.path, x.blocks])} onPick={setPreviewing} /> : none("No documents.")}</Panel>
+        <Panel title="Largest documents"><Bars rows={docs.map((x): [string, number] => [x.path, x.blocks])} onPick={setPreviewing} /></Panel>
       </div>
       <div className="toolbar">
         <button className="secondary" type="button" onClick={() => void qc.invalidateQueries({ queryKey: ["sql", d.id] })}>Refresh</button>

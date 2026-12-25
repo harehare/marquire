@@ -138,7 +138,7 @@ export function BackupsPanel({ d, restoring, onRestore }: { d: Database; restori
               </tr>
             ))}
           </Table>
-        ) : <div className="empty">No backups.</div>}
+        ) : <div className="empty">No backups yet. Take one now, or on a schedule.</div>}
       </div>
     </>
   );
