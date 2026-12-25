@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { findBlocks, MAX_HITS, type Hit } from "../../api/docs";
 import type { Database } from "../../api/types";
@@ -37,7 +37,10 @@ export function SearchPanel({ d }: { d: Database }) {
   const [query, setQuery] = useState("");
   const [markdown, setMarkdown] = useState(false);
   const [previewing, setPreviewing] = useState<Hit | null>(null);
-  const hits = useQuery({ queryKey: ["sql", d.id, "find", query], queryFn: () => findBlocks(d.id, query), enabled: !off && !!query, staleTime: Infinity });
+  const hits = useQuery({ queryKey: ["sql", d.id, "find", query], queryFn: async () => ({ words: query, items: await findBlocks(d.id, query) }), enabled: !off && !!query, staleTime: Infinity,
+    placeholderData: keepPreviousData }); // the last matches stay until the next ones arrive, so the page does not jump
+
+  const found = hits.data;
 
   const search = (e: FormEvent) => {
     e.preventDefault();
@@ -48,7 +51,7 @@ export function SearchPanel({ d }: { d: Database }) {
   };
 
   return (
-    <div className="card">
+    <div className={"card" + (query ? " search-results" : "")}>
       <form className="toolbar" onSubmit={search}>
         <span className="grow">
           <input type="search" placeholder="Words to find in the documents" aria-label="search documents" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
@@ -57,27 +60,29 @@ export function SearchPanel({ d }: { d: Database }) {
       </form>
       <div className="gap-top">
         {off && <div className="muted">Search is available when the database is active.</div>}
-        {!off && hits.isFetching && <div className="muted" role="status">Searching…</div>}
+        {!off && hits.isFetching && !hits.data && <div className="muted" role="status">Searching…</div>}
         {hits.isError && <Note kind="error">{hits.error.message}</Note>}
-        {!off && query && hits.data && !hits.isFetching && (
-          hits.data.length ? (
-            <>
-              <div className="toolbar">
-                <span className="muted grow">{hits.data.length === MAX_HITS ? `The ${MAX_HITS} best matches` : `${hits.data.length} ${hits.data.length === 1 ? "match" : "matches"}`}, best first.</span>
-                <label className="check"><input type="checkbox" checked={markdown} onChange={(e) => setMarkdown(e.target.checked)} />Markdown</label>
-              </div>
-              {markdown ? <HitsMarkdown hits={hits.data} name={d.name} query={query} /> : (
-                <ul className="plain hits">
-                  {hits.data.map((h, i) => (
-                    <li key={i}>
-                      <div className="hit-where"><button className="link" type="button" onClick={() => setPreviewing(h)}>{h.path}</button>{h.section && <span className="muted">{h.section}</span>}<span className="badge chip">{h.block_type}</span></div>
-                      <div>{snippet(h.content, query).map((s, j) => s.hit ? <mark key={j}>{s.text}</mark> : <span key={j}>{s.text}</span>)}</div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          ) : <div className="empty">Nothing matches.</div>
+        {!off && query && found && (
+          <div className={hits.isFetching ? "busy" : undefined} aria-busy={hits.isFetching}>
+            {found.items.length ? (
+              <>
+                <div className="toolbar">
+                  <span className="muted grow">{hits.isFetching ? "Searching…" : <>{found.items.length === MAX_HITS ? `The ${MAX_HITS} best matches` : `${found.items.length} ${found.items.length === 1 ? "match" : "matches"}`}, best first.</>}</span>
+                  <label className="check"><input type="checkbox" checked={markdown} onChange={(e) => setMarkdown(e.target.checked)} />Markdown</label>
+                </div>
+                {markdown ? <HitsMarkdown hits={found.items} name={d.name} query={found.words} /> : (
+                  <ul className="plain hits">
+                    {found.items.map((h, i) => (
+                      <li key={i}>
+                        <div className="hit-where"><button className="link" type="button" onClick={() => setPreviewing(h)}>{h.path}</button>{h.section && <span className="muted">{h.section}</span>}<span className="badge chip">{h.block_type}</span></div>
+                        <div>{snippet(h.content, found.words).map((s, j) => s.hit ? <mark key={j}>{s.text}</mark> : <span key={j}>{s.text}</span>)}</div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : <div className="empty">{hits.isFetching ? "Searching…" : "Nothing matches."}</div>}
+          </div>
         )}
       </div>
       {previewing && <PreviewDialog id={d.id} path={previewing.path} at={{ pre: previewing.pre }} onClose={() => setPreviewing(null)} />}

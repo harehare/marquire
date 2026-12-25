@@ -100,3 +100,16 @@ export function sqlTokens(text: string): [TokenType, string][] {
   }
   return out;
 }
+
+// Where a parse error of the database ("... at Line: 2, Column: 5", counted in characters) is in
+// the statement that was sent, as a textarea counts. null if the message does not say.
+export function errorOffset(message: string, sql: string): number | null {
+  const m = /Line: (\d+), Column: (\d+)/.exec(message);
+
+  if (!m) return null;
+  const lines = sql.split("\n"), line = Number(m[1]) - 1;
+
+  if (line < 0 || line >= lines.length) return null;
+  const before = lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0);
+  return before + Array.from(lines[line]).slice(0, Math.max(0, Number(m[2]) - 1)).join("").length;
+}

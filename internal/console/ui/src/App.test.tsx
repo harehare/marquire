@@ -84,6 +84,7 @@ describe("console", () => {
     });
     mount("/databases/d1");
     expect(await screen.findByRole("tab", { name: "Query" })).toBeInTheDocument();
+
     for (const n of ["Overview", "Insights", "Documents", "Branches", "Backups", "Connect", "Settings"]) expect(screen.getByRole("tab", { name: n })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Query" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Query" }), "SELECT path FROM documents");
@@ -106,6 +107,26 @@ describe("console", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByText(/Stopped waiting/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+  });
+
+  it("keeps what was being written, reads a whole row and goes to where a mistake is", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    localStorage.setItem("marquire.draft.d1", JSON.stringify([{ text: "SELEC 1", id: null }]));
+    mockApi({ "GET /v1/databases/d1": dbs.items[0], "POST /v1/databases/d1/sql": [{ path: "a.md", title: "A" }] });
+    mount("/databases/d1#query");
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Query" });
+    expect(box).toHaveValue("SELEC 1");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Read row 1" }));
+    expect(screen.getByRole("heading", { name: "Row 1" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    const answered = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => String(init?.body).includes("SELEC")
+      ? Promise.resolve(new Response(JSON.stringify({ detail: "found: SELEC at Line: 1, Column: 3" }), { status: 400 })) : answered(url, init));
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await screen.findByRole("alert");
+    expect(box.selectionStart).toBe(2);
+    expect(box.selectionEnd).toBe(2);
   });
 
   it("searches the documents and says which section a match is in", async () => {

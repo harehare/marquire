@@ -1,3 +1,4 @@
+import { errorOffset } from "./sql";
 import { highlightMarkdown, hitsMarkdown, snippet } from "./search";
 import { SQL_BUILTIN_TABLES, sqlSuggestions, sqlTokens } from "./sql";
 import { extractTable, toCsv, toMarkdown, toTsv } from "./table";
@@ -126,4 +127,13 @@ describe("copying a result", () => {
   const t = { cols: ["a|b", "n"], rows: [["x\ty\nz", 1], ["=1+1", null], ["c\\|d", 2]] };
   it("keeps cells apart and formulas inert for a spreadsheet", () => expect(toTsv(t)).toBe("a|b\tn\nx y z\t1\n'=1+1\t\nc\\|d\t2"));
   it("escapes what would end a Markdown cell", () => expect(toMarkdown(t)).toBe("| a\\|b | n |\n| --- | --- |\n| x\ty z | 1 |\n| =1+1 |  |\n| c\\\\\\|d | 2 |\n"));
+});
+
+describe("errorOffset", () => {
+  it("finds the place the database names, counting characters", () => {
+    expect(errorOffset("found: ? at Line: 1, Column: 5", "a😀b ?")).toBe(5);
+    expect(errorOffset("at Line: 2, Column: 3", "SELECT\n  x")).toBe(9);
+    expect(errorOffset("unknown table: nope", "SELECT 1")).toBeNull();
+    expect(errorOffset("at Line: 9, Column: 1", "SELECT 1")).toBeNull();
+  });
 });

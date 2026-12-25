@@ -3,8 +3,10 @@ import { sqlSuggestions, sqlTokens, type Schema, type Suggestions } from "../lib
 
 export interface SqlEditorHandle {
   focus: () => void;
-  // The text selected in the box, trimmed: when there is one, that is what runs.
-  selection: () => string;
+  // The text selected in the box, trimmed, and where it starts: when there is one, that is what runs.
+  selection: () => { text: string; start: number };
+  // Puts the caret at a place in the text, without selecting anything or scrolling the page.
+  caret: (at: number) => void;
   insert: (text: string) => void;
 }
 
@@ -46,7 +48,11 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({
 
   useImperativeHandle(ref, () => ({
     focus: () => ta.current?.focus(),
-    selection: () => { const t = ta.current!; return t.value.slice(t.selectionStart, t.selectionEnd).trim(); },
+    selection: () => {
+      const t = ta.current!, raw = t.value.slice(t.selectionStart, t.selectionEnd);
+      return { text: raw.trim(), start: t.selectionStart + raw.length - raw.trimStart().length };
+    },
+    caret: (at) => { const t = ta.current!; t.focus({ preventScroll: true }); t.setSelectionRange(at, at); },
     insert: (text) => {
       const t = ta.current!;
       const start = t.selectionStart, end = t.selectionEnd;

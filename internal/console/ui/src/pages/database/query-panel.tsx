@@ -10,7 +10,8 @@ import { ResultTable } from "../../components/result-table";
 import { SqlEditor, type SqlEditorHandle } from "../../components/sql-editor";
 import { CopyButton, Note } from "../../components/ui";
 import { useAction } from "../../lib/hooks";
-import { SQL_BUILTIN_TABLES, type Schema } from "../../lib/sql";
+import { errorOffset, SQL_BUILTIN_TABLES, type Schema } from "../../lib/sql";
+import { ago, millis } from "../../lib/format";
 import { mem } from "../../lib/storage";
 import { SaveQueryDialog } from "./save-query";
 import { SavedQueries, useSavedQueries } from "./saved-queries";
@@ -19,6 +20,7 @@ import { SchemaList } from "./schema-list";
 const HISTORY_MAX = 20;
 const CHANGES_TABLES = /\b(create|drop|alter)\b/i;
 
+interface Ran { text: string; at?: number; ok?: boolean }
 type Out = { kind: "done"; result: QueryResult } | { kind: "unreachable"; message: string } | { kind: "cancelled" };
 
 // The SQL editor and its results. History stays in this browser; saved queries are the service's.
@@ -34,12 +36,16 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   const editor = useRef<SqlEditorHandle>(null);
   const top = useRef<HTMLDivElement>(null);
   const abort = useRef<AbortController | null>(null);
-  const [text, setText] = useState("");
+  const dk = `marquire.draft.${d.id}`;
+  const [draft] = useState(() => mem.get<{ text: string; id: string | null }>(dk)[0]); // what was being written before a reload
+  const [text, setText] = useState(draft?.text ?? "");
+  const latest = useRef(text);
+  latest.current = text;
   const [out, setOut] = useState<Out | null>(null);
-  const [history, setHistory] = useState<{ text: string }[]>(() => mem.get(hk));
+  const [history, setHistory] = useState<Ran[]>(() => mem.get(hk));
   const [tables, setTables] = useState<Schema>(SQL_BUILTIN_TABLES); // what completion offers
   const [running, setRunning] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(draft?.id ?? null);
   const [dialog, setDialog] = useState<"new" | "change" | null>(null);
   const saved = useSavedQueries(d.id, active);
   const open = saved.data?.find((q) => q.id === openId);
@@ -49,6 +55,8 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   const openSaved = (q: SavedQuery) => { load(q.query, q.id); address(q.id); };
   const loadText = (q: string) => { load(q); address(null); };
 
+  useEffect(() => { mem.set(dk, text ? [{ text, id: openId }] : []); }, [dk, text, openId]);
+
   // A query handed over from elsewhere (the first steps on an empty database).
   useEffect(() => { if (injected) load(injected.text); }, [injected]);
 
@@ -57,11 +65,15 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   useEffect(() => { if (linked && linked.id !== openId) load(linked.query, linked.id); }, [linked?.id]);
 
   const run = async () => {
-    const q = editor.current?.selection() || text.trim(); // run only the selection, if there is one
+    const picked = editor.current?.selection();
+    const q = picked?.text || text.trim(); // run only the selection, if there is one
+    const from = picked?.text ? picked.start : text.indexOf(q);
 
     if (!q || off || running) return;
-    const next = [{ text: q }, ...history.filter((e) => e.text !== q)].slice(0, HISTORY_MAX);
-    mem.set(hk, next); setHistory(next);
+    const entry: Ran = { text: q, at: Date.now() };
+    const next = [entry, ...history.filter((e) => e.text !== q)].slice(0, HISTORY_MAX);
+    const keep = (list: Ran[]) => { mem.set(hk, list); setHistory(list); };
+    keep(next);
     const control = new AbortController();
     abort.current = control;
     setRunning(true); // the last result stays on screen until this one arrives, so nothing moves
@@ -70,6 +82,11 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
     try {
       const result = await runQuery(d.id, q, control.signal);
       setOut({ kind: "done", result });
+      keep(next.map((e) => (e === entry ? { ...e, ok: result.ok } : e)));
+      const at = result.ok ? null : errorOffset(failureText(result), q);
+
+      // Only while the text is still the one that ran: it must not move someone who is typing.
+      if (at !== null && latest.current === text) editor.current?.caret(from + at);
 
       if (result.ok && CHANGES_TABLES.test(q)) void qc.invalidateQueries({ queryKey: ["sql", d.id, "tables"] });
     } catch (e) { setOut(control.signal.aborted ? { kind: "cancelled" } : { kind: "unreachable", message: e instanceof Error ? e.message : String(e) }); }
@@ -133,7 +150,12 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
           {history.length > 0 && (
             <div>
               <div className="side-top"><h2 className="sub">History</h2><button className="link" type="button" onClick={() => { mem.set(hk, []); setHistory([]); }}>Clear</button></div>
-              <ul className="plain">{history.map((e) => <li key={e.text}><button className="link item" type="button" title={e.text} onClick={() => loadText(e.text)}>{e.text.replace(/\s+/g, " ").slice(0, 60)}</button></li>)}</ul>
+              <ul className="plain">{history.map((e) => (
+                <li key={e.text} className="ran">
+                  <button className="link item" type="button" title={e.text} onClick={() => loadText(e.text)}>{e.text.replace(/\s+/g, " ").slice(0, 60)}</button>
+                  {e.at && <span className="muted when">{ago(new Date(e.at).toISOString())}{e.ok === false && <span className="failed"> · failed</span>}</span>}
+                </li>
+              ))}</ul>
             </div>
           )}
         </div>
@@ -144,7 +166,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
 }
 
 function Done({ r, name }: { r: QueryResult; name: string }) {
-  const status = `${r.status} · ${r.ms} ms` + (r.cold ? " · cold start (the database was asleep and woke for this query)" : "");
+  const status = `${r.status} · ${r.ms} ms` + (r.dbMs === undefined ? "" : ` (database ${millis(r.dbMs)})`) + (r.cold ? " · cold start (the database was asleep and woke for this query)" : "");
 
   if (r.ok) return <ResultTable data={r.data} name={name} status={status} />;
   return (

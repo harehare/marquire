@@ -1,7 +1,7 @@
 import { ApiError, tokenStore } from "./client";
 import { extractTable, toObjects } from "../lib/table";
 
-export interface QueryResult { status: number; ok: boolean; data: unknown; ms: number; cold: boolean }
+export interface QueryResult { status: number; ok: boolean; data: unknown; ms: number; cold: boolean; dbMs?: number }
 
 // Runs a query through the gateway. Unlike api(), it needs the response headers, and a
 // 503 + Retry-After while the database wakes up is retried once.
@@ -21,7 +21,8 @@ async function post(id: string, route: "sql" | "search", body: unknown, signal?:
   const raw = await res.text();
   let data: unknown = null;
   try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
-  return { status: res.status, ok: res.ok, data, ms: Math.round(performance.now() - t0), cold: res.headers.get("X-Marquire-Cold-Start") === "true" };
+  const timing = /(?:^|,)\s*db;dur=([\d.]+)/.exec(res.headers.get("Server-Timing") ?? "");
+  return { dbMs: timing ? Number(timing[1]) : undefined, status: res.status, ok: res.ok, data, ms: Math.round(performance.now() - t0), cold: res.headers.get("X-Marquire-Cold-Start") === "true" };
 }
 
 export function failureText(r: QueryResult): string {

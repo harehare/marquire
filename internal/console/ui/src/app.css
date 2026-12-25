@@ -228,7 +228,7 @@ button.usermenu .who{max-width:220px;overflow:hidden;text-overflow:ellipsis;whit
 /* The result keeps its height whatever it holds: a shorter one must not pull the page back up. */
 .result{min-height:max(280px,calc(100vh - 370px));transition:opacity .15s}.result.busy{opacity:.55}
 .result .scroll{max-height:max(200px,calc(100vh - 450px))}
-.result .toolbar{margin-bottom:var(--s3)}.result .toolbar>.grow{white-space:nowrap}@media(max-width:720px){.result .toolbar>.grow{white-space:normal}}
+.result .toolbar{margin-bottom:var(--s3)}.result .toolbar>.grow{flex:1 0 100%}
 .scroll{max-height:min(70vh,640px);border:1px solid var(--line);background:var(--base)}
 .scroll:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 table.grid-table{width:max-content;min-width:100%;font-size:13px}
@@ -448,3 +448,15 @@ p a,.muted a,.notice a{text-decoration:underline}
 input[type=radio]{width:16px;height:16px;min-height:0;flex:none;margin:0;padding:0;accent-color:var(--accent)}
 /* The lines that differ go under the document's name, the whole width. */
 .diff ul.plain li{flex-wrap:wrap;justify-content:flex-start}.diff ul.plain li>pre,.diff ul.plain li>p,.diff ul.plain li>div{flex:0 0 100%;min-width:0}
+/* Searching again keeps the last matches, dimmed, and the page as tall as it was. */
+.search-results{min-height:max(280px,calc(100vh - 260px))}.busy{opacity:.55}
+/* The facts about a database on one line each, so the work below starts higher. */
+@media(min-width:901px){.card.meta{padding:var(--s3) var(--s4);align-items:center;column-gap:var(--s5);font-size:13px}.card.meta code{font-size:12px}.card.meta>div{display:flex;align-items:center;gap:var(--s2)}}
+table.grid-table td.rownum,table.grid-table th.rownum{width:1%;text-align:right;color:var(--faint);white-space:nowrap}
+.rownum .link{color:var(--faint);font:12px var(--mono)}.rownum .link:hover{color:var(--accent)}
+.thbtn{overflow:hidden;text-overflow:ellipsis}
+.resizer{position:absolute;top:0;right:0;bottom:0;width:7px;cursor:col-resize;touch-action:none;border-right:1px solid var(--line)}
+.resizer:hover,.resizer:focus-visible{border-right:3px solid var(--accent);outline:0}
+.rowfull{margin:0 0 var(--s4);max-height:55vh;overflow:auto}.rowfull>div{padding:var(--s2);border-top:1px solid var(--line)}
+.rowfull dt{font:500 12px var(--mono);color:var(--dim)}.rowfull dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+ul.plain li.ran{display:block}.ran .when{display:block;font-size:11px}.ran .failed{color:var(--error)}
