@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { cellText, download, extractTable, toCsv, toObjects } from "../lib/table";
+import { cellText, download, extractTable, toCsv, toMarkdown, toObjects, toTsv } from "../lib/table";
 import { stamp } from "../lib/format";
 import { Modal } from "./dialog";
 import { CopyButton } from "./ui";
@@ -47,14 +47,17 @@ export function ResultTable({ data, name = "result", status }: { data: unknown; 
       return (isNum[c] ? (x as number) - (y as number) : cellText(x).localeCompare(cellText(y), undefined, { numeric: true })) * sort.dir;
     });
   }
+  const shown = { cols, rows: list }; // what leaves the screen keeps the order on it
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   return (
     <div>
       <div className="toolbar">
         {stat(` · ${plural(rows.length, "row")}` + (rows.length > MAX_ROWS ? `, showing ${MAX_ROWS}` : "") + ` · ${plural(cols.length, "column")}`)}
         <label className="check"><input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} />Wrap long text</label>
-        <button className="secondary" type="button" onClick={() => download(`${name}-${stamp()}.csv`, "text/csv;charset=utf-8", toCsv(t))}>CSV</button>
-        <button className="secondary" type="button" onClick={() => download(`${name}-${stamp()}.json`, "application/json", JSON.stringify(toObjects(t), null, 2))}>JSON</button>
+        <CopyButton text={() => toTsv(shown)} className="secondary" />
+        <CopyButton text={() => toMarkdown(shown)} className="secondary" label="Copy as Markdown" />
+        <button className="secondary" type="button" onClick={() => download(`${name}-${stamp()}.csv`, "text/csv;charset=utf-8", toCsv(shown))}>CSV</button>
+        <button className="secondary" type="button" onClick={() => download(`${name}-${stamp()}.json`, "application/json", JSON.stringify(toObjects(shown), null, 2))}>JSON</button>
       </div>
       <div className={"scroll" + (wrap ? " wrap" : "")} tabIndex={0} role="region" aria-label="Query result">
         <table className="grid-table">
@@ -84,7 +87,7 @@ export function ResultTable({ data, name = "result", status }: { data: unknown; 
           </tbody>
         </table>
       </div>
-      {rows.length > MAX_ROWS && <p className="muted gap-top">Only the first {MAX_ROWS} rows are shown here, the downloads hold all of them.</p>}
+      {rows.length > MAX_ROWS && <p className="muted gap-top">Only the first {MAX_ROWS} rows are shown here, a copy or a download holds all of them.</p>}
       {viewing && <CellDialog column={viewing.column} value={viewing.value} onClose={() => setViewing(null)} />}
     </div>
   );

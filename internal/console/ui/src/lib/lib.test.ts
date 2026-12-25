@@ -1,6 +1,6 @@
 import { highlightMarkdown, hitsMarkdown, snippet } from "./search";
 import { SQL_BUILTIN_TABLES, sqlSuggestions, sqlTokens } from "./sql";
-import { extractTable, toCsv } from "./table";
+import { extractTable, toCsv, toMarkdown, toTsv } from "./table";
 import { ApiError, describeError } from "../api/client";
 import { ago, device, human, plural, shortIds } from "./format";
 
@@ -120,4 +120,10 @@ describe("figures", () => {
 
 it("explains a change made at the same moment without protocol words", () => {
   expect(describeError(new ApiError({ title: "Precondition Failed", detail: "retry with the new ETag" }, 412))).toMatch(/^Someone changed this/);
+});
+
+describe("copying a result", () => {
+  const t = { cols: ["a|b", "n"], rows: [["x\ty\nz", 1], ["=1+1", null], ["c\\|d", 2]] };
+  it("keeps cells apart and formulas inert for a spreadsheet", () => expect(toTsv(t)).toBe("a|b\tn\nx y z\t1\n'=1+1\t\nc\\|d\t2"));
+  it("escapes what would end a Markdown cell", () => expect(toMarkdown(t)).toBe("| a\\|b | n |\n| --- | --- |\n| x\ty z | 1 |\n| =1+1 |  |\n| c\\\\\\|d | 2 |\n"));
 });

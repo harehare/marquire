@@ -414,6 +414,11 @@ func (s *Store) DeleteMembership(ctx context.Context, orgID ids.OrgID, userID st
 		return err
 	}
 
+	// What they shared is the organization's; the rest was only theirs to see.
+	if _, err := s.exec(ctx, `DELETE FROM saved_queries WHERE org_id = ? AND user_id = ? AND shared = 0`, orgID, userID); err != nil {
+		return err
+	}
+
 	return s.one(ctx, `DELETE FROM memberships WHERE org_id = ? AND user_id = ?`, orgID, userID)
 }
 

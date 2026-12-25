@@ -87,12 +87,12 @@ export const Note = ({ kind, children }: { kind?: "ok" | "error"; children: Reac
   <div className={cx("notice", kind)} role={kind === "error" ? "alert" : kind ? "status" : undefined}>{children}</div>
 );
 
-export function CopyButton({ text, className = "secondary small", label = "Copy" }: { text: string; className?: string; label?: string }) {
+export function CopyButton({ text, className = "secondary small", label = "Copy" }: { text: string | (() => string); className?: string; label?: string }) {
   const [state, setState] = useState<string | null>(null);
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setState("Copied"); } catch { setState("Select and copy"); } // the clipboard needs https or localhost
+    try { await navigator.clipboard.writeText(typeof text === "string" ? text : text()); setState("Copied"); } catch { setState("Select and copy"); } // the clipboard needs https or localhost
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setState(null), 1500);
   };

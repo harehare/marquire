@@ -7,6 +7,7 @@ const TEXT: Record<string, string> = {
   "backup.create": "Backed up a database", "backup.schedule": "Scheduled backup", "backup.delete": "Deleted a backup", "backup.expire": "A backup expired",
   "backup.export": "Prepared a backup download", "backup.download": "Downloaded a backup", "backup_policy.set": "Changed the backup schedule",
   "review.request": "Asked for a review", "review.approve": "Approved a branch", "review.close": "Closed a review",
+  "saved_query.share": "Shared a query", "saved_query.update": "Changed a shared query", "saved_query.unshare": "Stopped sharing a query", "saved_query.delete": "Deleted a shared query",
   "token.create": "Created a token", "token.revoke": "Revoked a token", "grant.create": "Connected an application", "grant.revoke": "Disconnected an application",
   "invitation.create": "Invited someone", "invitation.accept": "Joined the organization", "invitation.revoke": "Revoked an invitation", "member.remove": "Removed a member",
   "webhook.create": "Added a webhook", "webhook.update": "Changed a webhook", "webhook.delete": "Deleted a webhook",

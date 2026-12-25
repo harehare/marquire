@@ -1,69 +1,59 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { runQuery, failureText, selectRows, type QueryResult } from "../../api/query";
-import type { Database } from "../../api/types";
+import { useNavigate, useSearchParams } from "react-router";
+import { api } from "../../api/client";
+import { runQuery, failureText, type QueryResult } from "../../api/query";
+import type { Database, SavedQuery } from "../../api/types";
 import { useMe } from "../../auth/session";
+import { useConfirm } from "../../components/dialog";
 import { ResultTable } from "../../components/result-table";
 import { SqlEditor, type SqlEditorHandle } from "../../components/sql-editor";
+import { CopyButton, Note } from "../../components/ui";
+import { useAction } from "../../lib/hooks";
 import { SQL_BUILTIN_TABLES, type Schema } from "../../lib/sql";
 import { mem } from "../../lib/storage";
+import { SaveQueryDialog } from "./save-query";
+import { SavedQueries, useSavedQueries } from "./saved-queries";
+import { SchemaList } from "./schema-list";
 
-const HISTORY_MAX = 20, SAVED_MAX = 50;
+const HISTORY_MAX = 20;
+const CHANGES_TABLES = /\b(create|drop|alter)\b/i;
 
-interface Entry { name?: string; text: string }
 type Out = { kind: "running" } | { kind: "done"; result: QueryResult } | { kind: "unreachable"; message: string };
-type SchemaView = { kind: "none" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "loaded"; tables: string[]; cols: [string, string][][] };
 
-function SideList({ title, items, onLoad, onRemove }: { title: string; items: Entry[]; onLoad: (e: Entry) => void; onRemove?: (i: number) => void }) {
-  if (!items.length) return null;
-  return (
-    <div>
-      <h3>{title}</h3>
-      <ul className="plain">
-        {items.map((e, i) => (
-          <li key={i}>
-            <button className="link item" type="button" title={e.text} onClick={() => onLoad(e)}>{e.name || e.text.replace(/\s+/g, " ").slice(0, 60)}</button>
-            {onRemove && <button className="link x" type="button" aria-label="remove" onClick={() => onRemove(i)}>×</button>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-// The SQL editor and its results. History and saved queries stay in this browser.
-export function QueryPanel({ d, injected }: { d: Database; injected: { text: string; n: number } | null }) {
+// The SQL editor and its results. History stays in this browser; saved queries are the service's.
+export function QueryPanel({ d, active, injected }: { d: Database; active: boolean; injected: { text: string; n: number } | null }) {
   const me = useMe();
+  const qc = useQueryClient();
+  const ask = useConfirm();
+  const act = useAction();
+  const navigate = useNavigate();
+  const wanted = useSearchParams()[0].get("saved");
   const off = d.state !== "active" || !me.user.email_verified;
-  const hk = `marquire.history.${d.id}`, sk = `marquire.saved.${d.id}`;
+  const hk = `marquire.history.${d.id}`;
   const editor = useRef<SqlEditorHandle>(null);
+  const result = useRef<HTMLDivElement>(null);
   const [text, setText] = useState("");
   const [out, setOut] = useState<Out | null>(null);
-  const [saveName, setSaveName] = useState("");
-  const [history, setHistory] = useState<Entry[]>(() => mem.get<Entry>(hk));
-  const [saved, setSaved] = useState<Entry[]>(() => mem.get<Entry>(sk));
-  const [schema, setSchema] = useState<SchemaView>({ kind: "none" });
+  const [history, setHistory] = useState<{ text: string }[]>(() => mem.get(hk));
+  const [tables, setTables] = useState<Schema>(SQL_BUILTIN_TABLES); // what completion offers
   const [running, setRunning] = useState(false);
-  const tables: Schema = schema.kind === "loaded"
-    ? Object.fromEntries(schema.tables.map((t, i) => [t.toLowerCase(), schema.cols[i]])) // what completion offers
-    : SQL_BUILTIN_TABLES;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<"new" | "change" | null>(null);
+  const saved = useSavedQueries(d.id, active);
+  const open = saved.data?.find((q) => q.id === openId);
+
+  const load = (q: string, from: string | null = null) => { setText(q); setOpenId(from); editor.current?.focus(); };
+  const address = (id: string | null) => void navigate({ search: id ? "?saved=" + id : "", hash: "query" }, { replace: true });
+  const openSaved = (q: SavedQuery) => { load(q.query, q.id); address(q.id); };
+  const loadText = (q: string) => { load(q); address(null); };
 
   // A query handed over from elsewhere (the first steps on an empty database).
-  useEffect(() => {
-    if (!injected) return;
-    setText(injected.text);
-    editor.current?.focus();
-  }, [injected]);
+  useEffect(() => { if (injected) load(injected.text); }, [injected]);
 
-  const load = (e: Entry) => { setText(e.text); editor.current?.focus(); };
-
-  const showSchema = async () => {
-    setSchema({ kind: "loading" });
-    try {
-      const names = (await selectRows(d.id, "SHOW TABLES")).map((r) => String(r[0]));
-      const cols = await Promise.all(names.map(async (t) => (await selectRows(d.id, "DESCRIBE " + t)).map((c): [string, string] => [String(c[0]), String(c[1])])));
-      setSchema({ kind: "loaded", tables: names, cols });
-    } catch (e) { setSchema({ kind: "error", message: e instanceof Error ? e.message : String(e) }); }
-  };
+  // A link to a saved query opens it. It is for the person to run.
+  const linked = saved.data?.find((q) => q.id === wanted);
+  useEffect(() => { if (linked && linked.id !== openId) load(linked.query, linked.id); }, [linked?.id]);
 
   const run = async () => {
     const q = editor.current?.selection() || text.trim(); // run only the selection, if there is one
@@ -72,59 +62,69 @@ export function QueryPanel({ d, injected }: { d: Database; injected: { text: str
     const next = [{ text: q }, ...history.filter((e) => e.text !== q)].slice(0, HISTORY_MAX);
     mem.set(hk, next); setHistory(next);
     setRunning(true); setOut({ kind: "running" });
-    try { setOut({ kind: "done", result: await runQuery(d.id, q) }); }
-    catch (e) { setOut({ kind: "unreachable", message: e instanceof Error ? e.message : String(e) }); }
+    try {
+      const result = await runQuery(d.id, q);
+      setOut({ kind: "done", result });
+
+      if (result.ok && CHANGES_TABLES.test(q)) void qc.invalidateQueries({ queryKey: ["sql", d.id, "tables"] });
+    } catch (e) { setOut({ kind: "unreachable", message: e instanceof Error ? e.message : String(e) }); }
     setRunning(false);
   };
 
-  const save = () => {
-    const q = text.trim(), name = saveName.trim();
+  // On a narrow screen the result is below the lists, out of sight.
+  useEffect(() => { if (out && out.kind !== "running") result.current?.scrollIntoView?.({ block: "nearest" }); }, [out]);
 
-    if (!q || !name) return;
-    const next = [{ name, text: q }, ...saved.filter((e) => e.name !== name)].slice(0, SAVED_MAX);
-    mem.set(sk, next); setSaved(next); setSaveName("");
+  const path = `/databases/${d.id}/queries/${openId}`;
+  const remove = async (q: SavedQuery) => {
+    const shared = q.visibility === "organization";
+
+    if (!(await ask(`Delete ${q.name}?`, shared ? "It is gone for everyone in the organization." : "It is only yours, so nobody else loses it.", "Delete query"))) return;
+
+    if (await act(() => api("DELETE", path), `Deleted ${q.name}.`)) { setOpenId(null); address(null); }
   };
 
   return (
     <div>
+      {wanted && saved.data && !linked && <Note>The saved query this link leads to is not here: it was deleted, or it is not shared with you.</Note>}
       <div className="card query">
         <div>
           {off && <div className="muted gap-bottom">Queries are available when the database is active.</div>}
-          <div className="toolbar">
+          {open && (
+            <div className="saved-head">
+              <div className="grow">
+                <strong>{open.name}</strong>
+                <span className="muted">{open.mine ? (open.visibility === "organization" ? `Shared with ${me.org.name}` : "Only you can see it") : `Shared by ${open.author ?? "a former member"}`}{text !== open.query && " · edited"}</span>
+              </div>
+              {open.visibility === "organization" && <CopyButton label="Copy link" text={() => `${location.origin}${location.pathname}?saved=${open.id}#query`} />}
+              {open.mine && <button className="secondary small" type="button" disabled={off} onClick={() => setDialog("change")}>Name and sharing…</button>}
+              {(open.mine || me.role !== "member") && <button className="danger small" type="button" disabled={off} onClick={() => void remove(open)}>Delete</button>}
+            </div>
+          )}
+          <SqlEditor ref={editor} value={text} onChange={setText} tables={tables} onRun={() => void run()} />
+          <div className="toolbar gap-top">
             <button className="primary" type="button" disabled={off || running || !text.trim()} onClick={() => void run()}>Run</button>
             <span className="muted grow" title="⌘/Ctrl+Enter runs the selected text, or the whole query. Ctrl+Space opens suggestions; Tab or Enter accepts one.">⌘/Ctrl+Enter</span>
-            <input placeholder="Save as…" aria-label="name for the saved query" autoComplete="off" maxLength={60} value={saveName} onChange={(e) => setSaveName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />
-            <button className="secondary" type="button" disabled={!text.trim() || !saveName.trim()} onClick={save}>Save</button>
+            {open?.mine && <button className="secondary" type="button" disabled={off || !text.trim() || text === open.query} onClick={() => void act(() => api("PATCH", path, { query: text }), `Saved ${open.name}.`)}>Save changes</button>}
+            <button className="secondary" type="button" disabled={off || !text.trim()} onClick={() => setDialog("new")}>{open ? "Save as new…" : "Save…"}</button>
           </div>
-          <SqlEditor ref={editor} value={text} onChange={setText} tables={tables} onRun={() => void run()} />
         </div>
         <div className="side">
-          <div>
-            <h3>Schema</h3>
+          <SchemaList id={d.id} active={active && !off} onInsert={(t) => editor.current?.insert(t)} onColumns={(s) => setTables((x) => ({ ...x, ...s }))} />
+          <SavedQueries id={d.id} active={active} off={off} current={openId ?? undefined} onOpen={openSaved} onLoad={loadText} />
+          {history.length > 0 && (
             <div>
-              {schema.kind === "loading" && <div className="muted">Loading…</div>}
-              {schema.kind === "error" && <div className="muted">Could not load the schema: {schema.message}</div>}
-              {schema.kind === "loaded" && schema.tables.map((t, i) => (
-                <details key={t}>
-                  <summary>
-                    <button className="link item" type="button" onClick={(ev) => { ev.preventDefault(); editor.current?.insert(t); }}>{t}</button>
-                  </summary>
-                  <ul className="plain cols">{schema.cols[i].map((c) => <li key={c[0]} className="mono">{c[0]} <span className="muted">{c[1]}</span></li>)}</ul>
-                </details>
-              ))}
+              <div className="side-top"><h3>History</h3><button className="link" type="button" onClick={() => { mem.set(hk, []); setHistory([]); }}>Clear</button></div>
+              <ul className="plain">{history.map((e) => <li key={e.text}><button className="link item" type="button" title={e.text} onClick={() => loadText(e.text)}>{e.text.replace(/\s+/g, " ").slice(0, 60)}</button></li>)}</ul>
             </div>
-            <button className="secondary" type="button" disabled={off} onClick={() => void showSchema()}>{schema.kind === "loaded" ? "Reload" : "Load tables"}</button>
-          </div>
-          <SideList title="Saved" items={saved} onLoad={load} onRemove={(i) => { const l = saved.filter((_, j) => j !== i); mem.set(sk, l); setSaved(l); }} />
-          <SideList title="History" items={history} onLoad={load} />
+          )}
         </div>
       </div>
-      <div className="card result" hidden={!out}>
+      <div className="card result" ref={result} hidden={!out}>
         {out?.kind === "running" && <div className="muted">Running…</div>}
         {out?.kind === "unreachable" && <div className="notice error" role="alert">Could not reach the service: {out.message}</div>}
-        {out?.kind === "done" && <Done r={out.result} name={d.name} />}
+        {out?.kind === "done" && <Done r={out.result} name={open?.name.replace(/[^\p{L}\p{N}_-]+/gu, "-") || d.name} />}
       </div>
+      {dialog && <SaveQueryDialog id={d.id} text={text} saved={dialog === "change" ? open : undefined} onClose={() => setDialog(null)} onSaved={(q) => { setOpenId(q.id); address(q.id); }} />}
     </div>
   );
 }

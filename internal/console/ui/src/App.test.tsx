@@ -200,6 +200,33 @@ describe("console", () => {
     expect(screen.getByText("1 of 2 documents")).toBeInTheDocument();
   });
 
+  it("saves a query and shares it, opens one from a link without running it, and moves the browser's own", async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    sessionStorage.setItem("marquire.token", "s3");
+    localStorage.setItem("marquire.saved.d1", JSON.stringify([{ name: "old", text: "SELECT 0" }]));
+    const theirs = { id: "q1", name: "Stale pages", query: "SELECT path FROM documents", visibility: "organization", mine: false, author: "bob@example.com", create_time: "2026-01-01T00:00:00Z", update_time: "2026-01-01T00:00:00Z" };
+    mockApi({ "GET /v1/databases/d1": dbs.items[0], "GET /v1/databases/d1/queries": { items: [theirs] }, "POST /v1/databases/d1/queries": { ...theirs, id: "q2", name: "Mine", mine: true }, "POST /v1/databases/d1/sql": [{ table: "documents", kind: "built-in" }] });
+    mount("/databases/d1?saved=q1#query");
+    const box = await screen.findByRole("textbox", { name: "Query" });
+    await waitFor(() => expect(box).toHaveValue(theirs.query));
+    expect(screen.getByText("Shared by bob@example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    const sent = (path: string) => vi.mocked(fetch).mock.calls.filter(([u, i]) => u === path && i?.method === "POST").map(([, i]) => JSON.parse(String(i?.body)) as Record<string, unknown>);
+    expect(sent("/v1/databases/d1/sql")).toEqual([{ query: "SHOW TABLES" }]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Save as new…" }));
+    await userEvent.type(screen.getByLabelText("Name"), "Mine");
+    expect(screen.getByRole("radio", { name: /Only me/ })).toBeChecked();
+    await userEvent.click(screen.getAllByRole("radio")[1]);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent("/v1/databases/d1/queries")).toEqual([{ name: "Mine", query: theirs.query, visibility: "organization" }]));
+
+    await userEvent.click(screen.getByRole("button", { name: "Move to my account" }));
+    await waitFor(() => expect(screen.queryByText("Saved in this browser")).toBeNull());
+    expect(sent("/v1/databases/d1/queries")[1]).toEqual({ name: "old", query: "SELECT 0" });
+    expect(localStorage.getItem("marquire.saved.d1")).toBe("[]");
+  });
+
   it("does not call a database empty before its size was measured", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     const unmeasured = { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 0, queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }] };

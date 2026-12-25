@@ -19,12 +19,24 @@ export function extractTable(data: unknown): Table | null {
 
 export const cellText = (v: unknown) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-// RFC 4180 quoting; a text cell that a spreadsheet would run as a formula gets a leading quote.
+// A text cell that a spreadsheet would run as a formula gets a leading quote.
+const inert = (v: unknown) => {
+  const t = cellText(v);
+  return typeof v === "string" && /^[=+@\t\r]|^-(?![\d.]+$)/.test(t) ? "'" + t : t;
+};
+
+// To paste into a spreadsheet, which puts tabs in columns.
+export const toTsv = ({ cols, rows }: Table) => [cols, ...rows].map((r) => r.map((v) => inert(v).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
+
+export function toMarkdown({ cols, rows }: Table): string {
+  const line = (r: unknown[]) => "| " + r.map((v) => cellText(v).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\s*[\r\n]+\s*/g, " ")).join(" | ") + " |";
+  return [line(cols), "|" + " --- |".repeat(cols.length), ...rows.map(line)].join("\n") + "\n";
+}
+
+// RFC 4180 quoting.
 export function toCsv({ cols, rows }: Table): string {
   const q = (v: unknown) => {
-    let t = cellText(v);
-
-    if (typeof v === "string" && /^[=+@\t\r]|^-(?![\d.]+$)/.test(t)) t = "'" + t;
+    const t = inert(v);
     return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
   };
   return [cols.map(q), ...rows.map((r) => r.map(q))].map((r) => r.join(",")).join("\r\n") + "\r\n";

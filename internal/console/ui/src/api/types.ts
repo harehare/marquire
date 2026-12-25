@@ -109,6 +109,8 @@ export interface ImportResult {
 }
 
 export interface Insight { shape_id: string; shape: string; queries: number; errors: number; total_ms: number; avg_ms: number; max_ms: number; bytes_out: number }
+export type Visibility = "private" | "organization";
+export interface SavedQuery { id: string; name: string; query: string; visibility: Visibility; mine: boolean; author?: string; create_time: string; update_time: string }
 export interface SearchReport { enabled: boolean; from: string; to: string; retention_days: number; items: { query: string; searches: number; empty: number }[] }
 export interface InsightReport { from: string; to: string; retention_days: number; items: Insight[] }
 

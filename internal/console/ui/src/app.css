@@ -415,3 +415,9 @@ form.row+p{margin-top:var(--s3)}
 .md-at{background:var(--accent-dim);box-shadow:inset 2px 0 var(--accent);padding-left:var(--s2)}
 @media(max-width:900px){.docs-split{grid-template-columns:minmax(0,1fr)}.docs-list{position:static;max-height:none}.docs-split.reading .docs-list,.docs-split:not(.reading) .docs-reader{display:none}.docs-back{display:block}.docs-reader{scroll-margin-top:0}.tree button{min-height:36px}}
 @media(max-width:720px){.docs-bar{flex-wrap:wrap}.docs-bar .grow{flex:1 0 100%}}
+/* Query: the open saved query above the editor, and who sees one. */
+.saved-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-bottom:var(--s3)}.saved-head .grow{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}.saved-head .muted{display:block;font-size:12px}
+.side-top{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2)}.side-top .link{font-size:12px}.side-note{flex:none;font-size:11px}.side .link.item.on{color:var(--ink);font-weight:700}div.cols{margin-left:var(--s3);font-size:12px}
+.choices{display:grid;gap:var(--s2);margin:0;padding:0;border:0}.choices legend{padding:0 0 var(--s2);color:var(--dim);font-size:13px}
+label.choice{display:flex;align-items:flex-start;gap:var(--s3);padding:var(--s3);border:1px solid var(--line);color:var(--ink);font-size:14px;cursor:pointer}label.choice:has(:checked){border-color:var(--accent);background:var(--accent-dim)}label.choice .muted{display:block;font-size:12px}label.choice input{flex:none;width:16px;height:16px;margin-top:2px;accent-color:var(--accent)}
+.result .toolbar{flex-wrap:wrap}

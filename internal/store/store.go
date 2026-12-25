@@ -873,6 +873,13 @@ type Store interface {
 	// AddBranchWriter notes that the user has changed the branch; ListBranchWriters is who has.
 	AddBranchWriter(ctx context.Context, branchID ids.DatabaseID, userID string) error
 	ListBranchWriters(ctx context.Context, branchID ids.DatabaseID) ([]User, error)
+	CreateSavedQuery(ctx context.Context, q SavedQuery) error
+	// GetSavedQuery returns it whoever may see it: ask VisibleTo.
+	GetSavedQuery(ctx context.Context, dbID ids.DatabaseID, id string) (SavedQuery, error)
+	// ListSavedQueries lists the user's own and the shared ones, by name.
+	ListSavedQueries(ctx context.Context, dbID ids.DatabaseID, userID string) ([]SavedQuery, error)
+	UpdateSavedQuery(ctx context.Context, q SavedQuery) error
+	DeleteSavedQuery(ctx context.Context, id string) error
 	CreateCITrust(ctx context.Context, t CITrust) error
 	// GetCITrust returns it whatever its organization.
 	GetCITrust(ctx context.Context, id string) (CITrust, error)

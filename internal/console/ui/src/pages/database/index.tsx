@@ -135,7 +135,7 @@ function DatabaseView({ id }: { id: string }) {
         {DATABASE_TABS.map(([k]) => (
           <div key={k} className="tabpanel" role="tabpanel" id={"panel-" + k} aria-labelledby={"tab-" + k} hidden={tab !== k}>
             {k === "overview" && <><MetricsCard id={d.id} active={tab === k && d.state === "active"} /><OverviewPanel d={d} active={tab === k} onTag={(t) => { setFilter("#" + t); setTab("documents"); }} /></>}
-            {k === "query" && <QueryPanel d={d} injected={injected} />}
+            {k === "query" && <QueryPanel d={d} active={tab === k} injected={injected} />}
             {k === "search" && <SearchPanel d={d} />}
             {k === "branches" && <BranchesPanel d={d} />}
             {k === "settings" && <SettingsPanel d={d} />}

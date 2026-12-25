@@ -11,7 +11,7 @@ The first screen shows totals for the organization, a card for each database, qu
 | Tab | What is there |
 | --- | --- |
 | Overview | **Usage** (CPU, memory and the size of the store over the last hour, day or week, with the plan's limits as a dashed line; a gap means the database was stopped), then counts of documents, headings, code blocks and tags, code by language, and the largest documents. An empty database offers sample documents instead |
-| Query | A SQL editor with completion and highlighting, and sortable results |
+| Query | A SQL editor with completion and highlighting, sortable results to copy or download, and [saved queries](#saved-queries) |
 | Search | Full-text search of what the documents say, best match first. Turn on **Markdown** to read the matches as one text, grouped by document, and copy or download it |
 | Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. Also what people search for, if you choose to keep it. [More](insights.md) |
 | Documents | Folders on the left, the open document on the right. Filter by path, title or `#tag`, add, replace and delete |
@@ -28,13 +28,26 @@ An open document has its own address (`?doc=guides/start.md#documents`), so it c
 
 The document is put together from the blocks mq-db parsed: headings, lists, tables, code, links and front matter. Bold and italic are not kept, and images show as their description. mq-db does not keep the Markdown source, so keep your own copy of the files.
 
+## Saved queries
+
+**Save…** in the Query tab keeps a query by name, for this database, and asks who can see it:
+
+- **Only me**: nobody else sees it, administrators of the organization included.
+- **The organization**: every member who can read the database sees it under **Shared with me**, with your address. **Copy link** gives an address that opens it. Opening one never runs it.
+
+Only the author can change a query; others save a copy with **Save as new…**. An owner or admin can delete a shared one. When a member leaves, what they shared stays and the rest is deleted. Sharing, changing and deleting a shared query are in the organization's activity.
+
+A query is kept as it is written, with the values in it, on the service, where whoever operates it could read it. It does not change what a person may do: running a query needs their own access. A member saves at most 100 in a database, and saving needs the `db:write` scope. A branch or a restore starts with none. The same is in the API at `/v1/databases/{id}/queries`.
+
+The history of what you ran stays in your browser. So did saved queries before the service kept them: **Move to my account** under **Saved in this browser** takes them over.
+
 ## Getting around
 
 **⌘K** (Ctrl+K on Windows and Linux) opens a box that jumps to any database, section or screen: type a few letters of each, such as `docs back`. The open section is in the address, so a link leads to it. The account menu switches between the light and dark theme; without a choice, the console follows your system.
 
 ## What counts as a query
 
-The console reads your data through the same gateway as the API, so its requests count against the monthly [limit](../reference/limits.md): opening the overview or the document list, opening a document (two: its text, and what links to it) and each upload.
+The console reads your data through the same gateway as the API, so its requests count against the monthly [limit](../reference/limits.md): opening the overview, the document list or the Query tab (one, for the names of the tables), opening a table there to see its columns, opening a document (two: its text, and what links to it) and each upload.
 
 ## Settings
 

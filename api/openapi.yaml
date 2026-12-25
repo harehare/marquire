@@ -1022,6 +1022,46 @@ paths:
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/SearchReport'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/queries:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listSavedQueries
+      tags: [databases]
+      summary: The queries the caller saved for a database, and those shared with the organization
+      description: Needs `db:read`. A private query of someone else is not listed, whatever the caller's role.
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/SavedQueryList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createSavedQuery
+      tags: [databases]
+      summary: Save a query by name
+      description: |
+        Needs `db:write`. The query is kept as it is written, values included, and is not run. A member saves at most
+        100 in a database, each under a name of its own (`409` if they have used it).
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SavedQueryCreate'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/SavedQuery'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/queries/{query_id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {name: query_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}]
+    patch:
+      operationId: updateSavedQuery
+      tags: [databases]
+      summary: Rename, rewrite, share or stop sharing a saved query
+      description: Needs `db:write`. Only for its author.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SavedQueryUpdate'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/SavedQuery'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteSavedQuery
+      tags: [databases]
+      summary: Delete a saved query
+      description: Needs `db:write`. For its author, and, when it is shared, for an org:admin.
+      responses:
+        '204': {description: Deleted}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/metrics:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -2070,6 +2110,42 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Review'}}
+    SavedQueryVisibility:
+      type: string
+      enum: [private, organization]
+      x-enum-varnames: [SavedQueryVisibilityPrivate, SavedQueryVisibilityOrganization]
+      description: '`private`: only its author. `organization`: everyone who can read the database'
+    SavedQueryCreate:
+      type: object
+      required: [name, query]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        query: {type: string, minLength: 1, maxLength: 20000}
+        visibility: {$ref: '#/components/schemas/SavedQueryVisibility'}
+    SavedQueryUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        query: {type: string, minLength: 1, maxLength: 20000}
+        visibility: {$ref: '#/components/schemas/SavedQueryVisibility'}
+    SavedQuery:
+      type: object
+      required: [id, name, query, visibility, mine, create_time, update_time]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        query: {type: string}
+        visibility: {$ref: '#/components/schemas/SavedQueryVisibility'}
+        mine: {type: boolean, description: 'The caller is its author'}
+        author: {type: string, description: 'An email address. Absent once the author has left the organization'}
+        create_time: {type: string, format: date-time}
+        update_time: {type: string, format: date-time}
+    SavedQueryList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/SavedQuery'}}
     CiTrustCreate:
       type: object
       required: [repository, scopes, database_ids]
