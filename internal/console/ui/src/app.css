@@ -25,7 +25,7 @@
 body{margin:0;background:var(--base);color:var(--ink);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
 code,.mono,pre,textarea{font-family:var(--mono)}
 button,input,select{font-family:var(--sans)}
-h1{font:600 26px/1.25 var(--sans);letter-spacing:-.015em;margin:0}
+h1{font:700 26px/1.25 var(--brand);letter-spacing:-.02em;color:var(--accent);margin:0}
 h2{font:600 17px/1.3 var(--sans);letter-spacing:-.005em;margin:var(--s7) 0 var(--s4);color:var(--ink)}
 h3{font:600 14px/1.4 var(--sans);margin:0 0 var(--s3)}
 p{margin:0 0 var(--s3)}p:last-child{margin-bottom:0}
@@ -45,7 +45,7 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .crumbs li:last-child{color:var(--ink)}.crumbs a{color:var(--dim)}.crumbs a:hover{color:var(--ink)}
 .top-links{display:flex;gap:var(--s5);font:500 13px var(--sans)}.top-links a{color:var(--dim)}.top-links a:hover{color:var(--ink)}
 .menu-item.narrow-only{display:none}
-.brand{display:flex;align-items:center;gap:var(--s3);font:700 17px var(--brand);letter-spacing:-.01em;color:var(--ink)}.brand:hover{color:var(--ink);text-decoration:none}.brand img{width:22px;height:22px;display:block}
+.brand{display:flex;align-items:center;gap:var(--s3);font:700 17px var(--brand);letter-spacing:-.01em;color:var(--accent)}.brand:hover{color:var(--accent-hover);text-decoration:none}.brand img{width:22px;height:22px;display:block}
 .side-nav{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:0 var(--s2) var(--s4)}
 .side-nav a{display:flex;align-items:center;gap:var(--s2);flex:none;padding:var(--s2) var(--s3);border-left:2px solid transparent;color:var(--dim);font:500 14px var(--sans)}
 .side-nav a:hover{color:var(--ink);text-decoration:none;background:var(--raised)}
@@ -403,7 +403,7 @@ form.row+p{margin-top:var(--s3)}
 .doc-scroll{max-height:65vh;overflow:auto;margin-bottom:var(--s4)}
 /* The document itself, at a width that reads well. */
 .md{max-width:76ch;overflow-wrap:anywhere;line-height:1.7}.md>:first-child{margin-top:0}
-.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{font-family:var(--sans);font-weight:600;line-height:1.35;margin:var(--s6) 0 var(--s3)}.md h1{font-size:24px}.md h2{font-size:19px;padding-bottom:var(--s1);border-bottom:1px solid var(--line)}.md h3{font-size:16px}.md h4,.md h5,.md h6{font-size:14px}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{font-family:var(--sans);color:var(--ink);letter-spacing:normal;font-weight:600;line-height:1.35;margin:var(--s6) 0 var(--s3)}.md h1{font-size:24px}.md h2{font-size:19px;padding-bottom:var(--s1);border-bottom:1px solid var(--line)}.md h3{font-size:16px}.md h4,.md h5,.md h6{font-size:14px}
 .md p,.md ul,.md ol,.md blockquote,.md .md-table,.md .md-block{margin:0 0 var(--s4)}.md p{white-space:normal}
 .md ul,.md ol{padding-left:var(--s5)}.md li{margin:var(--s1) 0}.md li>ul,.md li>ol{margin:var(--s1) 0 0}.md li.task{list-style:none;margin-left:calc(-1*var(--s5))}.md li.task>input{width:14px;height:14px;margin-right:var(--s2);vertical-align:-2px;opacity:1}
 .md blockquote{padding-left:var(--s4);border-left:2px solid var(--line);color:var(--dim);white-space:pre-line}
