@@ -14,7 +14,7 @@ const TEXT: Record<string, string> = {
   "maintenance_window.set": "Set the maintenance window", "maintenance_window.delete": "Removed the maintenance window",
   "user.signup": "Signed up", "mfa.enable": "Turned on MFA", "mfa.disable": "Turned off MFA", "org.create": "Created the organization",
   "org.ip_allowlist": "Changed the allowed addresses", "org.require_mfa": "Changed whether MFA is required", "org.require_sso": "Changed whether single sign-on is required",
-  "org.plan_change": "Changed the plan", "org.limits_change": "Changed the limits", "org.suspend": "Suspended the organization", "org.resume": "Lifted the suspension",
+  "org.rename": "Renamed the organization", "org.delete": "Deleted the organization", "org.plan_change": "Changed the plan", "org.limits_change": "Changed the limits", "org.suspend": "Suspended the organization", "org.resume": "Lifted the suspension",
   "session.create": "Signed in", "session.revoke": "Ended a session", "session.revoke_others": "Ended the other sessions",
   "auth.sso_login": "Signed in with a provider", "auth.login_failed": "Failed to sign in", "identity.link": "Linked a sign-in provider", "identity.unlink": "Unlinked a sign-in provider",
   "user.email_verify": "Confirmed an email address", "user.password_change": "Changed the password", "user.password_reset": "Reset the password", "user.delete": "Deleted an account",

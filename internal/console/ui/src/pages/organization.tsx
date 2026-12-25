@@ -1,13 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api, ApiError } from "../api/client";
 import type { AuditEvent, Delivery, Identity, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSso, OrgSummary, Webhook } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
 import { useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Meter, PageHead, Table, Tabs, useHashTab, useTitle } from "../components/ui";
-import { ago, fmt, human, shortIds } from "../lib/format";
+import { ago, fmt, human, plural, shortIds } from "../lib/format";
 import { activityText } from "../lib/activity";
 import { useAction } from "../lib/hooks";
 import { aRole, isRaise, ROLE_HELP, rolesFor } from "../lib/roles";
@@ -185,7 +185,7 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
   const leave = async () => {
     if (!(await ask(`Leave ${o.name}?`, "You lose access to its databases, and your tokens for it stop working. To come back you need a new invitation.", "Leave"))) return;
     await run(async () => {
-      const next = await leaveOrg(o.id, me.user.id);
+      const next = await leaveOrg(o.id, () => api("DELETE", `/orgs/${o.id}/members/${me.user.id}`));
       navigate(next ? orgPath(next.id, "/databases") : "/login", { replace: true });
     }, `You left ${o.name}.`);
   };
@@ -289,7 +289,7 @@ export function YourOrganizations({ current }: { current: string }) {
           ev.preventDefault();
           void run(async () => go(await api<OrgSummary>("POST", "/orgs", { name })), `Created ${name}. Invite the people who work on it.`);
         }}>
-          <label>New organization<input required pattern="[a-z][a-z0-9\-]{1,61}[a-z0-9]" title="Lowercase letters, digits and hyphens" placeholder="acme-docs" autoComplete="off" aria-label="name of the new organization" value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label>New organization<input required {...ORG_NAME} placeholder="acme-docs" autoComplete="off" aria-label="name of the new organization" value={name} onChange={(e) => setName(e.target.value)} /></label>
           <button className="secondary" type="submit" disabled={!me.user.email_verified}>Create</button>
         </form>
         <p className="muted gap-top">An organization has its own databases, members and limits. Use one for each team.</p>
@@ -438,7 +438,55 @@ function AllowedAddresses({ o }: { o: Org }) {
   );
 }
 
-const ORG_TABS = [["members", "Members"], ["security", "Security"], ["maintenance", "Maintenance"], ["webhooks", "Webhooks"], ["activity", "Activity"]] as const;
+function General({ o }: { o: Org }) {
+  const me = useMe();
+  const run = useAction();
+  const navigate = useNavigate();
+  const { leaveOrg } = useSession();
+  const [name, setName] = useState(o.name);
+  const [typed, setTyped] = useState("");
+  return (
+    <>
+      <h2>Name</h2>
+      <div className="card">
+        <form className="row" onSubmit={(ev) => {
+          ev.preventDefault();
+          void run(() => api("PATCH", "/orgs/" + o.id, { name }), `Renamed to ${name}.`);
+        }}>
+          <label>Organization name<input required {...ORG_NAME} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <button className="primary" type="submit" disabled={name === o.name}>Rename</button>
+        </form>
+        <p className="muted gap-top">Links and tokens keep working: they use the ID, <code>{o.id}</code>.</p>
+      </div>
+      {me.role === "owner" && (
+        <>
+          <h2>Delete organization</h2>
+          <div className="card">
+            <p className="muted">Removes {o.name}, its backups, and everyone's access to it. Members are told by mail and keep their accounts. This cannot be undone.</p>
+            {o.usage.databases > 0
+              ? <p>It still has {plural(o.usage.databases, "database")}. <Link to={orgPath(o.id, "/databases")}>Delete them first</Link>, for good.</p>
+              : (
+                <form className="row" onSubmit={(ev) => {
+                  ev.preventDefault();
+                  void run(async () => {
+                    const next = await leaveOrg(o.id, () => api("POST", `/orgs/${o.id}/delete`, { confirm_name: typed.trim() }));
+                    navigate(next ? orgPath(next.id, "/databases") : "/login", { replace: true });
+                  }, `${o.name} was deleted.`);
+                }}>
+                  <label>Type {o.name} to confirm<input required autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
+                  <button className="danger" type="submit" disabled={typed.trim() !== o.name}>Delete organization</button>
+                </form>
+              )}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+const ORG_NAME = { pattern: "[a-z][a-z0-9\\-]{1,61}[a-z0-9]", title: "Lowercase letters, digits and hyphens" };
+
+const ORG_TABS = [["members", "Members"], ["security", "Security"], ["maintenance", "Maintenance"], ["webhooks", "Webhooks"], ["activity", "Activity"], ["general", "General"]] as const;
 type OrgTab = (typeof ORG_TABS)[number][0];
 
 export function OrganizationPage() {
@@ -473,6 +521,7 @@ export function OrganizationPage() {
         {tab === "maintenance" && <WindowCard o={o} />}
         {tab === "webhooks" && <Webhooks o={o} />}
         {tab === "activity" && <Activity o={o} />}
+        {tab === "general" && <General key={o.name} o={o} />}
       </div>
     </div>
   );

@@ -20,7 +20,7 @@ interface Session {
   logout: () => Promise<void>;
   exchangeSso: (code: string, mfa?: string) => Promise<void>;
   switchOrg: (org: OrgSummary) => Promise<void>;
-  leaveOrg: (orgId: string, userId: string) => Promise<OrgSummary | null>;
+  leaveOrg: (orgId: string, end: () => Promise<unknown>) => Promise<OrgSummary | null>;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -111,9 +111,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     signIn(t);
   }, [signIn]);
 
-  // Leaves the current organization and says which one the console is in now. The session here ends
-  // with the membership, so the next one is made first.
-  const leaveOrg = useCallback(async (orgId: string, userId: string) => {
+  // Does what ends the session here (leaving the current organization, deleting it), and says which
+  // one the console is in now. The session there is made first.
+  const leaveOrg = useCallback(async (orgId: string, end: () => Promise<unknown>) => {
     const others = (await api<List<OrgSummary>>("GET", "/orgs?page_size=100")).items.filter((o) => o.id !== orgId);
     let next: { org: OrgSummary; t: TokenResult } | null = null;
 
@@ -121,7 +121,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       try { next = { org, t: await sessionIn(org) }; break; } catch { /* that one may ask for something else first */ }
     }
     try {
-      await api("DELETE", `/orgs/${orgId}/members/${userId}`);
+      await end();
     } catch (e) {
       if (next) await api("DELETE", "/sessions/" + next.t.token.id).catch(() => undefined);
       throw e;

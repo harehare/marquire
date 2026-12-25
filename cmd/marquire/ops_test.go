@@ -65,6 +65,13 @@ func TestOrgsAndMaintenance(t *testing.T) {
 
 	must(t, orgCmd, "create", "second-org")
 
+	if out := must(t, orgCmd, "rename", "first-org"); !strings.Contains(out, "renamed to first-org") {
+		t.Fatalf("org rename: %q", out)
+	}
+
+	_, _, err := run(t, orgCmd, "delete", "first-org")
+	wantErr(t, err, "only an owner who signed in")
+
 	if out := must(t, orgCmd, "ls"); !strings.Contains(out, "second-org") {
 		t.Fatalf("org ls: %q", out)
 	}

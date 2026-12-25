@@ -101,21 +101,8 @@ func (s *Server) DeleteAccount(ctx context.Context, req gen.DeleteAccountRequest
 				continue
 			}
 
-			dbs, err := tx.CountDatabases(ctx, m.Org.ID)
-			if err != nil {
+			if err := noDatabases(ctx, tx, m.Org); err != nil {
 				return err
-			}
-
-			if dbs > 0 {
-				return errConflict(fmt.Sprintf("%q still has %d database(s): delete them first, and wait until they are gone", m.Org.Name, dbs))
-			}
-			kept, err := tx.CountDeletedDatabases(ctx, m.Org.ID)
-			if err != nil {
-				return err
-			}
-
-			if kept > 0 {
-				return errConflict(fmt.Sprintf("%q still keeps %d deleted database(s): purge them first", m.Org.Name, kept))
 			}
 			solo = append(solo, m.Org.ID)
 		}
@@ -148,6 +135,29 @@ func (s *Server) DeleteAccount(ctx context.Context, req gen.DeleteAccountRequest
 	}
 
 	return gen.DeleteAccount204Response{}, nil
+}
+
+// noDatabases refuses to remove an organization that has databases, or keeps deleted ones.
+func noDatabases(ctx context.Context, tx store.Store, o store.Org) error {
+	dbs, err := tx.CountDatabases(ctx, o.ID)
+	if err != nil {
+		return err
+	}
+
+	if dbs > 0 {
+		return errConflict(fmt.Sprintf("%q still has %d database(s): delete them first, and wait until they are gone", o.Name, dbs))
+	}
+
+	kept, err := tx.CountDeletedDatabases(ctx, o.ID)
+	if err != nil {
+		return err
+	}
+
+	if kept > 0 {
+		return errConflict(fmt.Sprintf("%q still keeps %d deleted database(s): purge them first", o.Name, kept))
+	}
+
+	return nil
 }
 
 // dropBackups forgets an organization's backups and queues the removal of what they stored.

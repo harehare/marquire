@@ -216,3 +216,86 @@ func TestDeleteAccountWithMFANeedsACode(t *testing.T) {
 		t.Fatalf("with a recovery code: %d %s", r.Status, r.Body)
 	}
 }
+
+func TestRenameAndDeleteOrganization(t *testing.T) {
+	e := newEnv(t)
+	owner, bob := e.verifiedUser("owner@example.com"), e.verifiedUser("bob@example.com")
+	path := "/orgs/" + string(owner.OrgID)
+	e.join(owner, bob, "bob@example.com", "admin")
+
+	login := func(u user) string {
+		var res gen.AuthResult
+		e.do("POST", "/login", "", map[string]any{"email": u.Email, "password": testPassword, "org_id": owner.OrgID}).decode(t, &res)
+
+		return res.Token.Secret
+	}
+	st, bt := login(owner), login(bob)
+
+	var o gen.Org
+	e.do("PATCH", path, bt, map[string]string{"name": "docs-team"}).decode(t, &o)
+
+	if o.Name != "docs-team" || o.Id != string(owner.OrgID) {
+		t.Fatalf("%+v", o)
+	}
+	problem(t, e.do("PATCH", path, bt, map[string]string{"name": "Not A Name"}), 400, "bad-request")
+	e.do("POST", "/orgs", st, map[string]string{"name": "taken-name"})
+	problem(t, e.do("PATCH", path, st, map[string]string{"name": "taken-name"}), 409, "conflict")
+
+	del := func(token, name string) resp {
+		return e.do("POST", path+"/delete", token, map[string]string{"confirm_name": name})
+	}
+	problem(t, del(bt, "docs-team"), 403, "forbidden")          // an admin
+	problem(t, del(owner.Token, "docs-team"), 403, "forbidden") // an API token
+	problem(t, del(st, "docs"), 409, "conflict")                // the wrong name
+
+	e.createDB(st, "notes")
+
+	if r := del(st, "docs-team"); r.Status != 409 || !strings.Contains(string(r.Body), "1 database") {
+		t.Fatalf("with a database: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestDeletingAnOrganizationLetsEveryoneGoOn(t *testing.T) {
+	e := newEnv(t)
+	owner, bob := e.verifiedUser("owner@example.com"), e.verifiedUser("bob@example.com")
+	e.join(owner, bob, "bob@example.com", "member")
+	// Bob has no other organization.
+	if err := e.store.DeleteMembership(t.Context(), bob.OrgID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	org, err := e.store.GetOrg(t.Context(), owner.OrgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, bt := e.session(owner), e.session(bob)
+
+	if r := e.do("POST", "/orgs/"+string(owner.OrgID)+"/delete", st, map[string]string{"confirm_name": org.Name}); r.Status != 204 {
+		t.Fatalf("delete: %d %s", r.Status, r.Body)
+	}
+
+	for _, token := range []string{st, bt, owner.Token} {
+		problem(t, e.do("GET", "/databases", token, nil), 401, "unauthorized")
+	}
+
+	if m, _ := e.mail.Last("bob@example.com"); !strings.Contains(m.Subject, "was deleted") || !strings.Contains(m.Body, "owner@example.com") {
+		t.Fatalf("mail: %+v", m)
+	}
+
+	// Both sign in again, each to an organization of their own.
+	seen := map[string]bool{string(owner.OrgID): true}
+
+	for _, u := range []user{owner, bob} {
+		var me gen.Me
+		e.do("GET", "/me", e.session(u), nil).decode(t, &me)
+
+		if seen[me.Org.Id] || me.Role != "owner" {
+			t.Fatalf("%s is in %+v as %s", u.Email, me.Org, me.Role)
+		}
+		seen[me.Org.Id] = true
+	}
+
+	// The name is free again.
+	if r := e.do("POST", "/orgs", e.session(owner), map[string]string{"name": org.Name}); r.Status != 201 {
+		t.Fatalf("the name again: %d %s", r.Status, r.Body)
+	}
+}

@@ -763,5 +763,28 @@ describe("console", () => {
       await waitFor(() => expect(sessionStorage.getItem("marquire.token")).toBe("s9"));
       expect(calls.indexOf("POST /v1/tokens")).toBeLessThan(calls.indexOf("DELETE /v1/orgs/o1/members/u1"));
     });
+
+    it("deletes an organization once its name is typed", async () => {
+      const calls = mockApi({
+        "GET /v1/orgs/o1": { ...org, usage: { ...org.usage, databases: 0 } }, "POST /v1/orgs/o1/delete": {},
+        "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }, { id: "o2", name: "home", role: "owner" }] }, "POST /v1/tokens": { secret: "s9", token: { id: "t9" } },
+      });
+      sessionStorage.setItem("marquire.token", "s3");
+      mount("/orgs/o1/settings/organization#general");
+      const button = await screen.findByRole("button", { name: "Delete organization" });
+      expect(button).toBeDisabled();
+      await userEvent.type(screen.getByLabelText("Type acme to confirm"), "acme");
+      await userEvent.click(button);
+      await waitFor(() => expect(sessionStorage.getItem("marquire.token")).toBe("s9"));
+      expect(calls).toContain("POST /v1/orgs/o1/delete");
+    });
+
+    it("does not offer to delete an organization with databases", async () => {
+      mockApi({ "GET /v1/orgs/o1": org });
+      sessionStorage.setItem("marquire.token", "s3");
+      mount("/orgs/o1/settings/organization#general");
+      expect(await screen.findByText(/It still has 1 database/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Delete organization" })).toBeNull();
+    });
   });
 });

@@ -49,6 +49,7 @@ var exampleBodies = map[string]map[string]any{
 	"/orgs/{id}/members/{user_id}":    {"role": "admin"},
 	"/orgs/{id}/ip-allowlist":         {"cidrs": []any{"203.0.113.0/24"}},
 	"/orgs/{id}/sso":                  {"issuer": "https://id.example.com", "client_id": "CLIENT_ID"},
+	"/orgs/{id}/delete":               {"confirm_name": "docs"},
 	"/me/delete":                      {"confirm_email": "you@example.com"},
 }
 

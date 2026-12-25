@@ -188,6 +188,21 @@ func (c *Client) CreateOrg(ctx context.Context, name string) (Org, error) {
 	return o, err
 }
 
+// RenameOrg changes the organization's name. Its ID stays.
+func (c *Client) RenameOrg(ctx context.Context, orgID, name string) (Org, error) {
+	var o Org
+	_, err := c.do(ctx, "PATCH", "/v1/orgs/"+orgID, map[string]string{"name": name}, nil, &o)
+
+	return o, err
+}
+
+// DeleteOrg deletes an organization without databases for good. The client's token must be a
+// session (from Login) of an owner, and name the organization's name.
+func (c *Client) DeleteOrg(ctx context.Context, orgID, name string) error {
+	_, err := c.do(ctx, "POST", "/v1/orgs/"+orgID+"/delete", map[string]string{"confirm_name": name}, nil, nil)
+	return err
+}
+
 // MaintenanceWindow is when the service may do scheduled work on an organization's databases,
 // weekly, in UTC.
 type MaintenanceWindow struct {

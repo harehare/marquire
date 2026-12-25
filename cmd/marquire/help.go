@@ -108,7 +108,8 @@ func commandGroups() []commandGroup {
 			{name: "rm-doc", args: "<db> <path>", about: "delete a document"},
 		}},
 		{"Organization", []command{
-			{name: "org", about: "the organizations you belong to", subs: []command{{name: "ls", about: "list them"}, {name: "create", args: "<name>", about: "make one"}}},
+			{name: "org", about: "the organizations you belong to", subs: []command{{name: "ls", about: "list them"}, {name: "create", args: "<name>", about: "make one"},
+				{name: "rename", args: "<new-name>", about: "rename the one you work in"}, {name: "delete", args: "<name>", about: "delete the one you work in, once it has no databases"}}},
 			{name: "member", about: "who is in the organization", subs: []command{{name: "ls", about: "list the members"}, {name: "role", args: "<email|user-id> member|admin|owner", about: "change what one may do"}, {name: "rm", args: "<email|user-id>", about: "remove one"}}},
 			{name: "invite", about: "invite people", subs: []command{
 				{name: "create", args: "<email>", about: "send an invitation", more: "  -role role  member (default), admin or owner"}, {name: "ls", about: "list the open ones"},

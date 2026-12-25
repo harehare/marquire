@@ -785,6 +785,8 @@ type Store interface {
 
 	CreateOrg(ctx context.Context, o Org) error
 	GetOrg(ctx context.Context, id ids.OrgID) (Org, error)
+	// RenameOrg changes the name; ErrAlreadyExists if another organization has it.
+	RenameOrg(ctx context.Context, orgID ids.OrgID, name string) error
 	// SetOrgAllowedCIDRs replaces the organization's IP allowlist; empty removes it.
 	// LockUser holds the user's row until the transaction ends.
 	LockUser(ctx context.Context, id string) error
@@ -1133,7 +1135,7 @@ type Store interface {
 	ListOrgAudit(ctx context.Context, orgID ids.OrgID, action string, p Page) ([]AuditEvent, *Cursor, error)
 
 	// DeleteUser removes the user, their credentials, memberships, tokens, and invitations sent
-	// by or to them. RetireOrg empties an organization with no members left and renames it.
+	// by or to them. RetireOrg removes everyone from an organization without databases, empties and renames it.
 	DeleteUser(ctx context.Context, userID, email string) error
 	RetireOrg(ctx context.Context, orgID ids.OrgID) error
 	ListOrgBackups(ctx context.Context, orgID ids.OrgID) ([]Backup, error)

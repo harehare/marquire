@@ -33,4 +33,15 @@ marquire member rm teammate@example.com
 
 A change works from the next request on. After a promotion the member signs in again to use the new role, because a session or token never gains what it was not made with. Removing someone stops their sessions and tokens for the organization; the databases, and the queries they shared, stay.
 
-Anyone can leave, with **Leave** in the list of members. An organization keeps at least one owner, so the last one makes someone else an owner first.
+Anyone can leave, with **Leave** in the list of members. An organization keeps at least one owner, so the last one makes someone else an owner first. Someone who is in no organization any more gets a new one of their own at the next sign-in.
+
+## Rename or delete an organization
+
+```sh
+marquire org rename new-name
+marquire org delete new-name      # the name, to confirm
+```
+
+In the console, both are under **Settings → Organization → General**. A new name changes no address or token, which use the organization's ID.
+
+Only an owner who signed in can delete an organization, and only once it has no databases. Databases that are [kept after deletion](../reference/operating.md) count until they are purged. Its backups are removed, every member is told by mail, and it cannot be undone.

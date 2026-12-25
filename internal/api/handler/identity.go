@@ -200,13 +200,37 @@ func (s *Server) startSessionVia(ctx context.Context, st store.Store, user store
 // everyone out.
 func holdsTo(o store.OrgMembership) bool { return o.RequireSSO && o.Role != store.RoleOwner }
 
+// ownOrgFor makes an organization for someone who is in none, as signing up does: without one they
+// could not sign in at all.
+func (s *Server) ownOrgFor(ctx context.Context, st store.Store, userID string) (store.OrgMembership, error) {
+	now := s.cfg.Now()
+	org := store.Org{ID: ids.NewOrgID(), Name: "org-" + ids.Random(4), Plan: "free", CreatedAt: now}
+	err := st.Tx(ctx, func(tx store.Store) error {
+		if err := tx.CreateOrg(ctx, org); err != nil {
+			return err
+		}
+
+		if err := tx.CreateMembership(ctx, store.Membership{OrgID: org.ID, UserID: userID, Role: store.RoleOwner, CreatedAt: now}); err != nil {
+			return err
+		}
+
+		return s.audit(ctx, tx, org.ID, userID, store.AuditOrgCreate, org.ID.Resource(), "name "+org.Name)
+	})
+
+	return store.OrgMembership{Org: org, Role: store.RoleOwner}, err
+}
+
 // firstOrg is the organization a sign-in made with a password, or with a provider the whole
 // service trusts, starts in: the person's first that does not require its own provider. When
 // every one of them does, the sign-in is refused, naming the first.
 func (s *Server) firstOrg(ctx context.Context, st store.Store, userID string) (store.OrgMembership, error) {
 	orgs, _, err := st.ListOrgsForUser(ctx, userID, store.Page{Size: 100})
-	if err != nil || len(orgs) == 0 {
-		return store.OrgMembership{}, errForbidden("this account belongs to no organization")
+	if err != nil {
+		return store.OrgMembership{}, err
+	}
+
+	if len(orgs) == 0 { // they left, were removed, or it was deleted
+		return s.ownOrgFor(ctx, st, userID)
 	}
 
 	for _, o := range orgs {

@@ -44,7 +44,7 @@ func (s *Store) DeleteUser(ctx context.Context, userID, email string) error {
 	return s.one(ctx, `DELETE FROM users WHERE id = ?`, userID)
 }
 
-// RetireOrg empties an organization nobody belongs to any more. The row itself stays, renamed,
+// RetireOrg removes everyone from an organization and empties it. The row itself stays, renamed,
 // because operations and deleted databases point at it and jobs may still be removing its data.
 // Call it inside a transaction.
 func (s *Store) RetireOrg(ctx context.Context, orgID ids.OrgID) error {
@@ -60,7 +60,7 @@ func (s *Store) RetireOrg(ctx context.Context, orgID ids.OrgID) error {
 		return err
 	}
 
-	for _, table := range []string{"oauth_grants", "webhooks", "backup_policies", "maintenance_windows", "invitations", "usage_alerts", "alerts", "idempotency_keys", "tokens", "saved_queries", "org_sso", "memberships"} {
+	for _, table := range []string{"oauth_grants", "webhooks", "backup_policies", "maintenance_windows", "invitations", "usage_alerts", "alerts", "idempotency_keys", "tokens", "saved_queries", "org_sso", "ci_trusts", "memberships"} {
 		if _, err := s.exec(ctx, `DELETE FROM `+table+` WHERE org_id = ?`, orgID); err != nil {
 			return err
 		}

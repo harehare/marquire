@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/ids"
@@ -111,6 +113,122 @@ func (s *Server) GetOrg(ctx context.Context, req gen.GetOrgRequestObject) (gen.G
 	}
 
 	return gen.GetOrg200JSONResponse(detail), nil
+}
+
+func (s *Server) UpdateOrg(ctx context.Context, req gen.UpdateOrgRequestObject) (gen.UpdateOrgResponseObject, error) {
+	p, err := need(ctx, gen.OrgAdmin)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
+		return nil, err
+	}
+
+	var o store.Org
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		if err := tx.LockOrg(ctx, p.OrgID); err != nil {
+			return err
+		}
+
+		if o, err = tx.GetOrg(ctx, p.OrgID); err != nil || o.Name == req.Body.Name {
+			return err
+		}
+		before := o.Name
+		o.Name = req.Body.Name
+
+		if err := tx.RenameOrg(ctx, o.ID, o.Name); err != nil {
+			return err
+		}
+
+		return s.audit(ctx, tx, o.ID, p.UserID, store.AuditOrgRename, o.ID.Resource(), before+" to "+o.Name)
+	})
+	if errors.Is(err, store.ErrAlreadyExists) {
+		return nil, errConflict("organization name " + req.Body.Name + " is taken")
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.UpdateOrg200JSONResponse(toOrg(o, p.Role)), nil
+}
+
+func (s *Server) DeleteOrg(ctx context.Context, req gen.DeleteOrgRequestObject) (gen.DeleteOrgResponseObject, error) {
+	p, err := need(ctx, gen.OrgAdmin)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
+		return nil, err
+	}
+
+	if p.Role != store.RoleOwner || !p.signedIn() {
+		return nil, errForbidden("only an owner who signed in can delete the organization; an API token, or a session made with one, cannot")
+	}
+
+	if ok, wait := s.lim.deleteOrg.Allow(p.UserID); !ok {
+		return nil, errTooMany(wait)
+	}
+	var o store.Org
+	var members []store.Member
+
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		if err := tx.LockOrg(ctx, p.OrgID); err != nil {
+			return err
+		}
+
+		if o, err = tx.GetOrg(ctx, p.OrgID); err != nil {
+			return err
+		}
+
+		if strings.TrimSpace(req.Body.ConfirmName) != o.Name {
+			return errConflict("confirm_name does not match the organization")
+		}
+
+		if err := noDatabases(ctx, tx, o); err != nil {
+			return err
+		}
+
+		for page := (store.Page{Size: 100}); ; {
+			ms, next, err := tx.ListMembers(ctx, o.ID, page)
+			if err != nil {
+				return err
+			}
+
+			if members = append(members, ms...); next == nil {
+				break
+			}
+			page.After = next
+		}
+
+		if err := s.dropBackups(ctx, tx, o.ID); err != nil {
+			return err
+		}
+
+		if err := tx.RetireOrg(ctx, o.ID); err != nil {
+			return err
+		}
+
+		return s.audit(ctx, tx, o.ID, p.UserID, store.AuditOrgDelete, o.ID.Resource(), "name "+o.Name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.lim.deleteOrg.Fail(p.UserID)
+	by := "an owner"
+
+	if i := slices.IndexFunc(members, func(m store.Member) bool { return m.UserID == p.UserID }); i >= 0 {
+		by = members[i].Email
+	}
+
+	for _, m := range members {
+		s.notify(ctx, m.Email, fmt.Sprintf("The organization %s was deleted", o.Name),
+			fmt.Sprintf("%s deleted the organization %q on Marquire, with its backups. Your tokens for it no longer work. Your account stays.", by, o.Name))
+	}
+
+	return gen.DeleteOrg204Response{}, nil
 }
 
 func toMember(m store.Member) gen.Member {

@@ -418,11 +418,11 @@ func webhookCmd(args []string) error {
 	return fmt.Errorf("unknown webhook command %q", args[0])
 }
 
-const orgUsage = "usage: marquire org ls | create <name>"
+const orgUsage = "usage: marquire org ls | create <name> | rename <new-name> | delete <name>"
 
 // orgCmd lists and makes organizations.
 func orgCmd(args []string) error {
-	if len(args) == 0 || (args[0] == "ls" && len(args) != 1) || (args[0] == "create" && len(args) != 2) || (args[0] != "ls" && args[0] != "create") {
+	if want := map[string]int{"ls": 1, "create": 2, "rename": 2, "delete": 2}; len(args) == 0 || want[args[0]] != len(args) {
 		return errors.New(orgUsage)
 	}
 
@@ -434,7 +434,25 @@ func orgCmd(args []string) error {
 	ctx, cancel := ctxTimeout(30 * time.Second)
 	defer cancel()
 
-	if args[0] == "create" {
+	switch args[0] {
+	case "rename", "delete":
+		id, err := orgID(ctx, c)
+		if err != nil {
+			return err
+		}
+
+		if args[0] == "delete" { // the name has to be the current organization's
+			return done(c.DeleteOrg(ctx, id, args[1]), "deleted; sign in again with marquire login")
+		}
+
+		o, err := c.RenameOrg(ctx, id, args[1])
+		if err != nil {
+			return err
+		}
+		printf("renamed to %s\n", o.Name)
+
+		return nil
+	case "create":
 		o, err := c.CreateOrg(ctx, args[1])
 		if err != nil {
 			return err

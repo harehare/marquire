@@ -85,7 +85,7 @@ type Config struct {
 type limiters struct {
 	loginPair, loginEmail, loginIP, signupIP, verifyIP, mfaUser, resendUser RateLimiter
 	// Password reset and change, and invitations.
-	resetIP, resetEmail, confirmIP, pwUser, inviteOrg RateLimiter
+	resetIP, resetEmail, confirmIP, pwUser, inviteOrg, deleteOrg RateLimiter
 	// Sign-in with a provider: starts and callbacks, and wrong or reused one-time codes.
 	oauthIP, oauthExchangeIP RateLimiter
 	// Failed CI exchanges by address, and tokens issued by trust.
@@ -180,6 +180,7 @@ func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 		confirmIP:   cfg.NewLimiter(10, 15*time.Minute),
 		pwUser:      cfg.NewLimiter(5, 15*time.Minute),
 		inviteOrg:   cfg.NewLimiter(20, time.Hour),
+		deleteOrg:   cfg.NewLimiter(3, 24*time.Hour), // each new organization starts with a fresh allowance
 		adminLookup: cfg.NewLimiter(60, time.Minute),
 		reviewMail:  cfg.NewLimiter(20, time.Hour),
 

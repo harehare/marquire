@@ -334,6 +334,27 @@ paths:
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Org'}}}}
         default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updateOrg
+      tags: [orgs]
+      summary: Rename the organization. Its ID, and so every address and token, stays the same
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OrgPatch'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Org'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/delete:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: deleteOrg
+      tags: [orgs]
+      summary: Delete the organization and its backups. This cannot be undone
+      description: |
+        For an owner who signed in, not for an API token. Fails with 409 while it has databases, deleted ones that
+        are still kept included. Every member loses access and is told by mail; their accounts stay.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OrgDelete'}}}}
+      responses:
+        '204': {description: Deleted. Every token for it has stopped working}
+        default: {$ref: '#/components/responses/Problem'}
   /orgs/{id}/members:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1832,6 +1853,16 @@ components:
       required: [name]
       properties:
         name: {$ref: '#/components/schemas/Slug'}
+    OrgPatch:
+      type: object
+      required: [name]
+      properties:
+        name: {$ref: '#/components/schemas/Slug'}
+    OrgDelete:
+      type: object
+      required: [confirm_name]
+      properties:
+        confirm_name: {type: string, maxLength: 128, description: The name of the organization}
     OrgList:
       type: object
       required: [items]

@@ -151,6 +151,10 @@ func (s *Store) CountOrgDatabases(ctx context.Context, orgID ids.OrgID) (int64, 
 	return s.count64(ctx, `SELECT COUNT(*) FROM databases WHERE org_id = ? AND deleted_at IS NULL`, orgID)
 }
 
+func (s *Store) RenameOrg(ctx context.Context, orgID ids.OrgID, name string) error {
+	return s.one(ctx, `UPDATE orgs SET name = ? WHERE id = ?`, name, orgID)
+}
+
 func (s *Store) SetOrgPlan(ctx context.Context, orgID ids.OrgID, plan string) error {
 	return s.one(ctx, `UPDATE orgs SET plan = ? WHERE id = ?`, plan, orgID)
 }

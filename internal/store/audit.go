@@ -23,6 +23,8 @@ const (
 	AuditIdentityLink               AuditAction = "identity.link"
 	AuditIdentityUnlink             AuditAction = "identity.unlink"
 	AuditOrgCreate                  AuditAction = "org.create"
+	AuditOrgRename                  AuditAction = "org.rename"
+	AuditOrgDelete                  AuditAction = "org.delete"
 	AuditOrgPlanChange              AuditAction = "org.plan_change"
 	AuditOrgLimitsChange            AuditAction = "org.limits_change"
 	AuditAdminUserLookup            AuditAction = "admin.user_lookup"
