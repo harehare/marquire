@@ -293,6 +293,39 @@ class Marquire:
                 raise MarquireError(504, "timed out waiting for the operation", operation_id)
             time.sleep(self.poll_interval)
 
+    def list_operations(self, db_id: str = "", *, limit: int = 50) -> list[dict]:
+        """The latest operations, newest first; with db_id only that database's. At most 200."""
+        q = {"page_size": max(1, min(int(limit), 200)), **({"target": f"databases/{db_id}"} if db_id else {})}
+        return self._request("GET", "/v1/operations?" + urllib.parse.urlencode(q))[0]["items"]
+
+    def cancel_operation(self, operation_id: str) -> None:
+        self._request("POST", f"/v1/operations/{operation_id}/cancel")
+
+    def rotate_key(self, db_id: str, *, revoke_previous: bool = False) -> None:
+        """Starts replacing a database's internal key, without downtime. revoke_previous ends the old one at
+        once, for one that has leaked."""
+        self._request("POST", f"/v1/databases/{db_id}/rotate-key", {"revoke_previous": revoke_previous})
+
+    # ---- reviews
+
+    def list_reviews(self) -> list[dict]:
+        """The reviews that are open."""
+        return self._request("GET", "/v1/reviews")[0]["items"]
+
+    def get_review(self, branch_id: str) -> dict:
+        return self._request("GET", f"/v1/databases/{branch_id}/review")[0]
+
+    def request_review(self, branch_id: str, title: str) -> dict:
+        """Asks for a branch to be reviewed. While the review is open, SQL on the branch only reads."""
+        return self._request("POST", f"/v1/databases/{branch_id}/review", {"title": title})[0]
+
+    def approve_review(self, branch_id: str, revision: int) -> dict:
+        """Approves the branch as it was at revision. Only a signed-in person who did not ask for the review can."""
+        return self._request("POST", f"/v1/databases/{branch_id}/review/approve", {"revision": revision})[0]
+
+    def close_review(self, branch_id: str) -> None:
+        self._request("DELETE", f"/v1/databases/{branch_id}/review")
+
     def _finish(self, op: dict) -> dict:
         self.wait(op["id"])
         return self.get_database((op.get("resource") or "").removeprefix("databases/"))
@@ -378,6 +411,16 @@ class Marquire:
             q += f" AND path > {_quote(after)}"
         return self.sql(db_id, q + f" ORDER BY path LIMIT {_clamp(limit)}")
 
+    def read_document(self, db_id: str, path: str) -> Optional[str]:
+        """A document as Markdown, or None if there is none with that path. It is rebuilt from the blocks the
+        database keeps: inline markup, such as emphasis and links, is not restored."""
+        try:
+            return self._data("GET", f"/v1/databases/{db_id}/documents/content?path={urllib.parse.quote(path, safe='')}")["content"]
+        except MarquireError as e:
+            if e.code == "document-not-found":
+                return None
+            raise
+
     def search(self, db_id: str, query: str, *, limit: int = 20) -> list[dict]:
         """Blocks that match a full-text query, best match first: {"path", "section", "block_type",
         "content"}. section is where in the document the block is: the slugs of the headings above it,
@@ -401,6 +444,14 @@ class Marquire:
     def create_backup(self, db_id: str) -> None:
         """Takes a backup and waits for it."""
         self.wait(self._request("POST", f"/v1/databases/{db_id}/backups", None, {"Idempotency-Key": _key()})[0]["id"])
+
+    def get_backup_policy(self, db_id: str) -> dict:
+        """{"enabled", "interval_seconds", "retain"}. A database without a policy has it disabled."""
+        return self._request("GET", f"/v1/databases/{db_id}/backup-policy")[0]
+
+    def set_backup_policy(self, db_id: str, *, enabled: bool = True, interval_seconds: int = 86400, retain: int = 7) -> None:
+        """Takes a backup every interval_seconds and keeps the newest retain of them."""
+        self._request("PUT", f"/v1/databases/{db_id}/backup-policy", {"enabled": enabled, "interval_seconds": interval_seconds, "retain": retain})
 
     def delete_backup(self, backup_id: str) -> None:
         self._request("DELETE", f"/v1/backups/{backup_id}")
@@ -449,7 +500,117 @@ class Marquire:
     def revoke_token(self, token_id: str) -> None:
         self._request("DELETE", f"/v1/tokens/{token_id}")
 
+    def rotate_token(self, token_id: str) -> dict:
+        """Replaces one of the caller's tokens with one that may do the same and lasts as long. The old one
+        stops working at once. Returns {"token": ..., "secret": ...}."""
+        return self._request("POST", f"/v1/tokens/{token_id}/rotate")[0]
+
+    def list_org_tokens(self, org_id: str) -> list[dict]:
+        """The API tokens of every member: {"token", "user_id", "email"}. Needs org:admin."""
+        out, token = [], ""
+        while True:
+            q = "?page_size=100" + (("&page_token=" + urllib.parse.quote(token)) if token else "")
+            page = self._request("GET", f"/v1/orgs/{org_id}/tokens{q}")[0]
+            out += page["items"]
+            token = page.get("next_page_token") or ""
+            if not token:
+                return out
+
+    def revoke_org_token(self, org_id: str, token_id: str) -> None:
+        """Revokes a member's API token. Needs org:admin; an owner's token takes an owner."""
+        self._request("DELETE", f"/v1/orgs/{org_id}/tokens/{token_id}")
+
+    def list_ci_trusts(self) -> list[dict]:
+        """The caller's GitHub Actions trusts; all the organization's for an org:admin."""
+        return self._request("GET", "/v1/ci-trusts")[0]["items"]
+
+    def create_ci_trust(self, repository: str, scopes: Iterable[str], database_ids: Iterable[str], *, ref: str = "", environment: str = "") -> dict:
+        """Lets workflows of a repository (owner/name) sign in without a stored secret."""
+        body: dict[str, Any] = {"repository": repository, "scopes": list(scopes), "database_ids": list(database_ids)}
+        body.update({k: v for k, v in (("ref", ref), ("environment", environment)) if v})
+        return self._request("POST", "/v1/ci-trusts", body)[0]
+
+    def delete_ci_trust(self, trust_id: str) -> None:
+        """Removes a trust and revokes the tokens issued under it."""
+        self._request("DELETE", f"/v1/ci-trusts/{trust_id}")
+
+    def exchange_github_token(self, trust_id: str, id_token: str) -> str:
+        """Trades a workflow's identity token for an access token of the trust, which lasts an hour, and uses it from now on."""
+        self.token = self._request("POST", "/v1/auth/github-actions", {"trust_id": trust_id, "id_token": id_token})[0]["secret"]
+        return self.token
+
+    # ---- account
+
+    def login(self, email: str, password: str, *, mfa_code: str = "", org_id: str = "") -> dict:
+        """Signs in, and uses the session from now on."""
+        body = {"email": email, "password": password}
+        body.update({k: v for k, v in (("mfa_code", mfa_code), ("org_id", org_id)) if v})
+        out = self._request("POST", "/v1/login", body)[0]
+        self.token = out["token"]["secret"]
+        return out
+
+    def me(self) -> dict:
+        return self._request("GET", "/v1/me")[0]
+
+    def status(self) -> dict:
+        """The public service status. Needs no token."""
+        return self._request("GET", "/v1/status")[0]
+
+    def list_sessions(self) -> list[dict]:
+        return self._request("GET", "/v1/sessions")[0]["items"]
+
+    def revoke_session(self, session_id: str) -> None:
+        self._request("DELETE", f"/v1/sessions/{session_id}")
+
+    def revoke_other_sessions(self) -> int:
+        """Signs out every session but this one, and returns how many. API tokens stay."""
+        return self._request("POST", "/v1/sessions/revoke-others")[0]["revoked"]
+
     # ---- organizations
+
+    def audit_log(self, org_id: str, *, action: str = "", limit: int = 50) -> list[dict]:
+        """The newest audit events, newest first (needs org:admin). action keeps those whose action starts
+        with it ("token."). At most 1000."""
+        want, out, token = _clamp(limit), [], ""
+        while len(out) < want:
+            q = {k: v for k, v in (("page_size", min(want - len(out), 100)), ("action", action), ("page_token", token)) if v}
+            page = self._request("GET", f"/v1/orgs/{org_id}/audit-log?" + urllib.parse.urlencode(q))[0]
+            out += page["items"]
+            token = page.get("next_page_token") or ""
+            if not token:
+                break
+        return out
+
+    def rename_org(self, org_id: str, name: str) -> dict:
+        return self._request("PATCH", f"/v1/orgs/{org_id}", {"name": name})[0]
+
+    def set_member_role(self, org_id: str, user_id: str, role: str) -> dict:
+        return self._request("PATCH", f"/v1/orgs/{org_id}/members/{user_id}", {"role": role})[0]
+
+    def get_ip_allowlist(self, org_id: str) -> dict:
+        """{"cidrs", "your_ip"}. Needs org:admin."""
+        return self._request("GET", f"/v1/orgs/{org_id}/ip-allowlist")[0]
+
+    def set_ip_allowlist(self, org_id: str, cidrs: Iterable[str]) -> dict:
+        """Replaces the allowlist; none allows any address. It must include the caller's own."""
+        return self._request("PUT", f"/v1/orgs/{org_id}/ip-allowlist", {"cidrs": list(cidrs)})[0]
+
+    def get_maintenance_window(self, org_id: str) -> Optional[dict]:
+        """When scheduled work may run, or None: at any time."""
+        try:
+            return self._request("GET", f"/v1/orgs/{org_id}/maintenance-window")[0]
+        except MarquireError as e:
+            if e.status == 404:
+                return None
+            raise
+
+    def set_maintenance_window(self, org_id: str, days: Iterable[str], start: str, duration_minutes: int, *, auto_compact: bool = False) -> None:
+        """days are "sun" to "sat", and start is HH:MM."""
+        body = {"days": list(days), "start": start, "duration_minutes": duration_minutes, "auto_compact": auto_compact}
+        self._request("PUT", f"/v1/orgs/{org_id}/maintenance-window", body)
+
+    def delete_maintenance_window(self, org_id: str) -> None:
+        self._request("DELETE", f"/v1/orgs/{org_id}/maintenance-window")
 
     def list_orgs(self) -> list[dict]:
         return self._request("GET", "/v1/orgs?page_size=100")[0]["items"]
@@ -488,6 +649,14 @@ class Marquire:
 
     def delete_webhook(self, org_id: str, webhook_id: str) -> None:
         self._request("DELETE", f"/v1/orgs/{org_id}/webhooks/{webhook_id}")
+
+    def webhook_deliveries(self, org_id: str, webhook_id: str) -> list[dict]:
+        """The newest 100 deliveries to a webhook."""
+        return self._request("GET", f"/v1/orgs/{org_id}/webhooks/{webhook_id}/deliveries?page_size=100")[0]["items"]
+
+    def test_webhook(self, org_id: str, webhook_id: str) -> dict:
+        """Queues a webhook.test event; webhook_deliveries has the result."""
+        return self._request("POST", f"/v1/orgs/{org_id}/webhooks/{webhook_id}/test")[0]
 
     def usage(self, month: str = "") -> dict:
         """Monthly usage: queries, data, running seconds and cold starts. month is "YYYY-MM"."""

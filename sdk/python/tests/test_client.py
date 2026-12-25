@@ -151,6 +151,44 @@ class ClientTest(unittest.TestCase):
             self.c.sql("d", "INSERT INTO t VALUES (1)")
         self.assertEqual((cm.exception.status, len(Fake.calls)), (502, 1))
 
+    def test_a_document_is_read_and_a_missing_one_is_none(self):
+        url = "/v1/databases/d/documents/content?path=a%2Fb.md"
+        problem = {"title": "Not Found", "type": "urn:marquire:problem:"}
+        Fake.script = {("GET", url): [(200, {"path": "a/b.md", "content": "# B"}, {}), (404, {**problem, "type": problem["type"] + "document-not-found"}, {}),
+                                      (404, {**problem, "type": problem["type"] + "not-found"}, {})]}
+        self.assertEqual(self.c.read_document("d", "a/b.md"), "# B")
+        self.assertIsNone(self.c.read_document("d", "a/b.md"))
+        with self.assertRaises(MarquireError):  # the database is not there
+            self.c.read_document("d", "a/b.md")
+
+    def test_the_tokens_of_an_organization_are_read_page_by_page(self):
+        Fake.script = {
+            ("GET", "/v1/orgs/o/tokens?page_size=100"): [(200, {"items": [{"email": "a"}], "next_page_token": "n"}, {})],
+            ("GET", "/v1/orgs/o/tokens?page_size=100&page_token=n"): [(200, {"items": [{"email": "b"}]}, {})],
+        }
+        self.assertEqual([t["email"] for t in self.c.list_org_tokens("o")], ["a", "b"])
+
+    def test_the_calls_send_what_the_api_takes(self):
+        ok = [(200, {"secret": "s2", "token": {"secret": "s3"}, "items": [], "revoked": 2}, {})]
+        c = self.c
+        for call, method, path, body in (
+            (lambda: c.rotate_token("t"), "POST", "/v1/tokens/t/rotate", None),
+            (lambda: c.revoke_org_token("o", "t"), "DELETE", "/v1/orgs/o/tokens/t", None),
+            (lambda: c.request_review("b", "Look"), "POST", "/v1/databases/b/review", {"title": "Look"}),
+            (lambda: c.approve_review("b", 3), "POST", "/v1/databases/b/review/approve", {"revision": 3}),
+            (lambda: c.set_backup_policy("d", retain=3), "PUT", "/v1/databases/d/backup-policy", {"enabled": True, "interval_seconds": 86400, "retain": 3}),
+            (lambda: c.create_ci_trust("a/b", ["db:read"], ["d"], ref="r"), "POST", "/v1/ci-trusts", {"repository": "a/b", "scopes": ["db:read"], "database_ids": ["d"], "ref": "r"}),
+            (lambda: c.set_ip_allowlist("o", ["::1"]), "PUT", "/v1/orgs/o/ip-allowlist", {"cidrs": ["::1"]}),
+            (lambda: c.audit_log("o", action="token."), "GET", "/v1/orgs/o/audit-log?page_size=50&action=token.", None),
+            (lambda: c.list_operations("d"), "GET", "/v1/operations?page_size=50&target=databases%2Fd", None),
+            (lambda: c.rotate_key("d"), "POST", "/v1/databases/d/rotate-key", {"revoke_previous": False}),
+            (lambda: c.login("a", "p", mfa_code="1"), "POST", "/v1/login", {"email": "a", "password": "p", "mfa_code": "1"}),
+        ):
+            Fake.calls, Fake.script = [], {(method, path): ok}
+            call()
+            self.assertEqual(Fake.calls[0][:3], (method, path, body))
+        self.assertEqual(c.token, "s3")  # login uses the session from now on
+
     def test_problems_carry_their_code(self):
         Fake.script = {("POST", "/v1/databases/d/sql"): [(403, {"title": "Quota Exceeded", "detail": "full", "type": "urn:marquire:problem:quota-exceeded"}, {})]}
         with self.assertRaises(MarquireError) as cm:

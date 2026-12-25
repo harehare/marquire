@@ -584,6 +584,21 @@ func (s *Store) RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id str
 	return s.one(ctx, `UPDATE tokens SET revoked_at = ? WHERE id = ? AND org_id = ? AND user_id = ? AND revoked_at IS NULL`, micros(at), id, orgID, userID)
 }
 
+func (s *Store) GetAPIToken(ctx context.Context, orgID ids.OrgID, id string) (store.Token, error) {
+	return scanToken(s.queryRow(ctx, `SELECT `+tokenCols+` FROM tokens WHERE id = ? AND org_id = ? AND kind = 'api' AND revoked_at IS NULL`, id, orgID))
+}
+
+func (s *Store) ListOrgTokens(ctx context.Context, orgID ids.OrgID, p store.Page) ([]store.OwnedToken, *store.Cursor, error) {
+	q, args := keyset(`SELECT t.`+strings.ReplaceAll(tokenCols, ", ", ", t.")+`, u.email FROM tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.org_id = ? AND t.kind = 'api' AND t.revoked_at IS NULL`, []any{orgID}, p, "t.created_at", "t.id")
+	scan := func(r scanner) (o store.OwnedToken, err error) {
+		o.Token, err = scanToken(withMore{r, []any{&o.Email}})
+		return o, err
+	}
+
+	return list(s, ctx, q, args, p.Size, scan, func(o store.OwnedToken) store.Cursor { return store.Cursor{CreatedAt: o.CreatedAt, ID: o.ID} })
+}
+
 func (s *Store) ListExpiringTokens(ctx context.Context, now, until time.Time, limit int) ([]store.ExpiringToken, error) {
 	rows, err := s.query(ctx, `SELECT t.id, t.name, t.prefix, u.email, o.name, t.expires_at
 		FROM tokens t

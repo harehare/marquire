@@ -54,7 +54,24 @@ test("signup, create, find, tokens, delete", async () => {
 
   const t = await c.createToken({ name: "ro", scopes: ["db:read"], databaseIds: [db.id], expiresInDays: 3 });
   assert.ok(t.secret.startsWith("mqr_"));
-  await c.revokeToken(t.token.id);
+  const again = await c.rotateToken(t.token.id);
+  assert.notEqual(again.secret, t.secret);
+  assert.deepEqual(again.token.database_ids, [db.id]);
+  const orgId = res.org.id;
+  assert.ok((await c.listOrgTokens(orgId)).some((o) => o.token.id === again.token.id && o.email === "sdk@example.com"));
+  await c.revokeOrgToken(orgId, again.token.id);
+  assert.ok(!(await c.listTokens()).some((o) => o.id === again.token.id));
+
+  await c.setBackupPolicy(db.id, { enabled: true, interval_seconds: 86400, retain: 2 });
+  assert.equal((await c.getBackupPolicy(db.id)).retain, 2);
+  assert.deepEqual(await c.listReviews(), []);
+  assert.ok((await c.listOperations({ databaseId: db.id })).length > 0);
+  assert.equal((await c.renameOrg(orgId, "renamed")).name, "renamed");
+  assert.deepEqual((await c.getIpAllowlist(orgId)).cidrs, []);
+  // The body is understood; making a trust takes a service with a public address, which this one lacks.
+  await assert.rejects(c.createCiTrust({ repository: "you/docs", scopes: ["db:read"], database_ids: [db.id] }),
+    (e: unknown) => e instanceof MarquireError && e.status === 409);
+  assert.deepEqual(await c.listCiTrusts(), []);
 
   await c.deleteDatabase(db.id);
   assert.deepEqual(await c.listDatabases(), []);
@@ -313,4 +330,17 @@ test("a statement that may have run is not sent again", async () => {
   });
   await assert.rejects(c.sql("d", "INSERT INTO t VALUES (1)"), (e: unknown) => e instanceof MarquireError && e.status === 502);
   assert.equal(calls, 1);
+});
+
+test("a document is read, and a missing one is undefined", async () => {
+  const answers = [[200, { path: "a.md", content: "# A" }], [404, { title: "Not Found", type: "urn:marquire:problem:document-not-found" }],
+    [404, { title: "Not Found", type: "urn:marquire:problem:not-found" }]] as const;
+  let calls = 0;
+  const c = new Marquire({
+    baseUrl: "http://fake.test", token: "t",
+    fetch: async () => { const [status, body] = answers[calls++]; return new Response(JSON.stringify(body), { status }); },
+  });
+  assert.equal(await c.readDocument("d", "a.md"), "# A");
+  assert.equal(await c.readDocument("d", "b.md"), undefined);
+  await assert.rejects(c.readDocument("gone", "a.md"), (e: unknown) => e instanceof MarquireError && e.code === "not-found");
 });

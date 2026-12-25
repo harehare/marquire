@@ -152,7 +152,7 @@ const hitColumns = "d.path AS path, split_part(b.anchor, '::', 1) AS section, b.
 // that hold the words as they are written, which finds them inside a run of Japanese or Chinese.
 func searchSQL(words string, limit int) string {
 	q := sqlText(words)
-	like := sqlText("%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(words) + "%")
+	like := sqlText("%" + likeText(words) + "%")
 
 	return "SELECT " + hitColumns + ", bm25(b.content, " + q + ") AS score " +
 		"FROM blocks b JOIN documents d ON d.id = b.document_id " +

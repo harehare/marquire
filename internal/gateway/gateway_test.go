@@ -473,8 +473,8 @@ func TestDocumentsCanBeWrittenWithTheWriteScopeAndTheFullKey(t *testing.T) {
 		}
 	}
 	// Other methods are not routes.
-	if code, _, _ := r.do("GET", r.path("documents"), r.tok(gen.DbWrite), ""); code != 405 && code != 404 {
-		t.Fatalf("GET: %d", code)
+	if code, _, _ := r.do("PATCH", r.path("documents"), r.tok(gen.DbWrite), ""); code != 405 && code != 404 {
+		t.Fatalf("PATCH: %d", code)
 	}
 }
 

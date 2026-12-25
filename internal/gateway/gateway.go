@@ -223,11 +223,14 @@ var (
 	routeSearch    = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).search, reads: true}
 	routePutDoc    = route{path: "/documents", scope: gen.DbWrite, full: fullRefuses}
 	routeDeleteDoc = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
+	// routeListDocs and routeReadDoc only read, by statements made here (see listDocuments).
+	routeListDocs = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).listDocuments, reads: true}
+	routeReadDoc  = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).readDocument, reads: true}
 	// routeImport unpacks an archive of Markdown files into documents (see importArchive).
 	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive, full: fullRefuses}
 )
 
-// Handler serves POST /v1/databases/{id}/sql, /search and /import, and PUT and DELETE .../documents.
+// Handler serves POST /v1/databases/{id}/sql, /search and /import, GET, PUT and DELETE .../documents, and GET .../documents/content.
 func (g *Gateway) Handler() http.Handler {
 	g.init()
 	mux := http.NewServeMux()
@@ -235,12 +238,16 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/databases/{id}/sql/batch", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLBatch) })
 	mux.HandleFunc("POST /v1/databases/{id}/sql/transaction", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLTransaction) })
 	mux.HandleFunc("POST /v1/databases/{id}/search", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSearch) })
+	mux.HandleFunc("GET /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeListDocs) })
+	mux.HandleFunc("GET /v1/databases/{id}/documents/content", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeReadDoc) })
 	mux.HandleFunc("PUT /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routePutDoc) })
 	mux.HandleFunc("POST /v1/databases/{id}/import", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeImport) })
 	mux.HandleFunc("DELETE /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeDeleteDoc) })
 
 	return g.Tel.HTTPServer(func(r *http.Request) string {
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/documents/content"):
+			return "/databases/{id}/documents/content"
 		case strings.HasSuffix(r.URL.Path, "/documents"):
 			return "/databases/{id}/documents"
 		case strings.HasSuffix(r.URL.Path, "/sql/batch"):

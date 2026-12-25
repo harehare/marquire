@@ -20,8 +20,10 @@ import (
 
 const (
 	loginTokenDays = 30
-	verifyTTL      = 24 * time.Hour
-	purposeVerify  = "verify-email"
+	// signupTokenDays is long enough to set things up with, and its owner is told before it ends.
+	signupTokenDays = 90
+	verifyTTL       = 24 * time.Hour
+	purposeVerify   = "verify-email"
 )
 
 func normalizeEmail(raw string) (string, error) {
@@ -155,6 +157,7 @@ func (s *Server) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.S
 		return nil, err
 	}
 	now := s.cfg.Now()
+	expires := now.AddDate(0, 0, signupTokenDays)
 	user := store.User{ID: ids.New(), Email: email, PasswordHash: hash, CreatedAt: now}
 
 	org := store.Org{ID: ids.NewOrgID(), Name: "org-" + ids.Random(4), Plan: "free", CreatedAt: now}
@@ -187,7 +190,7 @@ func (s *Server) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.S
 		if err := s.audit(ctx, tx, org.ID, user.ID, store.AuditUserSignup, "users/"+user.ID, "org "+org.Name); err != nil {
 			return err
 		}
-		tok, err = s.issueToken(ctx, tx, store.TokenAPI, user.ID, org.ID, "default", allScopes, nil, nil)
+		tok, err = s.issueToken(ctx, tx, store.TokenAPI, user.ID, org.ID, "default", allScopes, nil, &expires)
 
 		return err
 	})

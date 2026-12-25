@@ -120,8 +120,34 @@ paths:
                   items: {type: array, items: {$ref: '#/components/schemas/SearchHit'}}
                   semantic: {type: boolean, description: 'Whether meaning was taken into account (`config.semantic_search`), and not words alone'}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/documents/content:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: readDocument
+      tags: [data]
+      summary: Read one document as Markdown
+      description: |
+        The text is rebuilt from the blocks the database keeps, so it is not the file byte for byte: inline
+        markup, such as emphasis and links, is not restored. It counts as one query. A path that no document has
+        is a 404 `document-not-found`.
+      parameters: [{name: path, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 1000}}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Document'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/documents:
     parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listDocuments
+      tags: [data]
+      summary: The documents of a database, by path
+      description: It counts as one query, and only reads, whatever the token may do.
+      parameters:
+        - {name: prefix, in: query, description: Only paths that start with this, schema: {type: string, maxLength: 1000}}
+        - {name: after, in: query, description: 'Only paths after this one: `next_after` of the page before', schema: {type: string, maxLength: 1000}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/DocumentList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
     put:
       operationId: putDocument
       tags: [data]
@@ -365,6 +391,25 @@ paths:
       parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/MemberList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/tokens:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listOrgTokens
+      tags: [orgs]
+      summary: The API tokens of every member of the organization. Needs org:admin
+      parameters: [{$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/PageToken'}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/OrgTokenList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/tokens/{token_id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {name: token_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}]
+    delete:
+      operationId: revokeOrgToken
+      tags: [orgs]
+      summary: Revoke a member's API token. It stops working at once. Needs org:admin, and an owner's takes an owner
+      responses:
+        '204': {description: Revoked}
         default: {$ref: '#/components/responses/Problem'}
   /orgs/{id}/audit-log:
     parameters: [{$ref: '#/components/parameters/Id'}]
@@ -669,6 +714,20 @@ paths:
       tags: [tokens]
       responses:
         '204': {description: Revoked}
+        default: {$ref: '#/components/responses/Problem'}
+  /tokens/{id}/rotate:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: rotateToken
+      summary: Replace one of the caller's tokens with a new one
+      description: |
+        The new token has the name, scopes, databases and addresses of the old one, and lasts as long from now
+        as the old one did from when it was made. The old one stops working at once: to change over without a
+        gap, create a second token and revoke the first later. The caller's own token must hold all that the
+        rotated one does.
+      tags: [tokens]
+      responses:
+        '201': {description: Created. The secret is returned only in this response, content: {application/json: {schema: {$ref: '#/components/schemas/TokenCreated'}}}}
         default: {$ref: '#/components/responses/Problem'}
   /oauth/providers:
     get:
@@ -1610,6 +1669,25 @@ components:
         password: {type: string, minLength: 1, maxLength: 128}
         mfa_code: {type: string, minLength: 6, maxLength: 32, description: 'Required when MFA is enabled. The 6-digit TOTP code or a recovery code'}
         org_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The first organization if omitted'}
+    DocumentInfo:
+      type: object
+      required: [path, title, tags]
+      properties:
+        path: {type: string}
+        title: {type: string, description: Empty if it has none}
+        tags: {type: string, description: Empty if it has none}
+    DocumentList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/DocumentInfo'}}
+        next_after: {type: string, description: 'Set when there may be more: pass it as `after`'}
+    Document:
+      type: object
+      required: [path, content]
+      properties:
+        path: {type: string}
+        content: {type: string}
     SearchHit:
       type: object
       required: [path, section, block_type, content, depth, lang, pre, score]
@@ -2180,6 +2258,19 @@ components:
         create_time: {type: string, format: date-time}
         expire_time: {type: string, format: date-time}
         last_used_time: {type: string, format: date-time}
+    OrgToken:
+      type: object
+      required: [token, user_id, email]
+      properties:
+        token: {$ref: '#/components/schemas/Token'}
+        user_id: {type: string, description: The member it acts as}
+        email: {type: string}
+    OrgTokenList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OrgToken'}}
+        next_page_token: {type: string}
     TokenCreate:
       type: object
       required: [name, scopes]

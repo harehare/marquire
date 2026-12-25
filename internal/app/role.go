@@ -52,7 +52,7 @@ func (s Settings) checkRole() error {
 // dataPaths are the routes that lead to a database.
 var dataPaths = []string{
 	"/v1/databases/{id}/sql", "/v1/databases/{id}/sql/batch", "/v1/databases/{id}/sql/transaction",
-	"/v1/databases/{id}/search", "/v1/databases/{id}/documents", "/v1/databases/{id}/import",
+	"/v1/databases/{id}/search", "/v1/databases/{id}/documents", "/v1/databases/{id}/documents/content", "/v1/databases/{id}/import",
 }
 
 func healthz(w http.ResponseWriter, _ *http.Request) {

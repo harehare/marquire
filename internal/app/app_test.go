@@ -1457,6 +1457,33 @@ func TestRealMqdbImportArchive(t *testing.T) {
 		}
 	}
 
+	get := func(path string) string {
+		t.Helper()
+
+		req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/databases/"+dbID+path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+
+		return fmt.Sprint(res.StatusCode, " ", string(b))
+	}
+	if got := get("/documents?prefix=guide/&limit=1"); !strings.HasPrefix(got, "200") || !strings.Contains(got, `"next_after":"guide/deep/setup.md"`) {
+		t.Fatalf("documents: %s", got)
+	}
+
+	if got := get("/documents/content?path=guide/intro.md"); !strings.HasPrefix(got, "200") || !strings.Contains(got, `# Intro\n\nWelcome.`) {
+		t.Fatalf("document: %s", got)
+	}
+
+	if got := get("/documents/content?path=none.md"); !strings.HasPrefix(got, "404") {
+		t.Fatalf("no such document: %s", got)
+	}
+
 	hits, err := c.Search(ctx, dbID, "welcome", 10)
 	if err != nil || len(hits) != 1 || hits[0].Path != "guide/intro.md" || !strings.Contains(hits[0].Content, "Welcome") {
 		t.Fatalf("search: %+v %v", hits, err)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -153,7 +154,7 @@ func whoami() error {
 
 func tokenCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire token ls | create -name n -scope db:read[,db:write] [-days 30] [-db a,b] | rm <id>")
+		return errors.New("usage: marquire token ls [-all] | create -name n -scope db:read[,db:write] [-days 30] [-db a,b] | rotate <id> | rm [-member] <id>")
 	}
 
 	c, err := api()
@@ -166,6 +167,17 @@ func tokenCmd(args []string) error {
 
 	switch args[0] {
 	case "ls":
+		fs := newFlags("token ls")
+		all := fs.Bool("all", false, "every member's tokens (needs org:admin)")
+
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		if *all {
+			return listOrgTokens(ctx, c)
+		}
+
 		ts, err := c.ListTokens(ctx)
 		if err != nil {
 			return err
@@ -177,14 +189,7 @@ func tokenCmd(args []string) error {
 		fmt.Fprintln(w, "NAME\tID\tPREFIX\tSCOPES\tEXPIRES\tFROM")
 
 		for _, t := range ts {
-			from, expires := "anywhere", "never"
-			if t.ExpiresAt != "" {
-				expires = when(t.ExpiresAt)
-			}
-
-			if len(t.AllowedCIDRs) > 0 {
-				from = strings.Join(t.AllowedCIDRs, ",")
-			}
+			expires, from := tokenLimits(t)
 			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), expires, from)
 		}
 
@@ -241,15 +246,83 @@ func tokenCmd(args []string) error {
 		fmt.Fprintln(os.Stderr, "this secret is shown only once")
 
 		return nil
-	case "rm":
+	case "rotate":
 		if len(args) != 2 {
-			return errors.New("usage: marquire token rm <id>")
+			return errors.New("usage: marquire token rotate <id>")
 		}
 
-		return done(c.RevokeToken(ctx, args[1]), "revoked")
+		t, err := c.RotateToken(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		say(t.Secret)
+		fmt.Fprintln(os.Stderr, "this secret is shown only once; the old one no longer works")
+
+		return nil
+	case "rm":
+		fs := newFlags("token rm")
+		member := fs.Bool("member", false, "the token is another member's (needs org:admin)")
+
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		if fs.NArg() != 1 {
+			return errors.New("usage: marquire token rm [-member] <id>")
+		}
+
+		if !*member {
+			return done(c.RevokeToken(ctx, fs.Arg(0)), "revoked")
+		}
+
+		me, err := c.Me(ctx)
+		if err != nil {
+			return err
+		}
+
+		return done(c.RevokeOrgToken(ctx, me.Org.ID, fs.Arg(0)), "revoked")
 	}
 
 	return fmt.Errorf("unknown token command %q", args[0])
+}
+
+// tokenLimits says when a token ends and where it may be used from.
+func tokenLimits(t client.Token) (expires, from string) {
+	expires, from = "never", "anywhere"
+	if t.ExpiresAt != "" {
+		expires = when(t.ExpiresAt)
+	}
+
+	if len(t.AllowedCIDRs) > 0 {
+		from = strings.Join(t.AllowedCIDRs, ",")
+	}
+
+	return expires, from
+}
+
+func listOrgTokens(ctx context.Context, c *client.Client) error {
+	me, err := c.Me(ctx)
+	if err != nil {
+		return err
+	}
+
+	ts, err := c.ListOrgTokens(ctx, me.Org.ID)
+	if err != nil {
+		return err
+	}
+
+	if asJSON {
+		return writeJSON(ts)
+	}
+	w := newTable("no tokens")
+	fmt.Fprintln(w, "MEMBER\tNAME\tID\tPREFIX\tSCOPES\tEXPIRES\tFROM")
+
+	for _, t := range ts {
+		expires, from := tokenLimits(t.Token)
+		fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Email, t.Token.Name, t.Token.ID, t.Token.Prefix, strings.Join(t.Token.Scopes, ","), expires, from)
+	}
+
+	return w.Flush()
 }
 
 func sessionCmd(args []string) error {

@@ -42,6 +42,7 @@ const (
 	AuditMFARecoveryCodesRegenerate AuditAction = "mfa.recovery_codes.regenerate"
 	AuditTokenCreate                AuditAction = "token.create"
 	AuditTokenRevoke                AuditAction = "token.revoke"
+	AuditTokenRotate                AuditAction = "token.rotate"
 	AuditLogPrune                   AuditAction = "audit.prune"
 	AuditGrantCreate                AuditAction = "grant.create"
 	AuditGrantRevoke                AuditAction = "grant.revoke"

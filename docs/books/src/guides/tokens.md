@@ -19,7 +19,15 @@ A token limited to databases reaches them and their [branches](branches.md), ans
 
 ## Expiry
 
-A token made with `-days` (or "Expires" in the console) stops working on that date. Seven days before, its owner gets one mail, which cannot be turned off; a token made to last seven days or less gets none, and neither do sessions. A token cannot be extended: make a new one, switch what uses it, and revoke the old one.
+A token made with `-days` (or "Expires" in the console) stops working on that date. Seven days before, its owner gets one mail, which cannot be turned off; a token made to last seven days or less gets none, and neither do sessions. A token cannot be extended. The token that signing up through the API, an SDK or `marquire signup` returns lasts 90 days.
+
+## Replace a token
+
+`marquire token rotate <id>` (`POST /v1/tokens/{id}/rotate`) makes a new token with the same name, scopes, databases and addresses, which lasts as long as the old one was made to. The old one stops working at once. To change over without a gap, make a second token, switch what uses the first, and then revoke it.
+
+## Tokens of other members
+
+An owner or admin sees every member's API tokens (never their secrets), with `marquire token ls -all`, and can revoke one that leaked or is no longer needed, with `marquire token rm -member <id>`. Only an owner can revoke an owner's.
 
 ## Limit a token to addresses
 

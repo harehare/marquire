@@ -160,6 +160,12 @@ type Delivery struct {
 	DeliveredAt   *time.Time
 }
 
+// OwnedToken is an API token and the address of the member it belongs to.
+type OwnedToken struct {
+	Token
+	Email string
+}
+
 // ExpiringToken is what the warning about a token names.
 type ExpiringToken struct {
 	ID, Name, Prefix, Email, Org string
@@ -869,6 +875,10 @@ type Store interface {
 	GetTokenHolder(ctx context.Context, prefix string) (TokenHolder, error)
 	ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p Page) ([]Token, *Cursor, error)
 	RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error
+	// GetAPIToken returns an API token of the organization that is not revoked, whoever's it is.
+	GetAPIToken(ctx context.Context, orgID ids.OrgID, id string) (Token, error)
+	// ListOrgTokens is every member's API tokens that are not revoked, with their owners' addresses.
+	ListOrgTokens(ctx context.Context, orgID ids.OrgID, p Page) ([]OwnedToken, *Cursor, error)
 	// ListExpiringTokens is the API tokens that expire after now and by until, were made to last
 	// longer than until-now, and whose owner, still a member, has not been told. Suspended users and
 	// organizations are left out.

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"net/url"
 )
 
 type User struct {
@@ -43,7 +44,7 @@ type TokenCreated struct {
 	Secret string `json:"secret"`
 }
 
-// Signup creates a user and an organization and returns a token.
+// Signup creates a user and an organization and returns an API token, which expires after 90 days.
 func (c *Client) Signup(ctx context.Context, email, password, org string) (AuthResult, error) {
 	var r AuthResult
 
@@ -223,5 +224,52 @@ func (c *Client) DeleteAccount(ctx context.Context, email, password, code string
 	}
 	_, err := c.do(ctx, "POST", "/v1/me/delete", body, nil, nil)
 
+	return err
+}
+
+// RotateToken replaces one of the caller's tokens with a new one that may do the same and lasts as
+// long. The old one stops working at once; the client keeps its own token even if that was it.
+func (c *Client) RotateToken(ctx context.Context, id string) (TokenCreated, error) {
+	var t TokenCreated
+	_, err := c.do(ctx, "POST", "/v1/tokens/"+id+"/rotate", nil, nil, &t)
+
+	return t, err
+}
+
+// OrgToken is a member's API token, as an administrator sees it.
+type OrgToken struct {
+	Token  Token  `json:"token"`
+	UserID string `json:"user_id"`
+	Email  string `json:"email"`
+}
+
+// ListOrgTokens returns the API tokens of every member. Needs org:admin.
+func (c *Client) ListOrgTokens(ctx context.Context, orgID string) ([]OrgToken, error) {
+	var all []OrgToken
+
+	for next := ""; ; {
+		q := url.Values{"page_size": {"100"}}
+		if next != "" {
+			q.Set("page_token", next)
+		}
+
+		var page struct {
+			Items []OrgToken `json:"items"`
+			Next  string     `json:"next_page_token"`
+		}
+		if _, err := c.do(ctx, "GET", "/v1/orgs/"+orgID+"/tokens?"+q.Encode(), nil, nil, &page); err != nil {
+			return nil, err
+		}
+
+		all = append(all, page.Items...)
+		if next = page.Next; next == "" {
+			return all, nil
+		}
+	}
+}
+
+// RevokeOrgToken revokes a member's API token. Needs org:admin; an owner's token takes an owner.
+func (c *Client) RevokeOrgToken(ctx context.Context, orgID, id string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/orgs/"+orgID+"/tokens/"+id, nil, nil, nil)
 	return err
 }

@@ -236,3 +236,132 @@ func (s *Server) RevokeToken(ctx context.Context, req gen.RevokeTokenRequestObje
 
 	return gen.RevokeToken204Response{}, nil
 }
+
+// RotateToken replaces a token of the caller's with one that may do the same.
+func (s *Server) RotateToken(ctx context.Context, req gen.RotateTokenRequestObject) (gen.RotateTokenResponseObject, error) {
+	p, err := needUser(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+
+	var tok gen.TokenCreated
+
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		old, err := tx.GetAPIToken(ctx, p.OrgID, req.Id)
+		if err != nil {
+			return err
+		}
+
+		if old.UserID != p.UserID {
+			return store.ErrNotFound
+		}
+
+		// The answer holds a secret that works, so it must not give the caller more than it has.
+		for _, sc := range old.Scopes {
+			if !p.has(gen.Scope(sc)) {
+				return errForbidden("this token lacks a scope of the one to rotate: " + sc)
+			}
+		}
+
+		if p.dbs != nil && (len(old.DatabaseIDs) == 0 || slices.ContainsFunc(old.DatabaseIDs, func(id ids.DatabaseID) bool { return !p.mayUse(id) })) {
+			return errForbidden("the token to rotate reaches databases this one does not")
+		}
+
+		now := s.cfg.Now()
+
+		var exp *time.Time
+
+		if old.ExpiresAt != nil {
+			t := now.Add(old.ExpiresAt.Sub(old.CreatedAt))
+			exp = &t
+		}
+
+		if err := tx.RevokeToken(ctx, p.OrgID, p.UserID, old.ID, now); err != nil {
+			return err
+		}
+
+		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditTokenRotate, "tokens/"+old.ID, "name "+old.Name); err != nil {
+			return err
+		}
+		tok, err = s.issueToken(ctx, tx, store.TokenAPI, p.UserID, p.OrgID, old.Name, old.Scopes, ids.Strings(old.DatabaseIDs), exp, old.AllowedCIDRs...)
+
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errNotFound("token")
+	} else if err != nil {
+		return nil, err
+	}
+
+	return gen.RotateToken201JSONResponse(tok), nil
+}
+
+// ListOrgTokens shows an administrator every member's tokens, never their secrets.
+func (s *Server) ListOrgTokens(ctx context.Context, req gen.ListOrgTokensRequestObject) (gen.ListOrgTokensResponseObject, error) {
+	p, err := need(ctx, gen.OrgAdmin)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
+		return nil, err
+	}
+
+	page, err := pageFrom(req.Params.PageSize, req.Params.PageToken)
+	if err != nil {
+		return nil, err
+	}
+
+	items, next, err := s.cfg.Store.ListOrgTokens(ctx, p.OrgID, page)
+	if err != nil {
+		return nil, err
+	}
+
+	out := gen.OrgTokenList{Items: make([]gen.OrgToken, 0, len(items)), NextPageToken: nextToken(next)}
+	for _, t := range items {
+		out.Items = append(out.Items, gen.OrgToken{Token: toToken(t.Token), UserId: t.UserID, Email: t.Email})
+	}
+
+	return gen.ListOrgTokens200JSONResponse(out), nil
+}
+
+// RevokeOrgToken lets an administrator end a member's token, such as one that leaked.
+func (s *Server) RevokeOrgToken(ctx context.Context, req gen.RevokeOrgTokenRequestObject) (gen.RevokeOrgTokenResponseObject, error) {
+	p, err := need(ctx, gen.OrgAdmin)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
+		return nil, err
+	}
+
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		t, err := tx.GetAPIToken(ctx, p.OrgID, req.TokenId)
+		if err != nil {
+			return err
+		}
+
+		m, err := tx.GetMembership(ctx, p.OrgID, t.UserID)
+		if err != nil {
+			return err
+		}
+
+		if m.Role == store.RoleOwner && p.Role != store.RoleOwner {
+			return errForbidden("only an owner can revoke an owner's token")
+		}
+
+		if err := tx.RevokeToken(ctx, p.OrgID, t.UserID, t.ID, s.cfg.Now()); err != nil {
+			return err
+		}
+
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditTokenRevoke, "tokens/"+t.ID, "name "+t.Name+" of user "+t.UserID)
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errNotFound("token")
+	} else if err != nil {
+		return nil, err
+	}
+
+	return gen.RevokeOrgToken204Response{}, nil
+}

@@ -35,6 +35,7 @@ const (
 
 	// The gateway's own.
 	DatabaseNotActive   Code = "database-not-active"
+	DocumentNotFound    Code = "document-not-found"
 	DatabaseProtected   Code = "database-protected"
 	ColdStartTimeout    Code = "cold-start-timeout"
 	CircuitOpen         Code = "circuit-open"

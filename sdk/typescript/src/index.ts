@@ -129,6 +129,23 @@ export interface BatchAnswer {
   stopped?: "error" | "quota";
 }
 
+/** A member's API token, as an administrator sees it. */
+export interface OrgToken { token: Token; user_id: string; email: string }
+/** A request for a branch to be looked at before it is merged. */
+export interface Review {
+  branch_id: string; branch: string; base_id: string; title: string; requested_by: string;
+  /** Grows with each write to the branch; an approval names the one that was looked at. */
+  revision: number;
+  approved: boolean; approved_by?: string;
+  /** Who has changed the branch, and so cannot approve it. */
+  changed_by: string[];
+  merging: boolean; create_time: string;
+}
+/** Lets a GitHub Actions workflow sign in without a stored secret. */
+export interface CiTrustSpec { repository: string; ref?: string; environment?: string; scopes: Scope[]; database_ids: string[] }
+export interface CiTrust extends CiTrustSpec { id: string; create_time: string; last_used_time?: string }
+export interface BackupPolicy { enabled: boolean; interval_seconds: number; /** How many scheduled backups are kept. */ retain: number }
+export interface IpAllowlist { cidrs: string[]; your_ip: string }
 export interface DocumentInfo { path: string; title: string | null; tags: string | null }
 /**
  * A block that matched a full-text search. `section` is where in the document it is: the slugs of the
@@ -173,6 +190,8 @@ export class MarquireError extends Error {
     readonly title: string,
     readonly detail?: string,
     readonly retryAfterSeconds?: number,
+    /** The last part of the problem's type, such as "quota-exceeded". */
+    readonly code?: string,
   ) {
     super(detail ? `${title} (HTTP ${status}): ${detail}` : `${title} (HTTP ${status})`);
     this.name = "MarquireError";
@@ -241,9 +260,9 @@ export class Marquire {
     const res = await this.f(this.baseUrl + path, { method, redirect: "error", headers: h, body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body) });
     const text = await res.text();
     if (!res.ok) {
-      let p: { title?: string; detail?: string; error?: string; retry_after_seconds?: number } = {}; // error: the database's own answer to SQL it cannot run
+      let p: { title?: string; detail?: string; error?: string; type?: string; retry_after_seconds?: number } = {}; // error: the database's own answer to SQL it cannot run
       try { p = JSON.parse(text); } catch { /* not JSON */ }
-      throw new MarquireError(res.status, p.title ?? (res.statusText || "Error"), p.detail ?? p.error, p.retry_after_seconds);
+      throw new MarquireError(res.status, p.title ?? (res.statusText || "Error"), p.detail ?? p.error, p.retry_after_seconds, p.type?.split(":").pop());
     }
     return { data: (text ? JSON.parse(text) : undefined) as T, headers: res.headers };
   }
@@ -255,7 +274,7 @@ export class Marquire {
 
   // ---- identity
 
-  /** Creates a user and an organization. The returned token's secret is also saved as this client's token. */
+  /** Creates a user and an organization. The returned token's secret is also saved as this client's token; it expires after 90 days. */
   async signup(email: string, password: string, orgName?: string): Promise<AuthResult> {
     const { data } = await this.request<AuthResult>("POST", "/v1/signup", { email, password, ...(orgName ? { org_name: orgName } : {}) });
     this.token = data.token.secret;
@@ -288,6 +307,30 @@ export class Marquire {
    */
   async confirmPasswordReset(token: string, newPassword: string, mfaCode?: string): Promise<void> {
     await this.request("POST", "/v1/password-reset/confirm", { token, new_password: newPassword, ...(mfaCode ? { mfa_code: mfaCode } : {}) });
+  }
+
+  /** Mails the token that confirms the signed-in user's address again. */
+  async resendVerification(): Promise<void> {
+    await this.request("POST", "/v1/verify-email/resend");
+  }
+
+  /** Makes a secret for multi-factor authentication. It does nothing until {@link confirmTotp}. */
+  async setupTotp(): Promise<{ secret: string; otpauth_uri: string }> {
+    return (await this.request<{ secret: string; otpauth_uri: string }>("POST", "/v1/mfa/totp/setup")).data;
+  }
+
+  /** Turns multi-factor authentication on, and returns the recovery codes, which are shown only this once. */
+  async confirmTotp(code: string): Promise<string[]> {
+    return (await this.request<{ recovery_codes: string[] }>("POST", "/v1/mfa/totp/confirm", { code })).data.recovery_codes;
+  }
+
+  async disableTotp(password: string, code: string): Promise<void> {
+    await this.request("POST", "/v1/mfa/totp/disable", { password, code });
+  }
+
+  /** Replaces the recovery codes; the old ones stop working. */
+  async regenerateRecoveryCodes(code: string): Promise<string[]> {
+    return (await this.request<{ recovery_codes: string[] }>("POST", "/v1/mfa/recovery-codes/regenerate", { code })).data.recovery_codes;
   }
 
   /** Changes the password. The caller's other tokens are revoked; this client's token stays valid. */
@@ -358,6 +401,10 @@ export class Marquire {
 
   async listMembers(orgId: string): Promise<Member[]> {
     return (await this.request<{ items: Member[] }>("GET", `/v1/orgs/${orgId}/members?page_size=100`)).data.items;
+  }
+
+  async setMemberRole(orgId: string, userId: string, role: Role): Promise<Member> {
+    return (await this.request<Member>("PATCH", `/v1/orgs/${orgId}/members/${userId}`, { role })).data;
   }
 
   async removeMember(orgId: string, userId: string): Promise<void> {
@@ -548,6 +595,91 @@ export class Marquire {
     return (await this.request<Org>("POST", "/v1/orgs", { name })).data;
   }
 
+  async renameOrg(orgId: string, name: string): Promise<Org> {
+    return (await this.request<Org>("PATCH", `/v1/orgs/${orgId}`, { name })).data;
+  }
+
+  /** Deletes an organization without databases for good. Takes a session of an owner, and the organization's name. */
+  async deleteOrg(orgId: string, name: string): Promise<void> {
+    await this.request("POST", `/v1/orgs/${orgId}/delete`, { confirm_name: name });
+  }
+
+  /** The addresses the organization accepts requests from. Needs org:admin. */
+  async getIpAllowlist(orgId: string): Promise<IpAllowlist> {
+    return (await this.request<IpAllowlist>("GET", `/v1/orgs/${orgId}/ip-allowlist`)).data;
+  }
+
+  /** Replaces the allowlist; none allows any address. It must include the caller's own. */
+  async setIpAllowlist(orgId: string, cidrs: string[]): Promise<IpAllowlist> {
+    return (await this.request<IpAllowlist>("PUT", `/v1/orgs/${orgId}/ip-allowlist`, { cidrs })).data;
+  }
+
+  /** The API tokens of every member. Needs org:admin. */
+  async listOrgTokens(orgId: string): Promise<OrgToken[]> {
+    const out: OrgToken[] = [];
+    let tok = "";
+    do {
+      const { data } = await this.request<{ items: OrgToken[]; next_page_token?: string }>(
+        "GET", `/v1/orgs/${orgId}/tokens?page_size=100${tok ? `&page_token=${encodeURIComponent(tok)}` : ""}`);
+      out.push(...data.items);
+      tok = data.next_page_token ?? "";
+    } while (tok);
+    return out;
+  }
+
+  /** Revokes a member's API token. Needs org:admin; an owner's token takes an owner. */
+  async revokeOrgToken(orgId: string, tokenId: string): Promise<void> {
+    await this.request("DELETE", `/v1/orgs/${orgId}/tokens/${tokenId}`);
+  }
+
+  // ---- reviews
+
+  /** The reviews that are open. */
+  async listReviews(): Promise<Review[]> {
+    return (await this.request<{ items: Review[] }>("GET", "/v1/reviews")).data.items;
+  }
+
+  async getReview(branchId: string): Promise<Review> {
+    return (await this.request<Review>("GET", `/v1/databases/${branchId}/review`)).data;
+  }
+
+  /** Asks for a branch to be reviewed. While the review is open, SQL on the branch only reads. */
+  async requestReview(branchId: string, title: string): Promise<Review> {
+    return (await this.request<Review>("POST", `/v1/databases/${branchId}/review`, { title })).data;
+  }
+
+  /** Approves the branch as it was at `revision`. Only a signed-in person who did not ask for the review can. */
+  async approveReview(branchId: string, revision: number): Promise<Review> {
+    return (await this.request<Review>("POST", `/v1/databases/${branchId}/review/approve`, { revision })).data;
+  }
+
+  async closeReview(branchId: string): Promise<void> {
+    await this.request("DELETE", `/v1/databases/${branchId}/review`);
+  }
+
+  // ---- signing in from GitHub Actions
+
+  /** The caller's trusts; all the organization's for an org:admin. */
+  async listCiTrusts(): Promise<CiTrust[]> {
+    return (await this.request<{ items: CiTrust[] }>("GET", "/v1/ci-trusts")).data.items;
+  }
+
+  async createCiTrust(trust: CiTrustSpec): Promise<CiTrust> {
+    return (await this.request<CiTrust>("POST", "/v1/ci-trusts", trust)).data;
+  }
+
+  /** Removes a trust and revokes the tokens issued under it. */
+  async deleteCiTrust(id: string): Promise<void> {
+    await this.request("DELETE", `/v1/ci-trusts/${id}`);
+  }
+
+  /** Trades a workflow's identity token for an access token of the trust, which lasts an hour, and uses it from now on. */
+  async exchangeGitHubToken(trustId: string, idToken: string): Promise<string> {
+    const { data } = await this.request<{ secret: string }>("POST", "/v1/auth/github-actions", { trust_id: trustId, id_token: idToken });
+    this.token = data.secret;
+    return data.secret;
+  }
+
   /** When scheduled work may run; undefined if no window is set, and it then runs at any time. */
   async getMaintenanceWindow(orgId: string): Promise<MaintenanceWindow | undefined> {
     try {
@@ -588,6 +720,34 @@ export class Marquire {
   async purgeDatabase(id: string): Promise<void> {
     const { data: op } = await this.request<Operation>("POST", `/v1/databases/${id}/purge`, undefined, { "Idempotency-Key": newKey() });
     await this.wait(op.id);
+  }
+
+  /** The latest operations, newest first; with `databaseId` only that database's. `limit` is at most 200. */
+  async listOperations(opts: { databaseId?: string; limit?: number } = {}): Promise<Operation[]> {
+    const q = new URLSearchParams({ page_size: String(Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200)) });
+    if (opts.databaseId) q.set("target", `databases/${opts.databaseId}`);
+    return (await this.request<{ items: Operation[] }>("GET", `/v1/operations?${q}`)).data.items;
+  }
+
+  async cancelOperation(operationId: string): Promise<void> {
+    await this.request("POST", `/v1/operations/${operationId}/cancel`);
+  }
+
+  async getBackupPolicy(dbId: string): Promise<BackupPolicy> {
+    return (await this.request<BackupPolicy>("GET", `/v1/databases/${dbId}/backup-policy`)).data;
+  }
+
+  async setBackupPolicy(dbId: string, policy: BackupPolicy): Promise<void> {
+    await this.request("PUT", `/v1/databases/${dbId}/backup-policy`, policy);
+  }
+
+  async deleteBackup(backupId: string): Promise<void> {
+    await this.request("DELETE", `/v1/backups/${backupId}`);
+  }
+
+  /** Starts replacing a database's internal key, without downtime. `revokePrevious` ends the old one at once, for one that has leaked. */
+  async rotateKey(dbId: string, revokePrevious = false): Promise<void> {
+    await this.request("POST", `/v1/databases/${dbId}/rotate-key`, { revoke_previous: revokePrevious });
   }
 
   /** Polls an operation until it succeeds. Throws if it fails, is cancelled or times out. */
@@ -726,6 +886,19 @@ export class Marquire {
   }
 
   /**
+   * A document as Markdown, or undefined if there is none with that path. It is rebuilt from the
+   * blocks the database keeps: inline markup, such as emphasis and links, is not restored.
+   */
+  async readDocument(dbId: string, path: string): Promise<string | undefined> {
+    try {
+      return (await this.data<{ content: string }>("GET", `/v1/databases/${dbId}/documents/content?path=${encodeURIComponent(path)}`)).content;
+    } catch (e) {
+      if (e instanceof MarquireError && e.code === "document-not-found") return undefined;
+      throw e;
+    }
+  }
+
+  /**
    * Full-text search over blocks, best match first. A block that holds the query as it is written
    * matches too, which finds the words inside a run of Japanese or Chinese. `limit` defaults to 20
    * and is capped at 1000.
@@ -776,6 +949,11 @@ export class Marquire {
 
     if (o.allowedCidrs?.length) body.allowed_cidrs = o.allowedCidrs;
     return (await this.request<TokenCreated>("POST", "/v1/tokens", body)).data;
+  }
+
+  /** Replaces one of the caller's tokens with one that may do the same and lasts as long. The old one stops working at once. */
+  async rotateToken(id: string): Promise<TokenCreated> {
+    return (await this.request<TokenCreated>("POST", `/v1/tokens/${id}/rotate`)).data;
   }
 
   async revokeToken(id: string): Promise<void> {
