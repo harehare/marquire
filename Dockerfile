@@ -2,7 +2,7 @@
 
 # --- mq-db: the engine Marquire runs for every database --------------------------------------
 FROM rust:1-bookworm AS mqdb
-ARG MQDB_VERSION=0.5.0
+ARG MQDB_VERSION=0.5.1
 RUN cargo install mq-db --version "${MQDB_VERSION}" --locked --root /out
 
 # --- The web console: React, built to static files the Go binary embeds ---------------------
