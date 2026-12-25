@@ -194,6 +194,8 @@ type route struct {
 	handle func(g *Gateway, w http.ResponseWriter, r *http.Request, orgID ids.OrgID, t target) (failed bool)
 	// full is what becomes of the request when the organization is at its storage limit.
 	full whenFull
+	// reads runs the request with the reader's key, whatever else the caller may do.
+	reads bool
 }
 
 type whenFull int
@@ -210,19 +212,22 @@ var (
 	routeSQLBatch = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).sqlBatch, full: fullReadOnly}
 	// routeSQLTransaction runs several statements as one (see sqlTransaction).
 	routeSQLTransaction = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).sqlTransaction, full: fullReadOnly}
-	routePutDoc         = route{path: "/documents", scope: gen.DbWrite, full: fullRefuses}
-	routeDeleteDoc      = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
+	// routeSearch finds blocks by the words in them (see search).
+	routeSearch    = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).search, reads: true}
+	routePutDoc    = route{path: "/documents", scope: gen.DbWrite, full: fullRefuses}
+	routeDeleteDoc = route{path: "/documents", scope: gen.DbWrite, keepPath: true}
 	// routeImport unpacks an archive of Markdown files into documents (see importArchive).
 	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive, full: fullRefuses}
 )
 
-// Handler serves POST /v1/databases/{id}/sql and /import, and PUT and DELETE .../documents.
+// Handler serves POST /v1/databases/{id}/sql, /search and /import, and PUT and DELETE .../documents.
 func (g *Gateway) Handler() http.Handler {
 	g.init()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/databases/{id}/sql", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQL) })
 	mux.HandleFunc("POST /v1/databases/{id}/sql/batch", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLBatch) })
 	mux.HandleFunc("POST /v1/databases/{id}/sql/transaction", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLTransaction) })
+	mux.HandleFunc("POST /v1/databases/{id}/search", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSearch) })
 	mux.HandleFunc("PUT /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routePutDoc) })
 	mux.HandleFunc("POST /v1/databases/{id}/import", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeImport) })
 	mux.HandleFunc("DELETE /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeDeleteDoc) })
@@ -235,6 +240,8 @@ func (g *Gateway) Handler() http.Handler {
 			return "/databases/{id}/sql/batch"
 		case strings.HasSuffix(r.URL.Path, "/sql/transaction"):
 			return "/databases/{id}/sql/transaction"
+		case strings.HasSuffix(r.URL.Path, "/search"):
+			return "/databases/{id}/search"
 		case strings.HasSuffix(r.URL.Path, "/import"):
 			return "/databases/{id}/import"
 		}
@@ -313,6 +320,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	if no != nil {
 		refuse(no)
 		return
+	}
+
+	if rt.reads {
+		caller = readOnly(caller)
 	}
 
 	// A protected database takes no write from here, whatever the token: documents are refused, and

@@ -326,7 +326,7 @@ class Marquire:
     def list_documents(self, db_id: str, prefix: str = "", *, after: str = "", limit: int = 100) -> list[dict]:
         """Documents whose path starts with prefix, ordered by path: {"path", "title", "tags"}. At most
         1000 at once; pass the last path as after for the next ones."""
-        like = _like_escape(prefix) + "%"
+        like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         q = f"SELECT path, title, tags FROM documents WHERE path LIKE {_quote(like)} ESCAPE '\\'"
         if after:
             q += f" AND path > {_quote(after)}"
@@ -337,12 +337,7 @@ class Marquire:
         "content"}. section is where in the document the block is: the slugs of the headings above it,
         such as "deploy/rollback", or empty above the first heading. A block that holds the query as it
         is written matches too, which finds the words inside a run of Japanese or Chinese. At most 1000."""
-        words, like = _quote(query), _quote("%" + _like_escape(query) + "%")
-        return self.sql(db_id, "SELECT d.path AS path, split_part(b.anchor, '::', 1) AS section, "
-                        "b.block_type AS block_type, b.content AS content "
-                        "FROM blocks b JOIN documents d ON d.id = b.document_id "
-                        f"WHERE match(b.content, {words}) OR b.content LIKE {like} ESCAPE '\\' "
-                        f"ORDER BY bm25(b.content, {words}) DESC, d.path, b.pre LIMIT {_clamp(limit)}")
+        return self._data("POST", f"/v1/databases/{db_id}/search", {"query": query, "limit": _clamp(limit)})["items"]
 
     def import_archive(self, db_id: str, archive: bytes, *, prefix: str = "", strip: int = 0) -> dict:
         """Puts the Markdown files of a .zip or .tar.gz into the database. The answer says how many
@@ -480,10 +475,6 @@ class Marquire:
     def unlink_sso(self, org_id: str) -> None:
         """Unlinks the caller's account from the organization's provider."""
         self._data("DELETE", f"/v1/sso/{org_id}/link")
-
-
-def _like_escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _quote(s: str) -> str:

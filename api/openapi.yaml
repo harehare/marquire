@@ -85,6 +85,38 @@ paths:
       responses:
         '200': {description: The answer of the database, content: {application/json: {schema: {}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/search:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: searchDocuments
+      tags: [data]
+      summary: Find blocks by the words in them, best match first
+      description: |
+        A block matches by word, or when it holds the query as it is written, which finds the words
+        inside a run of Japanese or Chinese. It counts as one query, and only reads, whatever the token
+        may do.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              additionalProperties: false
+              properties:
+                query: {type: string, minLength: 1, maxLength: 1000}
+                limit: {type: integer, minimum: 1, maximum: 1000, default: 20}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/SearchHit'}}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/documents:
     parameters: [{$ref: '#/components/parameters/Id'}]
     put:
@@ -1413,6 +1445,18 @@ components:
         password: {type: string, minLength: 1, maxLength: 128}
         mfa_code: {type: string, minLength: 6, maxLength: 32, description: 'Required when MFA is enabled. The 6-digit TOTP code or a recovery code'}
         org_id: {allOf: [{$ref: '#/components/schemas/Uuid'}], description: 'The first organization if omitted'}
+    SearchHit:
+      type: object
+      required: [path, section, block_type, content, depth, lang, pre, score]
+      properties:
+        path: {type: string}
+        section: {type: string, description: 'The slugs of the headings above the block, such as `deploy/rollback`; empty above the first'}
+        block_type: {type: string}
+        content: {type: string}
+        depth: {type: integer, description: 'The level of a heading, otherwise 0'}
+        lang: {type: string, description: 'The language of a code block'}
+        pre: {type: integer, description: 'Where the block is in its document: a larger one comes later'}
+        score: {type: number, description: 'BM25; higher is better, 0 for a match that is not by word'}
     SqlStatement:
       type: object
       required: [query]

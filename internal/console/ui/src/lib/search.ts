@@ -44,7 +44,7 @@ const fenced = (mark: string, min: number, info: string, content: string) => {
   return `${fence}${info}\n${content}\n${fence}`;
 };
 
-function blockMarkdown({ type, content, depth, lang }: Hit): string {
+function blockMarkdown({ block_type: type, content, depth, lang }: Hit): string {
   // One level down: the first level is the document's path.
   if (type === "heading") return "#".repeat(Math.min(Math.max(depth, 1) + 1, 6)) + " " + content;
 
@@ -75,7 +75,7 @@ export function hitsMarkdown(hits: Hit[]): string {
   return [...docs].map(([path, list]) => {
     list.sort((a, b) => a.pre - b.pre);
     // Neighbouring list items stay one list, without a blank line between them.
-    return `# ${path}` + list.map((h, i) => (h.type === "list" && list[i - 1]?.type === "list" ? "\n" : "\n\n") + blockMarkdown(h)).join("") + "\n";
+    return `# ${path}` + list.map((h, i) => (h.block_type === "list" && list[i - 1]?.block_type === "list" ? "\n" : "\n\n") + blockMarkdown(h)).join("") + "\n";
   }).join("\n");
 }
 

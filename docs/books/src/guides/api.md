@@ -13,6 +13,7 @@ curl -s -X POST $URL/v1/databases/$DB_ID/sql -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' -d '{"query":"SELECT path FROM documents"}'
 ```
 
+- `POST /v1/databases/{id}/search` finds blocks by the words in them, best match first: `{"query": "rollback", "limit": 20}`.
 - `POST /v1/databases/{id}/sql/batch` runs up to 50 statements in one request (see below).
 - Long-running work returns `202` with an operation to poll at `GET /v1/operations/{id}`.
 - Creating requests need an `Idempotency-Key`.

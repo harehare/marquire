@@ -63,8 +63,8 @@ describe("snippet", () => {
 });
 
 describe("hitsMarkdown", () => {
-  const hit = (path: string, type: string, content: string, pre: number, extra: { depth?: number; lang?: string } = {}) =>
-    ({ path, type, content, pre, depth: 0, lang: "", ...extra });
+  const hit = (path: string, block_type: string, content: string, pre: number, extra: { depth?: number; lang?: string } = {}) =>
+    ({ path, section: "", block_type, content, pre, depth: 0, lang: "", ...extra });
 
   it("groups by document, best first, with each document in reading order", () => {
     const got = hitsMarkdown([
@@ -84,7 +84,7 @@ describe("hitsMarkdown", () => {
 
 describe("hitsMarkdown lists", () => {
   it("keeps neighbouring items in one list", () => {
-    const item = (content: string, pre: number) => ({ path: "a.md", type: "list", content, pre, depth: 0, lang: "" });
+    const item = (content: string, pre: number) => ({ path: "a.md", section: "", block_type: "list", content, pre, depth: 0, lang: "" });
     expect(hitsMarkdown([item("one", 1), item("two", 2)])).toBe("# a.md\n\n- one\n- two\n");
   });
 });

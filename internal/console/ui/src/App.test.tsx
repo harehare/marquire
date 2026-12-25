@@ -91,6 +91,21 @@ describe("console", () => {
     await waitFor(() => expect(screen.getByRole("cell", { name: "a.md" })).toBeInTheDocument());
   });
 
+  it("searches the documents and says which section a match is in", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({
+      "GET /v1/databases/d1": dbs.items[0],
+      "POST /v1/databases/d1/search": { items: [{ path: "ops.md", section: "deploy/rollback", block_type: "paragraph", content: "run the rollback", depth: 0, lang: "", pre: 5, score: 1 }] },
+    });
+    mount("/databases/d1");
+    await userEvent.click(await screen.findByRole("tab", { name: "Search" }));
+    await userEvent.type(screen.getByLabelText("search documents"), "rollback{Enter}");
+    expect(await screen.findByText("deploy/rollback")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ops.md" })).toBeInTheDocument();
+    const [, init] = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith("/search"))!;
+    expect(JSON.parse(String(init?.body))).toEqual({ query: "rollback", limit: 50 });
+  });
+
   it("shows what a database was asked, by the shape of the statement", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({

@@ -179,12 +179,10 @@ func (c *Client) ImportFilesBatched(ctx context.Context, dbID string, next func(
 func sqlString(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 // likePrefix is a LIKE pattern that matches paths starting with prefix, whatever characters it holds.
-func likePrefix(prefix string) string { return sqlString(likeEscaper.Replace(prefix) + "%") }
-
-// likeContains is a LIKE pattern that matches text holding s, whatever characters s holds.
-func likeContains(s string) string { return sqlString("%" + likeEscaper.Replace(s) + "%") }
-
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+func likePrefix(prefix string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return sqlString(r.Replace(prefix) + "%")
+}
 
 // DocumentInfo describes one document.
 type DocumentInfo struct {
@@ -234,17 +232,19 @@ func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]S
 	if limit <= 0 {
 		limit = 20
 	}
-	limit = min(limit, 1000)
 
-	words := sqlString(query)
-
-	raw, err := c.SQL(ctx, dbID, "SELECT d.path AS path, split_part(b.anchor, '::', 1) AS section, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, "+words+") OR b.content LIKE "+likeContains(query)+` ESCAPE '\' ORDER BY bm25(b.content, `+words+") DESC, d.path, b.pre LIMIT "+strconv.Itoa(limit))
+	raw, err := c.data(ctx, dbID, "search", map[string]any{"query": query, "limit": min(limit, 1000)})
 	if err != nil {
 		return nil, err
 	}
-	var out []SearchHit
 
-	return out, json.Unmarshal(raw, &out)
+	var out struct {
+		Items []SearchHit `json:"items"`
+	}
+
+	err = json.Unmarshal(raw, &out)
+
+	return out.Items, err
 }
 
 // ReadDocument returns a document as Markdown, rebuilt by mq-db from its blocks: inline markup

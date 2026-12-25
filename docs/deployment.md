@@ -132,7 +132,7 @@ marquire agent -cp https://gateway-1.internal,https://gateway-2.internal,https:/
 - **Route by path** in the proxy in front, so that clients keep one address. Each part answers `421` to what is the other's. With nginx:
 
   ```nginx
-  location ~ ^/v1/databases/[^/]+/(sql|sql/batch|sql/transaction|documents|import)$ { proxy_pass http://gateways; }
+  location ~ ^/v1/databases/[^/]+/(sql|sql/batch|sql/transaction|search|documents|import)$ { proxy_pass http://gateways; }
   location / { proxy_pass http://control; }
   ```
 

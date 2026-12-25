@@ -5,9 +5,11 @@ export interface QueryResult { status: number; ok: boolean; data: unknown; ms: n
 
 // Runs a query through the gateway. Unlike api(), it needs the response headers, and a
 // 503 + Retry-After while the database wakes up is retried once.
-export async function runQuery(id: string, query: string): Promise<QueryResult> {
-  const send = () => fetch(`/v1/databases/${id}/sql`, { method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + tokenStore.token }, body: JSON.stringify({ query }) });
+export const runQuery = (id: string, query: string): Promise<QueryResult> => post(id, "sql", { query });
+
+async function post(id: string, route: "sql" | "search", body: unknown): Promise<QueryResult> {
+  const send = () => fetch(`/v1/databases/${id}/${route}`, { method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + tokenStore.token }, body: JSON.stringify(body) });
   const t0 = performance.now();
   let res = await send();
 
@@ -24,6 +26,14 @@ export async function runQuery(id: string, query: string): Promise<QueryResult> 
 export function failureText(r: QueryResult): string {
   const d = r.data as { detail?: string; title?: string; error?: string } | string | null;
   return String((d && typeof d === "object" ? d.detail || d.title || d.error : d) || r.status);
+}
+
+// Asks the database for something that is not SQL, and waits for it to wake as runQuery does.
+export async function selectFrom<T>(id: string, route: "search", body: unknown): Promise<T> {
+  const r = await post(id, route, body);
+
+  if (!r.ok) throw new ApiError({ detail: failureText(r) }, r.status);
+  return r.data as T;
 }
 
 // Runs SQL for a screen: rows as arrays, or an error with the database's own message.

@@ -70,7 +70,7 @@ export function SearchPanel({ d }: { d: Database }) {
                 <ul className="plain hits">
                   {hits.data.map((h, i) => (
                     <li key={i}>
-                      <button className="link" type="button" onClick={() => setPreviewing(h.path)}>{h.path}</button> <span className="badge chip">{h.type}</span>
+                      <button className="link" type="button" onClick={() => setPreviewing(h.path)}>{h.path}</button> <span className="badge chip">{h.block_type}</span>{h.section && <> <span className="muted">{h.section}</span></>}
                       <div>{snippet(h.content, query).map((s, j) => s.hit ? <mark key={j}>{s.text}</mark> : <span key={j}>{s.text}</span>)}</div>
                     </li>
                   ))}

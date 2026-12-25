@@ -665,11 +665,9 @@ export class Marquire {
    * matches too, which finds the words inside a run of Japanese or Chinese. `limit` defaults to 20
    * and is capped at 1000.
    */
-  search(dbId: string, query: string, limit = 20): Promise<SearchHit[]> {
+  async search(dbId: string, query: string, limit = 20): Promise<SearchHit[]> {
     const n = Math.min(Math.max(Math.trunc(limit), 1), 1000);
-    const words = sqlString(query);
-    return this.sql<SearchHit[]>(dbId,
-      `SELECT d.path AS path, split_part(b.anchor, '::', 1) AS section, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${words}) OR b.content LIKE ${likeContains(query)} ESCAPE '\\' ORDER BY bm25(b.content, ${words}) DESC, d.path, b.pre LIMIT ${n}`);
+    return (await this.data<{ items: SearchHit[] }>("POST", `/v1/databases/${dbId}/search`, { query, limit: n })).items;
   }
 
   /**
@@ -923,10 +921,7 @@ export async function packTarGz(files: Iterable<DocumentFile>): Promise<Blob> {
 /** Quotes a string as a SQL literal. */
 const sqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
 /** A LIKE pattern that matches paths starting with `prefix`, whatever characters it holds. */
-const likePrefix = (prefix: string) => sqlString(likeEscape(prefix) + "%");
-/** A LIKE pattern that matches text holding `s`, whatever characters it holds. */
-const likeContains = (s: string) => sqlString("%" + likeEscape(s) + "%");
-const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+const likePrefix = (prefix: string) => sqlString(prefix.replace(/[\\%_]/g, (c) => `\\${c}`) + "%");
 
 // ---- receiving webhooks
 

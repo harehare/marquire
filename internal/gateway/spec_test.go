@@ -21,7 +21,7 @@ func TestDataRoutesAreDocumented(t *testing.T) {
 
 	for path, methods := range map[string][]string{
 		"/databases/{id}/sql": {"POST"}, "/databases/{id}/sql/batch": {"POST"}, "/databases/{id}/sql/transaction": {"POST"},
-		"/databases/{id}/documents": {"PUT", "DELETE"}, "/databases/{id}/import": {"POST"},
+		"/databases/{id}/search": {"POST"}, "/databases/{id}/documents": {"PUT", "DELETE"}, "/databases/{id}/import": {"POST"},
 	} {
 		item := doc.Paths.Value(path)
 		for _, m := range methods {
