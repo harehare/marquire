@@ -14,6 +14,7 @@
 --on-accent:light-dark(#fff,#0D1220);
 --ok:light-dark(#0B635C,#86D6AA);
 --info:light-dark(#0369A1,#7DD3FC);
+--warn:light-dark(#B45309,#FBBF24);
 --error:light-dark(#B91C1C,#F87171);
 --syn-fn:light-dark(#6D28D9,#C4B5FD);
 --syn-kw:var(--accent);--syn-str:var(--ok);--syn-num:var(--info);--syn-com:var(--faint);
@@ -277,10 +278,10 @@ label.inline { display: inline-flex; flex-direction: row; align-items: center; g
 label.inline input:not([type=checkbox]) { width: auto; margin: 0; }
 
 .badge.operational{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
-.badge.degraded{color:var(--warn,var(--info));background:color-mix(in srgb,var(--warn,var(--info)) 18%,transparent)}
+.badge.degraded{color:var(--warn);background:color-mix(in srgb,var(--warn) 18%,transparent)}
 .badge.outage{color:var(--error);background:color-mix(in srgb,var(--error) 14%,transparent)}
 .card.status{border-left:4px solid var(--ok)}
-.card.status.degraded{border-left-color:var(--warn,var(--info))}
+.card.status.degraded{border-left-color:var(--warn)}
 .card.status.outage{border-left-color:var(--error)}
 .auth.wide{max-width:640px}
 
@@ -320,7 +321,7 @@ form.create{display:flex;gap:var(--s2);flex-wrap:wrap}form.create input{width:24
 .page-head{flex-wrap:wrap}
 svg.spark{display:block;width:100%;height:40px}svg.spark .bar{fill:var(--accent)}svg.spark .none{fill:var(--line)}
 .card.first{border-left:4px solid var(--accent)}.card.first>.toolbar{align-items:baseline;margin-bottom:var(--s3)}.card.first>.toolbar>*{margin:0;font-size:14px}
-ol.steps{margin:0 0 var(--s4);padding-left:var(--s5)}ol.steps li{margin-bottom:var(--s3)}ol.steps .toolbar{margin:var(--s2) 0 0}ol.steps li.done>div:first-child{color:var(--muted)}.step-done{color:var(--ok)}
+ol.steps{margin:0 0 var(--s4);padding-left:var(--s5)}ol.steps li{margin-bottom:var(--s3)}ol.steps .toolbar{margin:var(--s2) 0 0}ol.steps li.done>div:first-child{color:var(--dim)}.step-done{color:var(--ok)}
 .toolbar.wrap{flex-wrap:wrap}
 /* The overview of a database's contents. */
 .overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:var(--s4);margin-bottom:var(--s4)}.overview .card{margin:0;min-width:0}
