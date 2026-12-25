@@ -67,6 +67,11 @@ func TestNotificationsAreChosenInASession(t *testing.T) {
 	want := map[string]any{"usage": true, "backups": false, "databases": true}
 	problem(t, e.do("PUT", "/me/notifications", u.Token, want), 403, "forbidden")
 
+	// Nor a session that an API token made.
+	var made gen.TokenCreated
+	e.do("POST", "/tokens", u.Token, map[string]any{"name": "s", "kind": "session", "expires_in_days": 1, "scopes": []string{"db:read"}}).decode(t, &made)
+	problem(t, e.do("PUT", "/me/notifications", made.Secret, want), 403, "forbidden")
+
 	if r := e.do("PUT", "/me/notifications", e.session(u), want); r.Status != 200 {
 		t.Fatalf("%d %s", r.Status, r.Body)
 	}

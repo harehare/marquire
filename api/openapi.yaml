@@ -597,7 +597,8 @@ paths:
       summary: Remove a member from the organization, or leave it
       description: |
         Removing others needs `org:admin`, and an owner is removed by an owner only. Anyone who signed in may
-        leave by naming themselves. The last owner cannot go: make someone else an owner first.
+        leave by naming themselves. The last owner cannot go: make someone else an owner first. Their sessions,
+        API tokens, allowed applications and CI trusts for the organization end, and do not return if they rejoin.
       tags: [orgs]
       responses:
         '204': {description: Removed}

@@ -78,8 +78,8 @@ func (s *Server) SetNotifications(ctx context.Context, req gen.SetNotificationsR
 		return nil, err
 	}
 
-	if p.Kind != store.TokenSession {
-		return nil, errForbidden("sign in to change this: an API token cannot")
+	if !p.signedIn() {
+		return nil, errForbidden("sign in to change this: an API token, or a session made with one, cannot")
 	}
 	var muted []store.Topic
 

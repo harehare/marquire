@@ -784,6 +784,28 @@ func TestMovingBetweenOrganizationsWithDifferentRoles(t *testing.T) {
 	problem(t, session(api.Secret, bob.OrgID, all...), 403, "forbidden")
 }
 
+// What someone held in an organization they were removed from stays dead when they come back.
+func TestRemovalEndsTokensForGood(t *testing.T) {
+	e := newEnv(t)
+	owner, bob := e.verifiedUser("owner@example.com"), e.verifiedUser("bob@example.com")
+	e.join(owner, bob, "bob@example.com", "member")
+
+	var made gen.TokenCreated
+	e.do("POST", "/tokens", e.session(bob), map[string]any{"name": "console", "kind": "session", "expires_in_days": 1, "org_id": owner.OrgID, "scopes": []string{"db:read"}}).decode(t, &made)
+	var api gen.TokenCreated
+	e.do("POST", "/tokens", made.Secret, map[string]any{"name": "ci", "scopes": []string{"db:read"}}).decode(t, &api)
+	var me gen.Me
+	e.do("GET", "/me", api.Secret, nil).decode(t, &me)
+
+	if r := e.do("DELETE", "/orgs/"+string(owner.OrgID)+"/members/"+me.User.Id, owner.Token, nil); r.Status != 204 {
+		t.Fatalf("remove: %d %s", r.Status, r.Body)
+	}
+	e.join(owner, bob, "bob@example.com", "member")
+
+	problem(t, e.do("GET", "/me", api.Secret, nil), 401, "unauthorized")
+	problem(t, e.do("GET", "/me", made.Secret, nil), 401, "unauthorized")
+}
+
 func TestValidationAndErrorShape(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")

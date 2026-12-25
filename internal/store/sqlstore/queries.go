@@ -418,6 +418,15 @@ func (s *Store) DeleteMembership(ctx context.Context, orgID ids.OrgID, userID st
 		return err
 	}
 
+	// Nor their tokens and CI trusts: without the membership they are refused, but only until it returns.
+	if _, err := s.exec(ctx, `UPDATE tokens SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL`, micros(time.Now()), orgID, userID); err != nil {
+		return err
+	}
+
+	if _, err := s.exec(ctx, `DELETE FROM ci_trusts WHERE org_id = ? AND user_id = ?`, orgID, userID); err != nil {
+		return err
+	}
+
 	// What they shared is the organization's; the rest was only theirs to see.
 	if _, err := s.exec(ctx, `DELETE FROM saved_queries WHERE org_id = ? AND user_id = ? AND shared = 0`, orgID, userID); err != nil {
 		return err
