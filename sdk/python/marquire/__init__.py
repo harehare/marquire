@@ -539,6 +539,8 @@ def _problem(e: urllib.error.HTTPError) -> MarquireError:
         p = json.loads(e.read() or b"{}")
     except ValueError:
         p = {}
+    finally:
+        e.close()  # the error holds the connection open
     retry = e.headers.get("Retry-After") if e.headers else None
     return MarquireError(
         e.code,
