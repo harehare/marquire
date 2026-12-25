@@ -37,6 +37,35 @@ const (
 	postgres
 )
 
+// Connections to PostgreSQL. database/sql would open any number of them and keep two, so under load
+// it would connect again for most queries, and could take all that the server has.
+const (
+	defaultPoolConns = 20
+	poolIdleTime     = 5 * time.Minute
+	poolLifetime     = 30 * time.Minute // so that a failover or a new password is noticed
+	poolParam        = "pool_max_conns" // as pgxpool names it
+)
+
+// poolConns takes the size of the pool out of a PostgreSQL URL: the server does not know the
+// parameter, and would refuse the connection.
+func poolConns(u *url.URL) (conns int, rest string, err error) {
+	q := u.Query()
+	if !q.Has(poolParam) {
+		return defaultPoolConns, u.String(), nil
+	}
+
+	conns, err = strconv.Atoi(q.Get(poolParam))
+	if err != nil || conns < 2 {
+		return 0, "", fmt.Errorf("%s must be a number from 2 up", poolParam)
+	}
+	q.Del(poolParam)
+
+	clean := *u
+	clean.RawQuery = q.Encode()
+
+	return conns, clean.String(), nil
+}
+
 type queryer interface {
 	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
@@ -69,7 +98,20 @@ func Open(ctx context.Context, rawURL string) (*Store, error) {
 	switch u.Scheme {
 	case "postgres", "postgresql":
 		d = postgres
+
+		conns, rest, perr := poolConns(u)
+		if perr != nil {
+			return nil, perr
+		}
+		rawURL = rest
+
 		db, err = sql.Open("pgx", rawURL)
+		if err == nil {
+			db.SetMaxOpenConns(conns)
+			db.SetMaxIdleConns(conns)
+			db.SetConnMaxIdleTime(poolIdleTime)
+			db.SetConnMaxLifetime(poolLifetime)
+		}
 	case "sqlite":
 		d = sqlite
 

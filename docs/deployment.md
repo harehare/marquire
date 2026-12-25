@@ -45,7 +45,7 @@ All settings are in the [README](../README.md#configuration). The ones that matt
 
 | Setting | Why |
 | --- | --- |
-| `MARQUIRE_DB_URL` | SQLite in the data directory by default, which the daily backup copies. Use `postgres://` for PostgreSQL, and back that up yourself |
+| `MARQUIRE_DB_URL` | SQLite in the data directory by default, which the daily backup copies. Use `postgres://` for PostgreSQL, and back that up yourself. PostgreSQL gets at most 20 connections from each process; `?pool_max_conns=N` in the URL changes that |
 | `MARQUIRE_MAIL_URL` | Use `smtp://`. Where the host blocks SMTP, `https://<token>@host/path?from=a@b` posts `{"from", "to": [..], "subject", "text"}` as JSON with the token as a bearer token. The default writes mail to a file |
 | `MARQUIRE_BACKUP_URL` | Where backups and replicas are copied, off the server |
 | `MARQUIRE_TRUSTED_PROXIES` | CIDRs of a reverse proxy, if you put one in front. Without it every client shares the proxy's IP for login rate limits |
