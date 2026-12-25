@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"github.com/harehare/marquire/internal/ids"
 	"net/http"
 	"sync"
@@ -38,10 +39,11 @@ type meter struct {
 	lastRun    time.Time
 	book       insightBook
 	lastExpire time.Time
+	searches   map[searchKey]*store.SearchRow
 }
 
 func newMeter() *meter {
-	return &meter{pending: map[usageKey]*store.UsageRow{}, months: map[ids.OrgID]*monthState{}, book: newInsightBook()}
+	return &meter{pending: map[usageKey]*store.UsageRow{}, months: map[ids.OrgID]*monthState{}, book: newInsightBook(), searches: map[searchKey]*store.SearchRow{}}
 }
 
 func dayOf(t time.Time) string   { return t.UTC().Format("2006-01-02") }
@@ -209,7 +211,7 @@ func (g *Gateway) Flush(ctx context.Context) error {
 	g.meter.mu.Unlock()
 
 	if len(rows) == 0 {
-		return g.flushInsights(ctx)
+		return g.flushViews(ctx)
 	}
 
 	if err := g.Store.AddUsage(ctx, rows); err != nil {
@@ -232,7 +234,12 @@ func (g *Gateway) Flush(ctx context.Context) error {
 		return err
 	}
 
-	return g.flushInsights(ctx)
+	return g.flushViews(ctx)
+}
+
+// flushViews writes what is kept for people to look at, which one failing does not hold up the other.
+func (g *Gateway) flushViews(ctx context.Context) error {
+	return errors.Join(g.flushInsights(ctx), g.flushSearches(ctx))
 }
 
 // statusWriter remembers the status and the bytes of a response.

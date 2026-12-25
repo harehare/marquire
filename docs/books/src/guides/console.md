@@ -13,7 +13,7 @@ The first screen shows totals for the organization, a card for each database, qu
 | Overview | **Usage** (CPU, memory and the size of the store over the last hour, day or week, with the plan's limits as a dashed line; a gap means the database was stopped), then counts of documents, headings, code blocks and tags, code by language, and the largest documents. An empty database offers sample documents instead |
 | Query | A SQL editor with completion and highlighting, and sortable results |
 | Search | Full-text search of what the documents say, best match first. Turn on **Markdown** to read the matches as one text, grouped by document, and copy or download it |
-| Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. [More](insights.md) |
+| Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. Also what people search for, if you choose to keep it. [More](insights.md) |
 | Documents | Upload, filter by path, title or `#tag`, preview and delete |
 | Connect | Commands and code for this database |
 | Backups | Create, restore into a new database, download. Also **Branch** (deletes itself), and **Compact** (reclaim dead space) or, for a branch that shares its source's pages, **Make standalone** |

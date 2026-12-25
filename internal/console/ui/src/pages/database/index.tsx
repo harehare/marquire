@@ -15,6 +15,7 @@ import { ConnectPanel } from "./connect-panel";
 import { DocumentsPanel } from "./documents-panel";
 import { MergePanel } from "./merge-panel";
 import { InsightsPanel } from "./insights-panel";
+import { SearchLog } from "./search-log";
 import { MetricsCard } from "./metrics-panel";
 import { OverviewPanel } from "./overview-panel";
 import { QueryPanel } from "./query-panel";
@@ -325,6 +326,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "query" && <QueryPanel d={d} injected={injected} />}
             {k === "search" && <SearchPanel d={d} />}
             {k === "insights" && <InsightsPanel d={d} active={tab === k} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
+            {k === "insights" && <SearchLog d={d} active={tab === k} save={(on) => patchDatabase(d.id, { config: { search_log: on } })} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}
             {k === "connect" && <ConnectPanel d={d} />}
             {k === "backups" && <><Scaling d={d} /><Replication d={d} /><Protection d={d} /><Branch d={d} />{d.branch?.shares_pages ? <><MergePanel d={d} /><Detach d={d} /></> : <Compact d={d} />}<BackupsPanel d={d} restoring={restoring} onRestore={setRestoring} /></>}

@@ -65,6 +65,48 @@ func (c *Client) Insights(ctx context.Context, dbID string, o InsightOptions) ([
 	return out.Items, nil
 }
 
+// SearchTerm is something searched for: how many times, and how many of those found nothing.
+type SearchTerm struct {
+	Query    string `json:"query"`
+	Searches int64  `json:"searches"`
+	Empty    int64  `json:"empty"`
+}
+
+// SearchOptions narrows Searches. Zero values use the service's defaults: the last 7 days, the 50
+// most frequent.
+type SearchOptions struct {
+	// From and To are UTC days, "YYYY-MM-DD".
+	From, To string
+	// Empty leaves only searches that found nothing.
+	Empty bool
+	Limit int
+}
+
+// Searches reports what was searched for in a database. enabled is false if the database does not
+// keep it (DatabaseConfig.SearchLog). It does not wake the database.
+func (c *Client) Searches(ctx context.Context, dbID string, o SearchOptions) (items []SearchTerm, enabled bool, err error) {
+	q := url.Values{"empty": {strconv.FormatBool(o.Empty)}}
+	if o.From != "" {
+		q.Set("from", o.From)
+	}
+
+	if o.To != "" {
+		q.Set("to", o.To)
+	}
+
+	if o.Limit > 0 {
+		q.Set("limit", strconv.Itoa(o.Limit))
+	}
+
+	var out struct {
+		Enabled bool         `json:"enabled"`
+		Items   []SearchTerm `json:"items"`
+	}
+	_, err = c.do(ctx, "GET", "/v1/databases/"+dbID+"/searches?"+q.Encode(), nil, nil, &out)
+
+	return out.Items, out.Enabled, err
+}
+
 // MetricPoint is what a database used over one span. MemoryBytes and CPUCores are nil where the
 // host cannot measure them.
 type MetricPoint struct {

@@ -38,7 +38,7 @@ func errPrecondition() *Error {
 
 func toDatabase(d store.Database) gen.Database {
 	out := gen.Database{Id: string(d.ID), Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
-		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected, RequireReview: d.Config.RequireReview, ReviewByAdmins: d.Config.ReviewByAdmins},
+		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected, RequireReview: d.Config.RequireReview, ReviewByAdmins: d.Config.ReviewByAdmins, SearchLog: d.Config.SearchLog},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.BranchedFrom != "" && d.ExpiresAt != nil {
 		out.Branch = &struct {
@@ -104,6 +104,10 @@ func fromConfig(c *gen.DatabaseConfig, base store.DatabaseConfig) store.Database
 
 	if c.ReviewByAdmins != nil {
 		base.ReviewByAdmins = c.ReviewByAdmins
+	}
+
+	if c.SearchLog != nil {
+		base.SearchLog = c.SearchLog
 	}
 
 	return base
@@ -278,6 +282,16 @@ func (s *Server) UpdateDatabase(ctx context.Context, req gen.UpdateDatabaseReque
 		// Whoever may write may not lift what stops writes: protection is the administrators'.
 		if b.Config != nil && b.Config.Protected != nil && *b.Config.Protected != d.Config.ProtectionOn() {
 			if _, err := need(ctx, gen.DbAdmin); err != nil {
+				return operationResult{}, err
+			}
+		}
+		// Keeping what people search for is theirs to decide too, and stopping forgets it.
+		if b.Config != nil && b.Config.SearchLog != nil && *b.Config.SearchLog != d.Config.LogsSearches() {
+			if _, err := need(ctx, gen.DbAdmin); err != nil {
+				return operationResult{}, err
+			}
+
+			if err := tx.DeleteSearches(ctx, d.ID); err != nil {
 				return operationResult{}, err
 			}
 		}

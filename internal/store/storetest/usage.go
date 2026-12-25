@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/harehare/marquire/internal/ids"
@@ -155,6 +156,84 @@ func usageCases() map[string]func(*testing.T, store.Store) {
 
 func insightCases() map[string]func(*testing.T, store.Store) {
 	return map[string]func(*testing.T, store.Store){
+		"searches are kept where asked, add up, are bounded, and expire": func(t *testing.T, s store.Store) {
+			o, _ := newOrg(t, s, "sea")
+			other, _ := newOrg(t, s, "sea2")
+			d := newDatabase(t, s, o.ID, "a", base)
+			row := func(day, words string, n, empty int64) store.SearchRow {
+				return store.SearchRow{OrgID: o.ID, DatabaseID: d.ID, Day: day, Words: words, Searches: n, Empty: empty}
+			}
+			add := func(rows ...store.SearchRow) {
+				t.Helper()
+
+				if err := s.AddSearches(ctx, rows); err != nil {
+					t.Fatal(err)
+				}
+			}
+			list := func(org ids.OrgID, from, to string, empty bool, limit int) []store.SearchRow {
+				t.Helper()
+
+				got, err := s.ListSearches(ctx, org, d.ID, from, to, empty, limit)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				return got
+			}
+
+			add(row("2026-01-01", "x", 1, 1))
+
+			if got := list(o.ID, "2026-01-01", "2026-01-31", false, 10); len(got) != 0 {
+				t.Fatalf("kept without being asked: %+v", got)
+			}
+
+			on := true
+			d.Config.SearchLog = &on
+			d.Version++
+
+			if err := s.UpdateDatabase(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+
+			add(row("2026-01-01", "deploy", 5, 0), row("2026-01-01", "vpn", 1, 1))
+			add(row("2026-01-01", "deploy", 1, 0), row("2026-01-02", "vpn", 2, 1))
+
+			got := list(o.ID, "2026-01-01", "2026-01-31", false, 10)
+			if len(got) != 2 || got[0].Words != "deploy" || got[0].Searches != 6 || got[1].Searches != 3 || got[1].Empty != 2 {
+				t.Fatalf("%+v", got)
+			}
+
+			if got := list(o.ID, "2026-01-01", "2026-01-31", true, 10); len(got) != 1 || got[0].Words != "vpn" {
+				t.Fatalf("found nothing = %+v", got)
+			}
+
+			if got := list(other.ID, "2026-01-01", "2026-01-31", false, 10); len(got) != 0 {
+				t.Fatalf("other organization = %+v", got)
+			}
+
+			if n, err := s.DeleteSearchesBefore(ctx, "2026-01-02"); err != nil || n != 2 {
+				t.Fatalf("expired %d, %v; want 2", n, err)
+			}
+
+			var many []store.SearchRow
+			for i := range store.MaxSearchesPerDay + 5 {
+				many = append(many, row("2026-01-03", fmt.Sprint("w", i), 1, 0))
+			}
+			add(many...)
+			add(row("2026-01-03", "w0", 1, 0)) // one that is there still counts
+
+			if got := list(o.ID, "2026-01-03", "2026-01-03", false, 1000); len(got) != store.MaxSearchesPerDay || got[0].Words != "w0" || got[0].Searches != 2 {
+				t.Fatalf("%d kept, first %+v", len(got), got[0])
+			}
+
+			if err := s.DeleteSearches(ctx, d.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := list(o.ID, "2026-01-01", "2026-01-31", false, 10); len(got) != 0 {
+				t.Fatalf("after deleting: %+v", got)
+			}
+		},
 		"insights add up per shape and day, list by the chosen order, and expire": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "ins")
 			other, _ := newOrg(t, s, "ins2")

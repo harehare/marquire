@@ -43,6 +43,9 @@ type DatabaseConfig struct {
 	// in can change either.
 	RequireReview  *bool `json:"require_review,omitempty"`
 	ReviewByAdmins *bool `json:"review_by_admins,omitempty"`
+	// SearchLog keeps what is searched for, for Searches. Turning it on or off needs db:admin, and
+	// turning it off deletes what was kept.
+	SearchLog *bool `json:"search_log,omitempty"`
 }
 
 // DatabaseSpec describes a database to create. Only Name is required.

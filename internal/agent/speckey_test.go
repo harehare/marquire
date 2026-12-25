@@ -15,9 +15,10 @@ func TestSpecKeyIgnoresWhatTheProcessDoesNotUse(t *testing.T) {
 	yes := true
 	same.Config.Replicated = &yes
 	same.Config.IdleAfterS = &never
+	same.Config.SearchLog = &yes
 
 	if specKey(base) != specKey(same) {
-		t.Fatal("replication or the idle time restarted the database")
+		t.Fatal("replication, the idle time or the search log restarted the database")
 	}
 
 	slower := 60

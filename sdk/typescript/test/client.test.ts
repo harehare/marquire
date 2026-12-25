@@ -230,6 +230,9 @@ test("insights of a database that has been asked nothing is empty, and a bad sor
   assert.deepEqual(await c.insights(db.id, { sort: "count", limit: 5 }), []);
   // @ts-expect-error not one of the allowed orders
   await assert.rejects(c.insights(db.id, { sort: "nope" }), MarquireError);
+  const kept = await c.searches(db.id, { empty: true, limit: 5 });
+  assert.equal(kept.enabled, false);
+  assert.deepEqual(kept.items, []);
 });
 
 test("a database is protected, unprotected and renamed; a protected one is not deleted; a copy is not merged or reset", async () => {

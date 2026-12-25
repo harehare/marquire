@@ -122,6 +122,27 @@ describe("console", () => {
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("insights?sort=count"))).toBe(true));
   });
 
+  it("keeps searches only when asked, and shows what found nothing", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const kept = { ...dbs.items[0], config: { search_log: true } };
+    mockApi({
+      "GET /v1/databases/d1": kept,
+      "GET /v1/databases/d1/insights": { from: "2026-01-01", to: "2026-01-07", retention_days: 30, items: [] },
+      "GET /v1/databases/d1/searches": { enabled: true, from: "2026-01-01", to: "2026-01-07", retention_days: 30, items: [{ query: "vpn", searches: 4, empty: 3 }] },
+      "PATCH /v1/databases/d1": { id: "op1", state: "succeeded" }, "GET /v1/operations/op1": { id: "op1", state: "succeeded" },
+    });
+    mount("/databases/d1");
+    await userEvent.click(await screen.findByRole("tab", { name: "Insights" }));
+    expect(await screen.findByRole("cell", { name: "vpn" })).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Found nothing"));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([x]) => String(x).includes("searches?empty=true"))).toBe(true));
+    await userEvent.click(screen.getByRole("button", { name: "Stop and delete" }));
+    await waitFor(() => {
+      const patch = vi.mocked(fetch).mock.calls.find(([, i]) => i?.method === "PATCH");
+      expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ config: { search_log: false } });
+    });
+  });
+
   it("merges a branch, and shows the documents that conflict", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };

@@ -47,6 +47,64 @@ func dbInsights(ctx context.Context, c *client.Client, args []string) error {
 	return w.Flush()
 }
 
+// dbSearches shows what was searched for.
+func dbSearches(ctx context.Context, c *client.Client, args []string) error {
+	fs := newFlags("db searches")
+	empty := fs.Bool("empty", false, "only searches that found nothing")
+	days := fs.Int("days", 7, "how many days back, up to 30")
+	n := fs.Int("n", 20, "how many searches")
+
+	if err := fs.Parse(reorder(args[1:], "days", "n")); err != nil || fs.NArg() != 1 {
+		return errors.New("usage: marquire db searches <db> [-empty] [-days 7] [-n 20]")
+	}
+
+	d, err := c.FindDatabase(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	today := time.Now().UTC()
+
+	items, enabled, err := c.Searches(ctx, d.ID, client.SearchOptions{
+		From: today.AddDate(0, 0, -(max(*days, 1) - 1)).Format("2006-01-02"), To: today.Format("2006-01-02"), Empty: *empty, Limit: *n})
+	if err != nil {
+		return err
+	}
+
+	if !enabled {
+		return fmt.Errorf("%s does not keep its searches: turn it on with marquire db search-log %s on", d.Name, d.Name)
+	}
+
+	if asJSON {
+		return writeJSON(items)
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SEARCHES\tFOUND NOTHING\tQUERY")
+
+	for _, x := range items {
+		fprintf(w, "%d\t%d\t%s\n", x.Searches, x.Empty, x.Query)
+	}
+
+	return w.Flush()
+}
+
+// dbSearchLog turns keeping searches on or off.
+func dbSearchLog(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 3 || (args[2] != "on" && args[2] != "off") {
+		return errors.New("usage: marquire db search-log <db> on|off")
+	}
+
+	d, err := c.FindDatabase(ctx, args[1])
+	if err != nil {
+		return err
+	}
+	on := args[2] == "on"
+
+	_, err = c.UpdateDatabase(ctx, d.ID, client.DatabasePatch{Config: &client.DatabaseConfig{SearchLog: &on}})
+
+	return err
+}
+
 // dbMetrics shows the readings over time.
 func dbMetrics(ctx context.Context, c *client.Client, args []string) error {
 	fs := newFlags("db metrics")

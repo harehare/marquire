@@ -376,6 +376,9 @@ type DatabaseConfig struct {
 	// admins.
 	RequireReview  *bool `json:"require_review,omitempty"`
 	ReviewByAdmins *bool `json:"review_by_admins,omitempty"`
+	// SearchLog keeps what is searched for in the database, for GetSearches. Off unless turned on:
+	// it is the one place where something a caller typed is kept.
+	SearchLog *bool `json:"search_log,omitempty"`
 }
 
 // IsProtected says whether the database refuses direct writes: one that takes changes only after
@@ -390,6 +393,9 @@ func (c DatabaseConfig) ReviewRequired() bool { return c.RequireReview != nil &&
 
 // AdminsReview says whether only owners and admins may approve.
 func (c DatabaseConfig) AdminsReview() bool { return c.ReviewByAdmins != nil && *c.ReviewByAdmins }
+
+// LogsSearches says whether what is searched for is kept.
+func (c DatabaseConfig) LogsSearches() bool { return c.SearchLog != nil && *c.SearchLog }
 
 // IdleAfterColumn is how a config's idle time is kept beside it for queries: 0 for the default,
 // -1 for never, otherwise the seconds.
@@ -523,6 +529,19 @@ type InsightRow struct {
 	TotalMS, MaxMS int64
 	BytesOut       int64
 }
+
+// SearchRow is one search (its words, folded to lower case) in one database on one day. Empty is
+// how many of the searches found nothing.
+type SearchRow struct {
+	OrgID           ids.OrgID
+	DatabaseID      ids.DatabaseID
+	Day             string
+	Words           string
+	Searches, Empty int64
+}
+
+// MaxSearchesPerDay is how many different searches a database keeps for a day. Later ones are not kept.
+const MaxSearchesPerDay = 500
 
 // InsightSort says what ListInsights orders by, largest first.
 type InsightSort string
@@ -1047,6 +1066,16 @@ type Store interface {
 	DeleteMetricsBefore(ctx context.Context, t time.Time) (int, error)
 	// DeleteInsightsBefore removes rows of days before day ("YYYY-MM-DD") and reports how many.
 	DeleteInsightsBefore(ctx context.Context, day string) (int, error)
+	// AddSearches adds the given amounts to the matching (database, day, words) rows, creating them
+	// up to MaxSearchesPerDay, in one transaction. Rows of a database that does not keep its
+	// searches (DatabaseConfig.LogsSearches) are dropped.
+	AddSearches(ctx context.Context, rows []SearchRow) error
+	// ListSearches sums a database's searches over fromDay <= day <= toDay, the most frequent first;
+	// with emptyOnly those that found nothing, the most frequent of them first. The row's Day is empty.
+	ListSearches(ctx context.Context, orgID ids.OrgID, dbID ids.DatabaseID, fromDay, toDay string, emptyOnly bool, limit int) ([]SearchRow, error)
+	DeleteSearches(ctx context.Context, dbID ids.DatabaseID) error
+	// DeleteSearchesBefore removes rows of days before day ("YYYY-MM-DD") and reports how many.
+	DeleteSearchesBefore(ctx context.Context, day string) (int, error)
 	// CountQueries sums queries over the same range.
 	CountQueries(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) (int64, error)
 

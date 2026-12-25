@@ -282,6 +282,8 @@ type target struct {
 	id        ids.DatabaseID
 	addr, key string
 	cold      bool // the request waited for the database to start
+	// logSearches keeps what is searched for (see recordSearch).
+	logSearches bool
 }
 
 // serve runs one request through the checks, in the order that matters, and forwards it.
@@ -436,6 +438,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		refuse(no)
 		return
 	}
+
+	t.logSearches = db.Config.LogsSearches()
 
 	if !g.breakers.allow(id, g.Now(), g.BreakerThreshold) {
 		refuse(&refusal{"circuit_open", http.StatusServiceUnavailable, problem.CircuitOpen, "Service Unavailable", "the database is not accepting connections; retry shortly", g.BreakerOpenFor})

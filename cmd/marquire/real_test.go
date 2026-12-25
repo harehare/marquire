@@ -352,6 +352,37 @@ func TestRealWakeCompactAndInsights(t *testing.T) {
 	}
 }
 
+// Searches are kept only once asked, with what found nothing; turning it off forgets them.
+func TestRealSearchLog(t *testing.T) {
+	s := startReal(t)
+	mustDB(t, "create", "docs")
+
+	if _, _, err := db(t, "searches", "docs"); err == nil || !strings.Contains(err.Error(), "search-log docs on") {
+		t.Fatalf("a database that does not keep its searches: %v", err)
+	}
+
+	mustDB(t, "search-log", "docs", "on")
+
+	if err := searchCmd([]string{"docs", "No Such Word"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.app.FlushUsage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := mustDB(t, "searches", "docs", "-empty"); !strings.Contains(out, "no such word") {
+		t.Fatalf("searches: %q", out)
+	}
+
+	mustDB(t, "search-log", "docs", "off")
+	mustDB(t, "search-log", "docs", "on")
+
+	if out := mustDB(t, "searches", "docs"); strings.Contains(out, "no such word") {
+		t.Fatalf("kept after it was turned off: %q", out)
+	}
+}
+
 func TestRealMetricsAnswersBeforeAnyReading(t *testing.T) {
 	startReal(t)
 	mustDB(t, "create", "docs")

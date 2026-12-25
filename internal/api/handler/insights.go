@@ -36,25 +36,9 @@ func (s *Server) GetInsights(ctx context.Context, req gen.GetInsightsRequestObje
 		return nil, err
 	}
 
-	today := s.cfg.Now().UTC().Truncate(24 * time.Hour)
-	to := today
-
-	if req.Params.To != nil {
-		to = req.Params.To.Time.UTC()
-	}
-
-	from := to.AddDate(0, 0, -(defaultInsightDays - 1))
-	if req.Params.From != nil {
-		from = req.Params.From.Time.UTC()
-	}
-
-	if from.After(to) {
-		return nil, errInvalid("from", "from must not be after to")
-	}
-
-	// Older days are gone; asking for them is not an error, they are just empty.
-	if oldest := today.AddDate(0, 0, -insights.RetentionDays); from.Before(oldest) {
-		from = oldest
+	from, to, err := s.insightDays(req.Params.From, req.Params.To)
+	if err != nil {
+		return nil, err
 	}
 
 	limit := defaultInsightLimit
@@ -84,4 +68,30 @@ func (s *Server) GetInsights(ctx context.Context, req gen.GetInsightsRequestObje
 	}
 
 	return gen.GetInsights200JSONResponse(out), nil
+}
+
+// insightDays is the range of days to report on: what was asked for, or the last week.
+func (s *Server) insightDays(first, last *openapi_types.Date) (from, to time.Time, err error) {
+	today := s.cfg.Now().UTC().Truncate(24 * time.Hour)
+	to = today
+
+	if last != nil {
+		to = last.Time.UTC()
+	}
+
+	from = to.AddDate(0, 0, -(defaultInsightDays - 1))
+	if first != nil {
+		from = first.Time.UTC()
+	}
+
+	if from.After(to) {
+		return from, to, errInvalid("from", "from must not be after to")
+	}
+
+	// Older days are gone; asking for them is not an error, they are just empty.
+	if oldest := today.AddDate(0, 0, -insights.RetentionDays); from.Before(oldest) {
+		from = oldest
+	}
+
+	return from, to, nil
 }

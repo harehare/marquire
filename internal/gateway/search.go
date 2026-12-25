@@ -125,6 +125,10 @@ func (g *Gateway) search(w http.ResponseWriter, r *http.Request, orgID ids.OrgID
 		return false
 	}
 
+	if t.logSearches {
+		g.recordSearch(orgID, t.id, words, len(hits) > 0)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": hits})
 

@@ -34,7 +34,7 @@ export interface Database {
   purge_time?: string;
   restored_from?: { backup_id: string; database_id: string };
   branch?: { database_id: string; expire_time: string; shares_pages?: boolean };
-  config?: { replicated?: boolean; idle_after_s?: number; protected?: boolean; require_review?: boolean; review_by_admins?: boolean };
+  config?: { replicated?: boolean; idle_after_s?: number; protected?: boolean; require_review?: boolean; review_by_admins?: boolean; search_log?: boolean };
   replicated_time?: string;
   serving?: { state: "running" | "starting" | "stopped" | "compacting"; reclaimable_bytes?: number; reclaimable_measured_time?: string };
 }
@@ -109,6 +109,7 @@ export interface ImportResult {
 }
 
 export interface Insight { shape_id: string; shape: string; queries: number; errors: number; total_ms: number; avg_ms: number; max_ms: number; bytes_out: number }
+export interface SearchReport { enabled: boolean; from: string; to: string; retention_days: number; items: { query: string; searches: number; empty: number }[] }
 export interface InsightReport { from: string; to: string; retention_days: number; items: Insight[] }
 
 export type MetricsRange = "1h" | "24h" | "7d";

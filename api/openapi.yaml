@@ -999,6 +999,27 @@ paths:
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/InsightReport'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/searches:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: getSearches
+      tags: [databases]
+      summary: What was searched for in a database, and what found nothing
+      description: |
+        Kept only while the database's `config.search_log` is on, which it is not unless an
+        administrator turns it on (`db:admin`); turning it off deletes what was kept. A search made with
+        `POST /databases/{id}/search` counts, one written in SQL does not. Searches that differ
+        only in case or spacing are one row, cut at 200 characters, with no word of who searched. A
+        database keeps at most 500 different searches a day, for 30 days. Figures lag by
+        tens of seconds. It does not wake the database.
+      parameters:
+        - {name: from, in: query, required: false, schema: {type: string, format: date}, description: 'First UTC day. Defaults to 6 days before `to`'}
+        - {name: to, in: query, required: false, schema: {type: string, format: date}, description: 'Last UTC day. Defaults to today'}
+        - {name: empty, in: query, required: false, schema: {type: boolean, default: false}, description: 'Only searches that found nothing, the most frequent first'}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/SearchReport'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/metrics:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1613,6 +1634,22 @@ components:
         to: {type: string, format: date}
         retention_days: {type: integer}
         items: {type: array, items: {$ref: '#/components/schemas/InsightShape'}}
+    SearchReport:
+      type: object
+      required: [enabled, from, to, retention_days, items]
+      properties:
+        enabled: {type: boolean, description: 'Whether the database keeps its searches (`config.search_log`)'}
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        retention_days: {type: integer}
+        items: {type: array, items: {$ref: '#/components/schemas/SearchTerm'}}
+    SearchTerm:
+      type: object
+      required: [query, searches, empty]
+      properties:
+        query: {type: string, description: 'What was searched for, in lower case'}
+        searches: {type: integer, format: int64}
+        empty: {type: integer, format: int64, description: 'How many of the searches found nothing'}
     InsightShape:
       type: object
       required: [shape_id, shape, queries, errors, total_ms, avg_ms, max_ms, bytes_out]
@@ -2187,6 +2224,12 @@ components:
             with `protected`, direct writes and deletion are refused. Turning it on or off needs an owner or
             admin who is signed in.
         review_by_admins: {type: boolean, description: 'Only owners and admins may approve'}
+        search_log:
+          type: boolean
+          description: |
+            Keep what is searched for in this database for 30 days, without who searched (`/databases/{id}/searches`).
+            Off by default. Turning it on or off needs `db:admin`, and turning it off deletes what was kept. A branch
+            or a restore starts with it off.
         protected:
           type: boolean
           description: |

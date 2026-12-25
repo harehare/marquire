@@ -224,7 +224,12 @@ func (g *Gateway) expireInsights(ctx context.Context, now time.Time) {
 		return
 	}
 
-	if _, err := g.Store.DeleteInsightsBefore(ctx, dayOf(now.AddDate(0, 0, -insights.RetentionDays))); err != nil && ctx.Err() == nil {
+	oldest := dayOf(now.AddDate(0, 0, -insights.RetentionDays))
+	if _, err := g.Store.DeleteInsightsBefore(ctx, oldest); err != nil && ctx.Err() == nil {
 		g.Log.WarnContext(ctx, "gateway: expire insights", "error", err)
+	}
+
+	if _, err := g.Store.DeleteSearchesBefore(ctx, oldest); err != nil && ctx.Err() == nil {
+		g.Log.WarnContext(ctx, "gateway: expire searches", "error", err)
 	}
 }

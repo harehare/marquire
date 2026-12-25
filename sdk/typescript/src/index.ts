@@ -49,6 +49,8 @@ export interface DatabaseConfig {
   timeout_s?: number; rate_limit_rps?: number; access_log?: boolean; replicated?: boolean; protected?: boolean;
   /** Seconds without a query before the database scales to zero (30 and up). 0 keeps it running; a plan limits how many may. */
   idle_after_s?: number;
+  /** Keep what is searched for, for `searches`. Needs db:admin; turning it off deletes what was kept. */
+  search_log?: boolean;
 }
 export interface Database {
   id: string; name: string; state: "creating" | "active" | "deleting" | "failed" | "deleted";
@@ -70,6 +72,8 @@ export interface InsightOptions {
   /** At most 200. Default 50. */
   limit?: number;
 }
+/** What was searched for in a database; `enabled` says whether it keeps that (config `search_log`). */
+export interface SearchReport { enabled: boolean; from: string; to: string; retention_days: number; items: { query: string; searches: number; empty: number }[] }
 /** What a database used over one span. memory_bytes and cpu_cores are absent where the host cannot measure them. */
 export interface MetricPoint { time: string; memory_bytes?: number; cpu_cores?: number; store_bytes: number; documents: number }
 export interface Metrics {
@@ -466,6 +470,16 @@ export class Marquire {
     for (const [k, v] of Object.entries(o)) if (v !== undefined) q.set(k, String(v));
     const qs = q.size > 0 ? `?${q}` : "";
     return (await this.request<{ items: Insight[] }>("GET", `/v1/databases/${dbId}/insights${qs}`)).data.items;
+  }
+
+  /**
+   * What was searched for, the most frequent first; with `empty` only what found nothing. Days are
+   * UTC, YYYY-MM-DD; the default is the last 7. It does not wake the database.
+   */
+  async searches(dbId: string, o: { from?: string; to?: string; empty?: boolean; limit?: number } = {}): Promise<SearchReport> {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(o)) if (v !== undefined) q.set(k, String(v));
+    return (await this.request<SearchReport>("GET", `/v1/databases/${dbId}/searches${q.size > 0 ? `?${q}` : ""}`)).data;
   }
 
   /** How much memory and CPU a database used, and how big its store was, over the last hour, day (default) or week. It does not wake the database. */

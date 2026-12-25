@@ -103,6 +103,10 @@ class ClientTest(unittest.TestCase):
         Fake.script = {("GET", "/v1/databases/d/insights?sort=count&limit=5"): [(200, {"items": [{"shape": "select ?", "queries": 3}]}, {})]}
         self.assertEqual(self.c.insights("d", sort="count", limit=5)[0]["queries"], 3)
 
+    def test_searches_passes_the_options(self):
+        Fake.script = {("GET", "/v1/databases/d/searches?empty=true&limit=5"): [(200, {"enabled": True, "items": [{"query": "vpn", "searches": 3, "empty": 3}]}, {})]}
+        self.assertEqual(self.c.searches("d", empty=True, limit=5)["items"][0]["query"], "vpn")
+
     def test_wake_and_wait_reports_the_phase_until_running(self):
         Fake.script = {
             ("POST", "/v1/databases/d/wake"): [

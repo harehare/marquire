@@ -371,6 +371,10 @@ func (s *Store) DeleteInstance(ctx context.Context, id ids.DatabaseID) error {
 		return err
 	}
 
+	if err := s.DeleteSearches(ctx, id); err != nil {
+		return err
+	}
+
 	_, err := s.execChange(ctx, `DELETE FROM instances WHERE database_id = ?`, id)
 
 	return err

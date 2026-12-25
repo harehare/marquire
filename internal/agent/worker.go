@@ -343,9 +343,9 @@ func specKey(in agentapi.Instance) string {
 }
 
 // processConfig is c without the settings that are none of the process's business (a copy kept
-// elsewhere, when the control plane stops it), so changing them does not restart mq-db.
+// elsewhere, when the control plane stops it, what the gateway notes), so changing them does not restart mq-db.
 func processConfig(c store.DatabaseConfig) store.DatabaseConfig {
-	c.Replicated, c.IdleAfterS = nil, nil
+	c.Replicated, c.IdleAfterS, c.SearchLog = nil, nil, nil
 	return c
 }
 

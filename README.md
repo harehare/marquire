@@ -41,6 +41,7 @@ Your Markdown stays in git; Marquire is where it is searched and queried. [Set i
 - **Merge and reset a branch**: publish a branch's documents on the database it was made from, by document path (a conflict merges nothing and names the paths), undo that merge, and take the branch back to the source: `marquire db merge`, `db revert`, `db reset`, the API, the SDKs and the console ([guide](docs/books/src/guides/branches.md#merge-a-branch-and-reset-it))
 - **Protected databases**: refuse every direct write and deletion, so a database only changes by merging a branch that was looked at first ([guide](docs/books/src/guides/branches.md#protect-a-database))
 - **Query insights**: what each database was asked, grouped by the shape of the statement (values removed): runs, errors, total and slowest time, in the console, `marquire db insights`, the API and the SDKs; also exported to OpenTelemetry ([guide](docs/books/src/guides/insights.md))
+- **Search log**: see what people and assistants search for and what finds nothing, for the databases where you turn it on ([guide](docs/books/src/guides/insights.md#what-people-search-for))
 - **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](docs/runbooks/load-test.md))
 - **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs
 - **API reference**: served by the service itself at `/api` (and the OpenAPI document at `/v1/openapi.yaml`), with no sign-in

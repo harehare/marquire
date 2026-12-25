@@ -254,6 +254,13 @@ class Marquire:
         path = f"/v1/databases/{db_id}/insights" + (("?" + urllib.parse.urlencode(q)) if q else "")
         return self._request("GET", path)[0]["items"]
 
+    def searches(self, db_id: str, *, from_day: str = "", to_day: str = "", empty: bool = False, limit: int = 0) -> dict:
+        """What was searched for, the most frequent first: {"enabled", "items": [{"query", "searches", "empty"}], ...}.
+        empty leaves only what found nothing. enabled is False unless the database keeps its searches
+        (config search_log). Days are UTC, YYYY-MM-DD. It does not wake the database."""
+        q = {k: v for k, v in (("from", from_day), ("to", to_day), ("empty", "true" if empty else ""), ("limit", limit or "")) if v != ""}
+        return self._request("GET", f"/v1/databases/{db_id}/searches" + (("?" + urllib.parse.urlencode(q)) if q else ""))[0]
+
     def metrics(self, db_id: str, range: str = "24h") -> dict:
         """How much memory and CPU a database used, and how big its store was, over the last "1h", "24h" or "7d".
         Points are absent for spans when it was stopped; memory_bytes and cpu_cores are absent where the host cannot measure them. It does not wake the database."""
