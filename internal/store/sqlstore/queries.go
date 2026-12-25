@@ -590,7 +590,7 @@ func (s *Store) ListExpiringTokens(ctx context.Context, now, until time.Time, li
 		JOIN users u ON u.id = t.user_id
 		JOIN memberships m ON m.org_id = t.org_id AND m.user_id = t.user_id
 		JOIN orgs o ON o.id = t.org_id
-		WHERE t.kind = 'api' AND t.revoked_at IS NULL AND t.expiry_warned_at = 0
+		WHERE t.kind = 'api' AND t.revoked_at IS NULL AND t.expiry_warned_at = 0 AND NOT u.suspended AND NOT o.suspended
 			AND t.expires_at > ? AND t.expires_at <= ? AND t.expires_at - t.created_at > ?
 		ORDER BY t.expires_at LIMIT ?`, micros(now), micros(until), until.Sub(now).Microseconds(), limit)
 	if err != nil {

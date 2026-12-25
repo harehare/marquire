@@ -31,6 +31,23 @@ func alertCases() map[string]func(*testing.T, store.Store) {
 				t.Fatalf("%+v %v", due, err)
 			}
 
+			for _, set := range []func(bool) error{
+				func(on bool) error { return s.SetUserSuspended(ctx, u.ID, on) },
+				func(on bool) error { return s.SetOrgSuspended(ctx, o.ID, on) },
+			} {
+				if err := set(true); err != nil {
+					t.Fatal(err)
+				}
+
+				if held, err := s.ListExpiringTokens(ctx, base, base.Add(7*day), 10); err != nil || len(held) != 0 {
+					t.Fatalf("suspended: %+v %v", held, err)
+				}
+
+				if err := set(false); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			for _, want := range []bool{true, false} {
 				if got, err := s.MarkTokenExpiryWarned(ctx, due[0].ID, base); err != nil || got != want {
 					t.Fatalf("claim: %v %v", got, err)

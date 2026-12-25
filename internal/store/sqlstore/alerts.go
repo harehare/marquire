@@ -83,7 +83,8 @@ func (s *Store) DeleteAlert(ctx context.Context, a store.Alert) (bool, error) {
 }
 
 func (s *Store) ListFailedInstances(ctx context.Context) ([]store.Instance, error) {
-	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE run = 'running' AND phase = 'failed' ORDER BY database_id`)
+	rows, err := s.query(ctx, `SELECT `+instCols+` FROM instances WHERE run = 'running' AND phase = 'failed'
+		AND database_id IN (SELECT id FROM databases WHERE state = 'active' AND deleted_at IS NULL) ORDER BY database_id`)
 	if err != nil {
 		return nil, err
 	}

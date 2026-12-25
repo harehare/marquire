@@ -870,7 +870,8 @@ type Store interface {
 	ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p Page) ([]Token, *Cursor, error)
 	RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error
 	// ListExpiringTokens is the API tokens that expire after now and by until, were made to last
-	// longer than until-now, and whose owner, still a member, has not been told.
+	// longer than until-now, and whose owner, still a member, has not been told. Suspended users and
+	// organizations are left out.
 	ListExpiringTokens(ctx context.Context, now, until time.Time, limit int) ([]ExpiringToken, error)
 	// MarkTokenExpiryWarned claims the one warning of a token: false if it was claimed already.
 	MarkTokenExpiryWarned(ctx context.Context, id string, at time.Time) (bool, error)
@@ -1080,7 +1081,7 @@ type Store interface {
 	MarkAlertMailed(ctx context.Context, a Alert) (bool, error)
 	// DeleteAlert removes the row if it is still as it was read: true for one caller only.
 	DeleteAlert(ctx context.Context, a Alert) (bool, error)
-	// ListFailedInstances lists those that should run and could not be started.
+	// ListFailedInstances lists those of active databases that should run and could not be started.
 	ListFailedInstances(ctx context.Context) ([]Instance, error)
 	// ListNotified returns the addresses of the owners and admins who have not muted the topic.
 	ListNotified(ctx context.Context, orgID ids.OrgID, topic Topic) ([]string, error)

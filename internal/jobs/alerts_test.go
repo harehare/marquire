@@ -117,6 +117,24 @@ func TestADatabaseThatCannotStartIsMailed(t *testing.T) {
 	wantMail(t, phase(store.PhaseRunning), "docs is running again")
 }
 
+// A database still being made may fail to start for a while: its operation reports that.
+func TestADatabaseNotYetActiveRaisesNoAlert(t *testing.T) {
+	e := newEnv(t)
+	d := e.activeDB("docs")
+	must(t, e.st.SetDatabaseStatus(ctx, d.ID, store.DatabaseCreating, nil, nil, e.clk.Now()))
+	must(t, e.st.PutInstance(ctx, store.Instance{DatabaseID: d.ID, OrgID: e.org.ID, MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: "running", CreatedAt: e.clk.Now(), UpdatedAt: e.clk.Now()}))
+	must(t, e.st.ClaimInstance(ctx, d.ID, "a1"))
+	must(t, e.st.ReportInstance(ctx, d.ID, "a1", store.InstanceReport{Phase: store.PhaseFailed, ObservedGeneration: 1}, e.clk.Now()))
+	must(t, e.st.CreateWebhook(ctx, store.Webhook{ID: ids.New(), OrgID: e.org.ID, URL: "https://example.com/h", Events: []string{"*"}, Secret: "s", Enabled: true, CreatedAt: e.clk.Now()}))
+	mailed := e.alerts()
+
+	wantMail(t, mailed(), "")
+
+	if due, err := e.st.ClaimDeliveries(ctx, e.clk.Now(), time.Minute, 10); err != nil || len(due) != 0 {
+		t.Fatalf("%+v %v", due, err)
+	}
+}
+
 func TestStorageRunningOutIsMailedWithoutRepeats(t *testing.T) {
 	e := newEnv(t) // free plan: 100 MB
 	d := e.activeDB("docs")
