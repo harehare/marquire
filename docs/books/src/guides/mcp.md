@@ -63,7 +63,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 | --- | --- | --- |
 | `list_databases` | The databases the token can use | always |
 | `list_documents` | Paths, titles and tags, optionally under a prefix | always |
-| `search` | Full-text search over the blocks of documents | always |
+| `search` | Full-text search over the blocks of documents, best match first | always |
 | `read_document` | One document, as Markdown rebuilt from its blocks. Inline markup such as emphasis and links is lost | always |
 | `put_document` | Create or replace a Markdown document | `write=true` |
 | `delete_document` | Delete a document | `write=true` |

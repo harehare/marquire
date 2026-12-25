@@ -179,10 +179,12 @@ func (c *Client) ImportFilesBatched(ctx context.Context, dbID string, next func(
 func sqlString(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 // likePrefix is a LIKE pattern that matches paths starting with prefix, whatever characters it holds.
-func likePrefix(prefix string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return sqlString(r.Replace(prefix) + "%")
-}
+func likePrefix(prefix string) string { return sqlString(likeEscaper.Replace(prefix) + "%") }
+
+// likeContains is a LIKE pattern that matches text holding s, whatever characters s holds.
+func likeContains(s string) string { return sqlString("%" + likeEscaper.Replace(s) + "%") }
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // DocumentInfo describes one document.
 type DocumentInfo struct {
@@ -222,14 +224,18 @@ type SearchHit struct {
 	Content   string `json:"content"`
 }
 
-// Search finds blocks that match a full-text query, ordered by document path. limit is capped at 1000 and defaults to 20.
+// Search finds blocks that match a full-text query, best match first. A block that holds the query as
+// it is written matches too, which finds the words inside a run of Japanese or Chinese. limit is
+// capped at 1000 and defaults to 20.
 func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]SearchHit, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	limit = min(limit, 1000)
 
-	raw, err := c.SQL(ctx, dbID, "SELECT d.path AS path, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, "+sqlString(query)+") ORDER BY d.path, b.pre LIMIT "+strconv.Itoa(limit))
+	words := sqlString(query)
+
+	raw, err := c.SQL(ctx, dbID, "SELECT d.path AS path, b.block_type AS block_type, b.content AS content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, "+words+") OR b.content LIKE "+likeContains(query)+` ESCAPE '\' ORDER BY bm25(b.content, `+words+") DESC, d.path, b.pre LIMIT "+strconv.Itoa(limit))
 	if err != nil {
 		return nil, err
 	}

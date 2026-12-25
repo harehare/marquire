@@ -245,10 +245,11 @@ class ClientTest(unittest.TestCase):
     def test_reading_documents_quotes_what_it_is_given(self):
         Fake.script = {("POST", "/v1/databases/d/sql"): [(200, [], {})]}
         self.c.list_documents("d", "a_'%", after="b'", limit=5000)
-        self.c.search("d", "it's")
+        self.c.search("d", "it's 5%")
         listing, search = (call[2]["query"] for call in Fake.calls)
         self.assertIn("LIKE 'a\\_''\\%%' ESCAPE '\\' AND path > 'b''' ORDER BY path LIMIT 1000", listing)
-        self.assertIn("match(b.content, 'it''s')", search)
+        self.assertIn("match(b.content, 'it''s 5%') OR b.content LIKE '%it''s 5\\%%' ESCAPE '\\' "
+                      "ORDER BY bm25(b.content, 'it''s 5%') DESC", search)
 
     def test_tokens_and_backups(self):
         Fake.script = {

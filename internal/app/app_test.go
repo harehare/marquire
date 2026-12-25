@@ -1473,6 +1473,27 @@ func TestRealMqdbImportArchive(t *testing.T) {
 	if _, body, _ := query(t, srv.URL, tok, "/v1/databases/"+dbID+"/sql", `{"query":"SELECT count(*) AS n FROM documents"}`); !strings.Contains(body, `"n":2`) {
 		t.Fatalf("after re-import: %s", body)
 	}
+	// Search puts the best match first, although its path is the last, so a limit keeps it. It finds
+	// words inside a run of Japanese, and takes % for itself.
+	files := []client.File{
+		{Path: "z-rollback.md", Content: []byte("# Rollback\n\nrollback rollback procedure\n")},
+		{Path: "ja.md", Content: []byte("本番環境の切り戻し手順を説明します。\n")},
+		{Path: "rate.md", Content: []byte("About 100% of it.\n")},
+	}
+	for i := range 5 {
+		files = append(files, client.File{Path: fmt.Sprintf("a%d.md", i), Content: []byte("This page mentions rollback once among many other words about unrelated things.\n")})
+	}
+
+	if _, err := c.ImportFiles(ctx, dbID, files); err != nil {
+		t.Fatal(err)
+	}
+
+	for q, want := range map[string]string{"rollback": "z-rollback.md", "切り戻し": "ja.md", "%": "rate.md"} {
+		hits, err := c.Search(ctx, dbID, q, 1)
+		if err != nil || len(hits) != 1 || hits[0].Path != want {
+			t.Errorf("search %q: %+v %v, want %s", q, hits, err, want)
+		}
+	}
 }
 
 // Creating a database finishes an operation, and a subscribed endpoint is told, with a signature

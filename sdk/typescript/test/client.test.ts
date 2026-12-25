@@ -144,6 +144,7 @@ test("import a folder of documents", { skip: mqdb ? false : "set MARQUIRE_MQDB_B
   assert.equal(hits.length, 1);
   assert.equal(hits[0].path, "guide/intro.md");
   assert.deepEqual(await c.search(db.id, `it's "quoted"; DROP TABLE documents`), []);
+  assert.deepEqual(await c.search(db.id, "%"), []);
   await c.deleteDatabase(db.id);
 });
 

@@ -326,17 +326,21 @@ class Marquire:
     def list_documents(self, db_id: str, prefix: str = "", *, after: str = "", limit: int = 100) -> list[dict]:
         """Documents whose path starts with prefix, ordered by path: {"path", "title", "tags"}. At most
         1000 at once; pass the last path as after for the next ones."""
-        like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        like = _like_escape(prefix) + "%"
         q = f"SELECT path, title, tags FROM documents WHERE path LIKE {_quote(like)} ESCAPE '\\'"
         if after:
             q += f" AND path > {_quote(after)}"
         return self.sql(db_id, q + f" ORDER BY path LIMIT {_clamp(limit)}")
 
     def search(self, db_id: str, query: str, *, limit: int = 20) -> list[dict]:
-        """Blocks that match a full-text query: {"path", "block_type", "content"}. At most 1000."""
+        """Blocks that match a full-text query, best match first: {"path", "block_type", "content"}. A
+        block that holds the query as it is written matches too, which finds the words inside a run of
+        Japanese or Chinese. At most 1000."""
+        words, like = _quote(query), _quote("%" + _like_escape(query) + "%")
         return self.sql(db_id, "SELECT d.path AS path, b.block_type AS block_type, b.content AS content "
                         "FROM blocks b JOIN documents d ON d.id = b.document_id "
-                        f"WHERE match(b.content, {_quote(query)}) ORDER BY d.path, b.pre LIMIT {_clamp(limit)}")
+                        f"WHERE match(b.content, {words}) OR b.content LIKE {like} ESCAPE '\\' "
+                        f"ORDER BY bm25(b.content, {words}) DESC, d.path, b.pre LIMIT {_clamp(limit)}")
 
     def import_archive(self, db_id: str, archive: bytes, *, prefix: str = "", strip: int = 0) -> dict:
         """Puts the Markdown files of a .zip or .tar.gz into the database. The answer says how many
@@ -474,6 +478,10 @@ class Marquire:
     def unlink_sso(self, org_id: str) -> None:
         """Unlinks the caller's account from the organization's provider."""
         self._data("DELETE", f"/v1/sso/{org_id}/link")
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _quote(s: str) -> str:

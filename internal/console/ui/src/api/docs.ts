@@ -59,8 +59,8 @@ export interface Hit { path: string; type: string; content: string; depth: numbe
 // The query of `mq-db find`: word matches ranked by BM25, plus substrings, which finds the words
 // inside a run of Japanese or Chinese.
 export async function findBlocks(id: string, words: string): Promise<Hit[]> {
-  const q = sqlText(words), like = sqlText("%" + words + "%");
-  const rows = await selectRows(id, `SELECT d.path, b.block_type, b.content, b.depth, b.lang, b.pre, bm25(b.content, ${q}) AS score FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${q}) OR b.content LIKE ${like} ORDER BY score DESC, d.path LIMIT ${MAX_HITS}`);
+  const q = sqlText(words), like = sqlText("%" + words.replace(/[\\%_]/g, (c) => `\\${c}`) + "%");
+  const rows = await selectRows(id, `SELECT d.path, b.block_type, b.content, b.depth, b.lang, b.pre, bm25(b.content, ${q}) AS score FROM blocks b JOIN documents d ON d.id = b.document_id WHERE match(b.content, ${q}) OR b.content LIKE ${like} ESCAPE '\\' ORDER BY score DESC, d.path LIMIT ${MAX_HITS}`);
   return rows.map(([path, type, content, depth, lang, pre]) => ({
     path: String(path), type: String(type), content: String(content ?? ""), depth: Number(depth) || 0, lang: String(lang || ""), pre: Number(pre) || 0,
   }));
