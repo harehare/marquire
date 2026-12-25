@@ -1,6 +1,8 @@
 package console_test
 
 import (
+	"compress/gzip"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -161,5 +163,59 @@ func TestConfigNamesTheExternalStatusPage(t *testing.T) {
 		if rec.Code != http.StatusOK || rec.Body.String() != want {
 			t.Errorf("%q: %d %s", url, rec.Code, rec.Body)
 		}
+	}
+}
+
+// A script has a hash in its name, so a browser keeps it; the page is asked for each time, and is
+// not sent again while it is the same.
+func TestFilesAreCompressedAndCached(t *testing.T) {
+	index := built(t)
+	ask := func(path string, hdr ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+
+		rec := httptest.NewRecorder()
+		console.Handler().ServeHTTP(rec, req)
+
+		return rec
+	}
+
+	for _, p := range append(assets(t, index), "/") {
+		plain, small := ask(p), ask(p, "Accept-Encoding", "br, gzip;q=0.8", "Range", "bytes=0-9")
+		if small.Code != 200 || small.Header().Get("Content-Encoding") != "gzip" || small.Header().Get("Vary") != "Accept-Encoding" || small.Body.Len() >= plain.Body.Len() {
+			t.Errorf("%s: %d, %d of %d bytes, %v", p, small.Code, small.Body.Len(), plain.Body.Len(), small.Header())
+			continue
+		}
+
+		if small.Header().Get("Content-Type") != plain.Header().Get("Content-Type") {
+			t.Errorf("%s: type %q when compressed", p, small.Header().Get("Content-Type"))
+		}
+
+		z, err := gzip.NewReader(small.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if b, err := io.ReadAll(z); err != nil || string(b) != plain.Body.String() {
+			t.Errorf("%s: unpacks to something else (%v)", p, err)
+		}
+
+		if rec := ask(p, "Accept-Encoding", "gzip;q=0"); rec.Header().Get("Content-Encoding") != "" {
+			t.Errorf("%s: compressed for a caller that refuses it", p)
+		}
+
+		if rec := ask(p, "If-None-Match", plain.Header().Get("ETag")); rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+			t.Errorf("%s: %d for a file the caller has", p, rec.Code)
+		}
+
+		if kept := strings.Contains(plain.Header().Get("Cache-Control"), "immutable"); kept != (p != "/") {
+			t.Errorf("%s: Cache-Control %q", p, plain.Header().Get("Cache-Control"))
+		}
+	}
+
+	if rec := ask("/assets/gone.js"); rec.Code != http.StatusNotFound || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("a missing asset: %d %v", rec.Code, rec.Header())
 	}
 }

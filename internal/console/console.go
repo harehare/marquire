@@ -6,15 +6,101 @@
 package console
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
 )
 
 //go:embed all:web
 var files embed.FS
+
+// file is one file of the build, ready to be sent.
+type file struct {
+	raw  []byte
+	gzip []byte // nil when compressing it gains nothing
+	etag string // without the quotes
+}
+
+// built reads and compresses the build once: it cannot change while the process runs.
+var built = sync.OnceValue(func() map[string]file {
+	out := map[string]file{}
+	sub, _ := fs.Sub(files, "web")
+
+	_ = fs.WalkDir(sub, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+
+		raw, err := fs.ReadFile(sub, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(raw)
+		f := file{raw: raw, etag: hex.EncodeToString(sum[:12])}
+
+		var b bytes.Buffer
+		z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+		_, _ = z.Write(raw) // a buffer takes everything
+		_ = z.Close()
+
+		if b.Len() < len(raw) {
+			f.gzip = b.Bytes()
+		}
+		out[name] = f
+
+		return nil
+	})
+
+	return out
+})
+
+// serve sends the file, compressed for who accepts that.
+func (f file) serve(w http.ResponseWriter, r *http.Request, name string) {
+	h := w.Header()
+	body, etag := f.raw, f.etag
+
+	if f.gzip != nil {
+		h.Add("Vary", "Accept-Encoding")
+
+		if acceptsGzip(r) {
+			body, etag = f.gzip, etag+"-gzip"
+			h.Set("Content-Encoding", "gzip")
+
+			r = r.Clone(r.Context())
+			r.Header.Del("Range") // of the file, not of its compressed form
+		}
+	}
+	h.Set("ETag", `"`+etag+`"`)
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
+}
+
+func acceptsGzip(r *http.Request) bool {
+	for _, v := range r.Header.Values("Accept-Encoding") {
+		for _, e := range strings.Split(v, ",") {
+			coding, params, _ := strings.Cut(e, ";")
+			if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
+				continue
+			}
+
+			q, weighted := strings.CutPrefix(strings.ReplaceAll(params, " ", ""), "q=")
+			weight, err := strconv.ParseFloat(q, 64)
+
+			return !weighted || (err == nil && weight > 0)
+		}
+	}
+
+	return false
+}
 
 // Options is what an operator can set about the console. The page reads it from /config.json, so
 // it must hold nothing secret.
@@ -60,6 +146,20 @@ func Handler(opts ...Options) http.Handler {
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && path.Ext(r.URL.Path) == "" && r.URL.Path != "/" {
 			r = r.Clone(r.Context())
 			r.URL.Path = "/"
+		}
+
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if name == "" {
+			name = "index.html"
+		}
+
+		if f, ok := built()[name]; ok && r.URL.Path != "/index.html" { // which is redirected to /
+			if strings.HasPrefix(name, "assets/") {
+				h.Set("Cache-Control", "public, max-age=31536000, immutable") // the name has a hash of the content
+			}
+			f.serve(w, r, name)
+
+			return
 		}
 		static.ServeHTTP(w, r)
 	})
