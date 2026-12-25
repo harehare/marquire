@@ -46,6 +46,7 @@ jobs:
       - name: Console tests
         run: npm test
         working-directory: internal/console/ui
+      - run: make lint-js
       - name: TypeScript client tests
         run: |
           go build -o "$RUNNER_TEMP/marquire" ./cmd/marquire

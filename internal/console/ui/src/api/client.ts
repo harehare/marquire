@@ -71,6 +71,7 @@ export function describeError(e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
 
   if (e.status === 412) return "Someone changed this at the same moment, so nothing was done. Look at how it is now and try again.";
+
   // A session keeps what the role allowed when it began.
   if (e.status === 403 && e.message.startsWith("token lacks scope")) return "Your sign-in does not allow this. If your role was changed, log out and in again.";
   const fields = e.problem.errors?.map((x) => `${x.field}: ${x.message}`).join("; ");

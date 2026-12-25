@@ -20,6 +20,7 @@ export function SaveQueryDialog({ id, saved, text, onClose, onSaved }: { id: str
 
   const save = async () => {
     setBusy(true); setError(null);
+
     try {
       const path = `/databases/${id}/queries`;
       const q = saved ? await api<SavedQuery>("PATCH", `${path}/${saved.id}`, { name, visibility }) : await api<SavedQuery>("POST", path, { name, query: text, visibility });

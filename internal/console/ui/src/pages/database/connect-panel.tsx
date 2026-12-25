@@ -34,6 +34,7 @@ export function ConnectPanel({ d }: { d: Database }) {
 
   const make = async () => {
     setBusy(true);
+
     try {
       const write = level === "write";
       const t = await api<TokenResult>("POST", "/tokens", { name: `${d.name}-${write ? "write" : "read"}-${stamp().slice(0, 10)}`, scopes: write ? [Scope.DbRead, Scope.DbWrite] : [Scope.DbRead], database_ids: [d.id] });

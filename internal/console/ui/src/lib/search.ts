@@ -4,7 +4,7 @@ import type { Hit } from "../api/docs";
 function matches(chars: string[], query: string): boolean[] {
   const lower = chars.map((c) => c.toLowerCase());
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean).map((t) => [...t]);
-  const marked = new Array<boolean>(chars.length).fill(false);
+  const marked = Array.from({ length: chars.length }, () => false);
 
   for (const t of terms) {
     for (let i = 0; i + t.length <= chars.length; i++) {

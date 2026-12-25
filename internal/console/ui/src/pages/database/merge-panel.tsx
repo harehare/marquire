@@ -18,6 +18,7 @@ async function run(path: string, body?: unknown): Promise<void> {
 
   while (op.state !== "succeeded") {
     if (op.state === "failed" || op.state === "cancelled") throw new Error(op.error?.detail || `The operation ${op.state}.`);
+
     if (Date.now() > give_up) throw new Error("This is taking long. It goes on in the background; look at the branch's page again later.");
     await new Promise((r) => setTimeout(r, 700));
     op = await api<Operation>("GET", `/operations/${op.id}`);

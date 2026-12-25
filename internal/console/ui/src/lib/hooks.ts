@@ -10,7 +10,11 @@ export function useAction() {
   return useCallback(async (fn: () => Promise<unknown>, ok?: string): Promise<boolean> => {
     clear();
     let success = true;
-    try { await fn(); if (ok) say("ok", ok); } catch (e) { fail(e); success = false; }
+    try {
+      await fn();
+
+      if (ok) say("ok", ok);
+    } catch (e) { fail(e); success = false; }
     await qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "sql" });
     return success;
   }, [say, fail, clear, qc]);

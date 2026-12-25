@@ -29,7 +29,17 @@ export function AddDocuments({ d, off, docs, changed, onSaved }: { d: Database; 
   };
   const choose = () => { if (!off) input.current?.click(); };
   const zoneKeys = (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } };
-  const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); if (!off) add(e.dataTransfer.files); };
+  const dragOver = (e: DragEvent) => {
+    e.preventDefault();
+
+    if (!off) setOver(true);
+  };
+  const drop = (e: DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+
+    if (!off) add(e.dataTransfer.files);
+  };
 
   async function put(items: [string, string][]): Promise<number> {
     const msgs: Message[] = [];
@@ -91,7 +101,7 @@ export function AddDocuments({ d, off, docs, changed, onSaved }: { d: Database; 
       {off && <div className="muted gap-bottom">Documents can be added when the database is active.</div>}
       <h2 className="sub">Upload Markdown files</h2>
       <div className={cx("dropzone", off && "off", over && "over")} role="button" tabIndex={off ? -1 : 0} aria-disabled={off} aria-label="Choose Markdown files or an archive to upload"
-        onClick={choose} onKeyDown={zoneKeys} onDragOver={(e) => { e.preventDefault(); if (!off) setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
+        onClick={choose} onKeyDown={zoneKeys} onDragOver={dragOver} onDragLeave={() => setOver(false)} onDrop={drop}>
         <div className="dz-title">Drop Markdown files or a .zip / .tar.gz archive here</div>
         <div className="muted">or <span className="dz-link">choose files</span> · .md, .markdown, .txt up to 900 KB each · archives up to 32 MB</div>
       </div>

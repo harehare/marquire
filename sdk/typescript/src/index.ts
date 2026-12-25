@@ -502,6 +502,7 @@ export class Marquire {
     for (;;) {
       const { data } = await this.request<{ state: string; phase?: string; retry_after_seconds?: number }>("POST", `/v1/databases/${dbId}/wake`);
       onProgress?.(data.phase ?? "");
+
       if (data.state === "running") return;
       await new Promise((r) => setTimeout(r, Math.max(data.retry_after_seconds ?? 1, 1) * 1000));
     }
@@ -639,6 +640,7 @@ export class Marquire {
     if (mine) return mine;
     const shared = all.filter((q) => q.name === idOrName);
     if (shared.length > 1) throw new MarquireError(409, "Conflict", `${shared.length} members share a query named ${idOrName}: use its ID`);
+
     if (!shared[0]) throw new MarquireError(404, "Not Found", `no saved query ${idOrName}`);
     return shared[0];
   }

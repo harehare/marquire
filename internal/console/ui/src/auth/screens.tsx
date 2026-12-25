@@ -156,6 +156,7 @@ export function ResetScreen() {
 
   const ask = async (ev: FormEvent) => {
     ev.preventDefault();
+
     try {
       await api("POST", "/password-reset", { email });
       say("ok", "If that address has an account, a reset token is on its way. Locally the mail is a file: run `marquire mailbox`.");
@@ -166,6 +167,7 @@ export function ResetScreen() {
     const body: Record<string, string> = { token: token.trim(), new_password: password };
 
     if (mfa) body.mfa_code = mfa;
+
     try {
       await api("POST", "/password-reset/confirm", body);
       say("ok", "Password changed. Log in with the new one.");

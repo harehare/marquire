@@ -71,7 +71,7 @@ export function sqlSuggestions(text: string, pos: number, tables: Schema, force 
   const score = (label: string) => { const l = label.toLowerCase(); return l.startsWith(q) ? 0 : l.split(/[_ ]/).some((p) => p.startsWith(q)) ? 1 : l.includes(q) ? 2 : 9; };
   const out = items.map((i) => ({ ...i, s: q ? score(i.label) : 0 })).filter((i) => i.s < 9 && i.label.toLowerCase() !== q)
     .sort((a, b) => a.s - b.s || KIND_WEIGHT[a.kind] - KIND_WEIGHT[b.kind] || a.label.localeCompare(b.label)).slice(0, 8)
-    .map(({ s: _s, ...i }) => i);
+    .map((i): Suggestion => ({ label: i.label, insert: i.insert, kind: i.kind, detail: i.detail, caret: i.caret }));
   return out.length ? { start, end: pos, items: out } : null;
 }
 

@@ -14,5 +14,6 @@ export function applyTheme(t: Theme) {
 
 export function saveTheme(t: Theme) {
   applyTheme(t);
+
   try { if (t === "system") localStorage.removeItem(KEY); else localStorage.setItem(KEY, t); } catch { /* it holds until the page closes */ }
 }

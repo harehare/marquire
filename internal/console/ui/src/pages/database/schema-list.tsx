@@ -18,6 +18,7 @@ export function SchemaList({ id, active, onInsert, onColumns }: { id: string; ac
   // mq-db takes the name of a table here only without quotes.
   const describe = async (t: string) => {
     if (Array.isArray(cols[t])) return;
+
     try {
       const c = (await selectRows(id, "DESCRIBE " + t)).map((r): [string, string] => [String(r[0]), String(r[1])]);
       setCols((x) => ({ ...x, [t]: c }));

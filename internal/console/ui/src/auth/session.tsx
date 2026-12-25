@@ -121,6 +121,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     for (const org of others) {
       try { next = { org, t: await sessionIn(org) }; break; } catch { /* that one may ask for something else first */ }
     }
+
     try {
       await end();
     } catch (e) {
@@ -137,6 +138,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (async () => {
       let list: Provider[] = [];
       try { const c = await (await fetch("/config.json")).json(); if (live) setConfig(c); } catch { /* the built-in links will do */ }
+
       try { list = (await api<List<Provider>>("GET", "/oauth/providers")).items; } catch { /* none */ }
 
       if (!live) return;

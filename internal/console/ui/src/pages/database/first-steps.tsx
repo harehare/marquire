@@ -42,6 +42,7 @@ export function FirstSteps({ d, documents, onTab, onQuery, onHide }: { d: Databa
 
   const addSamples = async () => {
     setBusy(true); setError(null);
+
     try {
       for (const [path, content] of SAMPLE_DOCS) await putDocument(d.id, path, content);
       say("ok", `Added ${SAMPLE_DOCS.length} sample documents.`);
