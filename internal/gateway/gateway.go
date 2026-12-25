@@ -677,8 +677,14 @@ func (g *Gateway) proxyTo(rt route, t target, onError func()) *httputil.ReverseP
 	upstream := upstreamURL(t.addr, rt.path)
 
 	return &httputil.ReverseProxy{
-		Transport:      g.proxy.Transport,
-		ModifyResponse: refuseLargeAnswer,
+		Transport: g.proxy.Transport,
+		ModifyResponse: func(resp *http.Response) error {
+			if err := describeRefusal(resp); err != nil {
+				return err
+			}
+
+			return refuseLargeAnswer(resp)
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			onError()
 			g.proxy.ErrorHandler(w, r, err)

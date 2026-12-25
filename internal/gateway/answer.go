@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/harehare/marquire/internal/problem"
 )
@@ -33,6 +34,57 @@ func refuseLargeAnswer(resp *http.Response) error {
 	resp.ContentLength, resp.Body = int64(len(body)), io.NopCloser(bytes.NewReader(body))
 
 	return nil
+}
+
+// maxRefusal is the longest answer of a database to a refused request that is put in a problem.
+const maxRefusal = 64 << 10
+
+// describeRefusal turns what a database says to a request it refuses, {"error": "..."} or plain
+// text, into the problem every other error of the API is. "error" keeps the message where
+// clients have been reading it.
+func describeRefusal(resp *http.Response) error {
+	if resp.StatusCode < 400 || resp.StatusCode >= 500 || resp.ContentLength < 0 || resp.ContentLength > maxRefusal {
+		return nil
+	}
+
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return err
+	}
+
+	body := refusalProblem(resp.StatusCode, raw)
+	resp.Header.Set("Content-Type", "application/problem+json")
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	resp.ContentLength, resp.Body = int64(len(body)), io.NopCloser(bytes.NewReader(body))
+
+	return nil
+}
+
+func refusalProblem(status int, raw []byte) []byte {
+	var said struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(raw, &said) != nil || said.Error == "" {
+		said.Error = strings.TrimSpace(string(raw))
+	}
+
+	code := problem.BadRequest
+	switch status {
+	case http.StatusNotFound:
+		code = problem.NotFound
+	case http.StatusConflict:
+		code = problem.Conflict
+	case http.StatusRequestEntityTooLarge:
+		code = problem.PayloadTooLarge
+	case http.StatusUnprocessableEntity:
+		code = problem.InvalidRequest
+	}
+
+	body, _ := json.Marshal(map[string]any{"type": "urn:marquire:problem:" + string(code), "title": http.StatusText(status),
+		"status": status, "detail": said.Error, "error": said.Error})
+
+	return body
 }
 
 type cappedBody struct {

@@ -90,7 +90,12 @@ func (g *Gateway) sqlTransaction(w http.ResponseWriter, r *http.Request, orgID i
 		}
 	}
 
-	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	contentType := resp.Header.Get("Content-Type")
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 && len(answer) <= maxRefusal {
+		answer, contentType = refusalProblem(resp.StatusCode, answer), "application/problem+json"
+	}
+
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(answer)
 

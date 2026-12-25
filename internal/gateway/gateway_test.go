@@ -750,3 +750,29 @@ func TestAProtectedDatabaseTakesNoDirectWrite(t *testing.T) {
 		t.Fatalf("put after protection was turned off: %d", code)
 	}
 }
+
+func TestARefusedStatementIsAProblem(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+
+	for _, said := range []string{`{"error":"unknown table: nope"}`, "unknown table: nope\n"} {
+		r.answers(400, said)
+
+		for _, path := range []string{"sql", "sql/transaction"} {
+			body := `{"query":"SELECT * FROM nope"}`
+			if path == "sql/transaction" {
+				body = `{"statements":["SELECT * FROM nope"]}`
+			}
+
+			code, got, hdr := r.post(r.path(path), r.tok(gen.DbRead), body)
+
+			var p struct {
+				Type, Title, Detail, Error string
+				Status                     int
+			}
+			if err := json.Unmarshal([]byte(got), &p); err != nil || code != 400 || hdr.Get("Content-Type") != "application/problem+json" ||
+				p.Type != "urn:marquire:problem:bad-request" || p.Status != 400 || p.Detail != "unknown table: nope" || p.Error != p.Detail {
+				t.Fatalf("%s %q: %d %s %v", path, said, code, got, err)
+			}
+		}
+	}
+}

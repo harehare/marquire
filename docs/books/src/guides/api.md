@@ -17,7 +17,7 @@ curl -s -X POST $URL/v1/databases/$DB_ID/sql -H "authorization: Bearer $TOKEN" \
 - `POST /v1/databases/{id}/sql/batch` runs up to 50 statements in one request (see below).
 - Long-running work returns `202` with an operation to poll at `GET /v1/operations/{id}`.
 - Creating requests need an `Idempotency-Key`.
-- Errors are `application/problem+json` with a `trace_id`.
+- Errors are `application/problem+json`; `detail` says what went wrong. When the database refuses a statement (bad SQL, an unknown table), `detail` is its message, also given as `error`.
 
 ## TypeScript
 
