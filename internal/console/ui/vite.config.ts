@@ -7,7 +7,9 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   base: "/",
-  build: { outDir: "../web", emptyOutDir: true, sourcemap: false },
+  // cssTarget: browsers that have light-dark(). For older ones it is rewritten to follow only the
+  // system setting, and the theme chosen in the account menu does nothing.
+  build: { outDir: "../web", emptyOutDir: true, sourcemap: false, cssTarget: ["chrome123", "edge123", "firefox120", "safari17.5"] },
   server: {
     proxy: {
       "/v1": "http://127.0.0.1:8080",
