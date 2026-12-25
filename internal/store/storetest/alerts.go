@@ -5,11 +5,42 @@ import (
 	"testing"
 	"time"
 
+	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
 )
 
 func alertCases() map[string]func(*testing.T, store.Store) {
 	return map[string]func(*testing.T, store.Store){
+		"an API token about to expire is warned of once": func(t *testing.T, s store.Store) {
+			o, u := newOrg(t, s, "acme")
+			day := 24 * time.Hour
+			add := func(name, kind string, made, expires time.Time) {
+				id := ids.New()
+				if err := s.CreateToken(ctx, store.Token{ID: id, UserID: u.ID, OrgID: o.ID, Name: name, Prefix: id[len(id)-8:] + name, Hash: "h", Scopes: []string{"db:read"}, Kind: kind, CreatedAt: made, ExpiresAt: &expires}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			add("soon", store.TokenAPI, base.Add(-30*day), base.Add(3*day))
+			add("later", store.TokenAPI, base.Add(-30*day), base.Add(8*day))
+			add("gone", store.TokenAPI, base.Add(-30*day), base.Add(-day))
+			add("short", store.TokenAPI, base, base.Add(3*day))
+			add("session", store.TokenSession, base.Add(-30*day), base.Add(3*day))
+
+			due, err := s.ListExpiringTokens(ctx, base, base.Add(7*day), 10)
+			if err != nil || len(due) != 1 || due[0].Name != "soon" || due[0].Email != u.Email || due[0].Org != o.Name || !due[0].ExpiresAt.Equal(base.Add(3*day)) {
+				t.Fatalf("%+v %v", due, err)
+			}
+
+			for _, want := range []bool{true, false} {
+				if got, err := s.MarkTokenExpiryWarned(ctx, due[0].ID, base); err != nil || got != want {
+					t.Fatalf("claim: %v %v", got, err)
+				}
+			}
+
+			if due, err = s.ListExpiringTokens(ctx, base, base.Add(7*day), 10); err != nil || len(due) != 0 {
+				t.Fatalf("after: %+v %v", due, err)
+			}
+		},
 		"an alert opens once, resolves once, and each mail is claimed by one": func(t *testing.T, s store.Store) {
 			o, _ := newOrg(t, s, "acme")
 			d := newDatabase(t, s, o.ID, "docs", base)

@@ -28,6 +28,18 @@ export function useChecked(initial: string[] = []) {
   return { set, toggle, has: (v: string) => set.has(v), values: [...set] };
 }
 
+// When a token stops working, marked once that is near or past.
+function Expiry({ at }: { at?: string | null }) {
+  if (!at) return <>never</>;
+  const left = Math.ceil((Date.parse(at) - Date.now()) / 86_400_000);
+  return (
+    <span title={fmt(at)}>
+      {new Date(at).toLocaleDateString()}
+      {Date.parse(at) <= Date.now() ? <> <span className="badge failed">expired</span></> : left <= 7 && <> <span className="badge creating">in {left} day{left === 1 ? "" : "s"}</span></>}
+    </span>
+  );
+}
+
 export function TokensPage() {
   useTitle("Tokens");
   const me = useMe();
@@ -40,6 +52,7 @@ export function TokensPage() {
   const scopes = useChecked([Scope.DbRead, Scope.DbWrite]);
   const only = useChecked();
   const [from, setFrom] = useState("");
+  const [days, setDays] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
 
   if (tokens.isError) return <LoadError error={tokens.error} />;
@@ -55,6 +68,8 @@ export function TokensPage() {
     const cidrs = from.split(/[\s,]+/).filter(Boolean);
 
     if (cidrs.length) body.allowed_cidrs = cidrs;
+
+    if (days) body.expires_in_days = Number(days);
     await run(async () => { setFresh((await api<TokenResult>("POST", "/tokens", body)).secret); }, "Token created. Copy it now; it is shown only once.");
   };
 
@@ -79,6 +94,13 @@ export function TokensPage() {
               ? <div className="checks">{dbs.data.items.map((d) => <label key={d.id}><input type="checkbox" checked={only.has(d.id)} onChange={() => only.toggle(d.id)} />{d.name}</label>)}</div>
               : <div className="muted">No databases yet.</div>}
           </div>
+          <label>Expires
+            <select aria-label="expires" value={days} onChange={(e) => setDays(e.target.value)}>
+              <option value="">never</option>
+              {[30, 90, 365].map((n) => <option key={n} value={n}>in {n} days</option>)}
+            </select>
+          </label>
+          {days !== "" && <div className="muted">You get a mail 7 days before.</div>}
           <label>Where it may be used from (optional)
             <input placeholder="203.0.113.0/24, 198.51.100.9" aria-label="allowed addresses" autoComplete="off" value={from} onChange={(e) => setFrom(e.target.value)} />
           </label>
@@ -91,7 +113,7 @@ export function TokensPage() {
       </div>
       <div className="card">
         {tokens.data.items.length ? (
-          <Table head={["Name", "Token", "Permissions", "Databases", "From", "Last used", ""]}>
+          <Table head={["Name", "Token", "Permissions", "Databases", "From", "Expires", "Last used", ""]}>
             {tokens.data.items.map((t) => (
               <tr key={t.id}>
                 <td>{t.name}</td>
@@ -99,6 +121,7 @@ export function TokensPage() {
                 <td className="muted">{t.scopes.join(" ")}</td>
                 <td className="muted">{t.database_ids?.length ? t.database_ids.map((i) => names.get(i) || i.slice(0, 8) + "…").join(", ") : "all"}</td>
                 <td className="muted">{t.allowed_cidrs?.length ? t.allowed_cidrs.join(", ") : "anywhere"}</td>
+                <td className="muted"><Expiry at={t.expire_time} /></td>
                 <td className="muted">{fmt(t.last_used_time)}</td>
                 <td className="actions">
                   <button className="danger" onClick={async () => {

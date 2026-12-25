@@ -148,3 +148,21 @@ func TestStorageRunningOutIsMailedWithoutRepeats(t *testing.T) {
 		}
 	}
 }
+
+func TestAnExpiringTokenIsMailedOnceToItsOwner(t *testing.T) {
+	e := newEnv(t)
+	mailed := e.alerts()
+	members, err := e.st.ListNotified(ctx, e.org.ID, store.TopicDatabases)
+	must(t, err)
+	owner, err := e.st.GetUserByEmail(ctx, members[0])
+	must(t, err)
+	now := e.clk.Now()
+	exp := now.Add(30 * 24 * time.Hour)
+	must(t, e.st.CreateToken(ctx, store.Token{ID: ids.New(), UserID: owner.ID, OrgID: e.org.ID, Name: "ci", Prefix: "abcd1234", Hash: "h", Scopes: []string{"db:read"}, CreatedAt: now, ExpiresAt: &exp}))
+
+	wantMail(t, mailed(), "")
+	e.clk.Add(24 * 24 * time.Hour)
+	wantMail(t, mailed(), "your token ci expires soon")
+	e.clk.Add(24 * time.Hour)
+	wantMail(t, mailed(), "")
+}

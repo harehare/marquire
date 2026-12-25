@@ -160,6 +160,12 @@ type Delivery struct {
 	DeliveredAt   *time.Time
 }
 
+// ExpiringToken is what the warning about a token names.
+type ExpiringToken struct {
+	ID, Name, Prefix, Email, Org string
+	ExpiresAt                    time.Time
+}
+
 type Token struct {
 	ID     string
 	UserID string
@@ -863,6 +869,11 @@ type Store interface {
 	GetTokenHolder(ctx context.Context, prefix string) (TokenHolder, error)
 	ListTokens(ctx context.Context, orgID ids.OrgID, userID string, p Page) ([]Token, *Cursor, error)
 	RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id string, at time.Time) error
+	// ListExpiringTokens is the API tokens that expire after now and by until, were made to last
+	// longer than until-now, and whose owner, still a member, has not been told.
+	ListExpiringTokens(ctx context.Context, now, until time.Time, limit int) ([]ExpiringToken, error)
+	// MarkTokenExpiryWarned claims the one warning of a token: false if it was claimed already.
+	MarkTokenExpiryWarned(ctx context.Context, id string, at time.Time) (bool, error)
 	// PutReview opens a request for the branch, replacing any there was.
 	PutReview(ctx context.Context, r Review) error
 	GetReview(ctx context.Context, orgID ids.OrgID, branchID ids.DatabaseID) (Review, error)

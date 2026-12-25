@@ -575,6 +575,45 @@ func (s *Store) RevokeToken(ctx context.Context, orgID ids.OrgID, userID, id str
 	return s.one(ctx, `UPDATE tokens SET revoked_at = ? WHERE id = ? AND org_id = ? AND user_id = ? AND revoked_at IS NULL`, micros(at), id, orgID, userID)
 }
 
+func (s *Store) ListExpiringTokens(ctx context.Context, now, until time.Time, limit int) ([]store.ExpiringToken, error) {
+	rows, err := s.query(ctx, `SELECT t.id, t.name, t.prefix, u.email, o.name, t.expires_at
+		FROM tokens t
+		JOIN users u ON u.id = t.user_id
+		JOIN memberships m ON m.org_id = t.org_id AND m.user_id = t.user_id
+		JOIN orgs o ON o.id = t.org_id
+		WHERE t.kind = 'api' AND t.revoked_at IS NULL AND t.expiry_warned_at = 0
+			AND t.expires_at > ? AND t.expires_at <= ? AND t.expires_at - t.created_at > ?
+		ORDER BY t.expires_at LIMIT ?`, micros(now), micros(until), until.Sub(now).Microseconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []store.ExpiringToken
+
+	for rows.Next() {
+		var t store.ExpiringToken
+		var exp int64
+		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Email, &t.Org, &exp); err != nil {
+			return nil, err
+		}
+		t.ExpiresAt = fromMicros(exp)
+		out = append(out, t)
+	}
+
+	return out, rows.Err()
+}
+
+func (s *Store) MarkTokenExpiryWarned(ctx context.Context, id string, at time.Time) (bool, error) {
+	res, err := s.exec(ctx, `UPDATE tokens SET expiry_warned_at = ? WHERE id = ? AND expiry_warned_at = 0`, micros(at), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+
+	return n == 1, err
+}
+
 func (s *Store) RevokeUserTokens(ctx context.Context, userID, exceptID string, at time.Time) (int, error) {
 	// A trust left behind would go on issuing tokens of a user who has just locked everyone out.
 	if _, err := s.exec(ctx, `DELETE FROM ci_trusts WHERE user_id = ?`, userID); err != nil {

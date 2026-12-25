@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 
 // staleBackupAlert is how long a failed backup stays a problem for a database without a schedule.
 const staleBackupAlert = 7 * 24 * time.Hour
+
+// tokenWarning is how long before an API token expires its owner is told.
+const tokenWarning = 7 * 24 * time.Hour
 
 // Alerts finds the databases that cannot start, drops problems that no longer matter, and mails the
 // owners and admins once when a problem opens and once when it is over. Several processes may run it:
@@ -73,6 +77,35 @@ func (a *Alerts) RunOnce(ctx context.Context) error {
 
 	for _, x := range open {
 		errs = append(errs, a.tell(ctx, x))
+	}
+	errs = append(errs, a.warnExpiring(ctx))
+
+	return errors.Join(errs...)
+}
+
+// warnExpiring tells the owner of an API token, once, that it stops working soon. It is mail about
+// their own credential, so it cannot be turned off.
+func (a *Alerts) warnExpiring(ctx context.Context) error {
+	now := a.Now()
+	due, err := a.Store.ListExpiringTokens(ctx, now, now.Add(tokenWarning), 100)
+	if err != nil {
+		return err
+	}
+	var errs []error
+
+	for _, t := range due {
+		mine, err := a.Store.MarkTokenExpiryWarned(ctx, t.ID, now)
+		if err != nil || !mine {
+			errs = append(errs, err)
+			continue
+		}
+		on := t.ExpiresAt.UTC().Format("2006-01-02 15:04") + " UTC"
+		body := fmt.Sprintf("Your API token %q (%s…) in the organization %q expires on %s. Whatever uses it is refused from then on.\n\n"+
+			"Make a new token, put it where this one is used, and revoke this one: in the console under Tokens, or with marquire token create.\n", t.Name, t.Prefix, t.Org, on)
+
+		if err := a.Mailer.Send(ctx, mail.Message{To: t.Email, Subject: "Marquire: your token " + t.Name + " expires soon", Body: body}); err != nil {
+			a.Log.WarnContext(ctx, "alerts: send", "error", err)
+		}
 	}
 
 	return errors.Join(errs...)

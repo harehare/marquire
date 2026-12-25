@@ -17,6 +17,10 @@ marquire token create ci -scope db:read -db docs -days 30
 
 A token limited to databases reaches them and their [branches](branches.md), answers `404` for any other database, and cannot be combined with `org:admin`. The secret is shown once; only a hash is stored.
 
+## Expiry
+
+A token made with `-days` (or "Expires" in the console) stops working on that date. Seven days before, its owner gets one mail, which cannot be turned off; a token made to last seven days or less gets none, and neither do sessions. A token cannot be extended: make a new one, switch what uses it, and revoke the old one.
+
 ## Limit a token to addresses
 
 A token that CI or a server holds can be limited to the addresses it runs from. A request with it from any other address gets `403` (`ip-not-allowed`), on the API, the query path and MCP, even if the secret leaks.
