@@ -19,41 +19,6 @@ import (
 // The commands below talk to a running Marquire service as a user. They keep the service URL and a
 // token in a config file (or MARQUIRE_URL and MARQUIRE_TOKEN).
 
-const cliUsage = `usage: marquire <command> [flags]
-
-user commands:
-  signup     create an account
-  login      sign in and save a token
-  logout     forget the saved token
-  whoami     show the signed-in user and organization
-  db         ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | compact <db> | detach <branch> | merge <branch> [-n [-p]] [-bypass-review] | reset <branch> [-to-fork] [-n [-p]] | revert <branch> | protect <db> | unprotect <db> | require-review <db> [-admins-only] | no-require-review <db> | review ls|request|show|approve|close | wake <db> [-wait] | diff <before> <after> [-p] | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | searches <db> [-empty] [-days 7] [-n 20] | search-log <db> on|off | semantic-search <db> on|off | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>
-  query      run SQL against a database: marquire query <db> "SELECT ... WHERE x = $1" [-p value]... | -f <file> | -tx '[...]'
-  upload     upload Markdown files: marquire upload [-prune] <db> <dir|file>...
-  import     import a .zip or .tar.gz archive of Markdown: marquire import <db> <archive>
-  docs       list documents: marquire docs <db> [prefix] [-n 100]
-  search     full-text search: marquire search <db> "words" [-n 20]
-  rm-doc     delete a document: marquire rm-doc <db> <path>
-  token      ls | create | rm
-  ci         ls | add <owner/repo> -db a[,b] | rm <id> | token   (let GitHub Actions workflows in without a stored secret)
-  session    ls | rm <id> | rm-others   (where you are signed in)
-  backup     ls <db> | create <db> | restore <db> <backup-id> <new-name> | download <db> <backup-id> | rm <db> <backup-id> | policy <db> [-every 24h -keep 7 | -off]
-  org        ls | create <name>   (the organizations you belong to)
-  maintenance  show | set <days> <HH:MM> [-for 2h] [-auto-compact] | clear   (when scheduled work may run, UTC)
-  op         ls [db] | cancel <id>   (what the service is doing to your databases)
-  mfa        enable | disable | recovery-codes
-  ip-allowlist  show | set <cidr>... | clear   (where the organization's tokens work from)
-  usage      show this month's usage
-  activity   the organization's audit log, newest first: marquire activity [-action token.] [-n 50]
-  webhook    ls | create <url> [-events a,b] | test <id> | log <id> | pause <id> | resume <id> | rm <id>
-  password   reset (forgot it) | change
-  sso        show | set <issuer> -client-id <id> | require | unrequire | unlink | rm   (the organization's own OpenID Connect provider)
-  member     ls | rm <user-id>
-  invite     create <email> [-role member|admin|owner] | ls | rm <id> | accept <token>
-
-Lists print as JSON with --json.
-
-<db> is a database name or ID.`
-
 type cliConfig struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
@@ -112,6 +77,10 @@ func saveConfig(c cliConfig) error {
 
 // api returns a client for the saved service and token.
 func api() (*client.Client, error) {
+	if helpOnly {
+		return helpClient(), nil
+	}
+
 	c := loadConfig()
 	if c.Token == "" {
 		var err error
@@ -121,7 +90,7 @@ func api() (*client.Client, error) {
 	}
 
 	if c.URL == "" || c.Token == "" {
-		return nil, errors.New("not signed in: run `marquire login -url https://...`")
+		return nil, errors.New("not signed in\n  marquire login -url <url> -email <you>, or marquire signup")
 	}
 
 	return newClient(c.URL, c.Token), nil
@@ -167,6 +136,13 @@ func readSecret(prompt, env string) (string, error) {
 func newFlags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {
+		if helpOnly {
+			printFlags(fs)
+		} else {
+			flagsRefused = true
+		}
+	}
 
 	return fs
 }

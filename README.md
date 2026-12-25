@@ -110,7 +110,7 @@ marquire db compact docs                     # reclaim dead space (stops the dat
 marquire backup download docs <backup-id>   # a gzipped copy that mq-db restore reads
 marquire invite create teammate@example.com -role member   # they accept with: marquire invite accept <token>
 marquire password reset -url http://127.0.0.1:62735 -email me@example.com
-marquire help-user                            # all user commands
+marquire help                                 # all commands
 ```
 
 The password is read from a prompt, from `MARQUIRE_PASSWORD`, or from stdin. To call the API from code:

@@ -20,7 +20,9 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `db semantic-search <db> on\|off` | Search by meaning as well as by word: [search](../guides/knowledge-base.md#search) |
 | `db searches <db> [-empty] [-days 7] [-n 20]` | What was searched for; `-empty` shows only what found nothing |
 | `db wake <db> [-wait]` | Start a database that is scaled to zero. With `-wait`, show its phase until it serves queries |
-| `query <db> "SELECT ..."` | Run SQL (`-f file`, or `-f -` for stdin) |
+| `query <db> "SELECT ..."` | Run SQL (`-f file`, or `-f -` for stdin). A table on a terminal, JSON to a file or another program; `-o table\|json\|csv` chooses |
+| `query <db> -saved <name>` | Run a [saved query](../guides/console.md#saved-queries), by its name or ID. One that someone else shared is shown before it runs |
+| `db queries <db>` | List the saved queries: yours, and those shared with you |
 | `upload [-prune] <db> <dir\|file>...` | Upload Markdown files. `-prune` then deletes the documents the directories no longer hold |
 | `import <db> <archive>` | Import a `.zip` or `.tar.gz` of Markdown |
 | `docs <db> [prefix]` | List documents |
@@ -34,4 +36,14 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `member`, `invite`, `password` | Organization and password |
 | `webhook` | [Webhooks](../guides/webhooks.md) |
 
-`<db>` is a database name or ID. `marquire help-user` lists everything.
+`<db>` is a database name or ID.
+
+## Help
+
+`marquire help` lists the commands, `marquire help db` those under one, and `marquire help db insights` (or `marquire db insights -h`) the flags of one. None of it needs a sign-in.
+
+## In scripts
+
+- Lists are laid out for people, with times in your own time zone. Add `--json` for a program to read; the times are then UTC.
+- What a command found or made goes to stdout; what it says about it goes to stderr.
+- The exit code is `0` when it worked, `1` when it failed, and `2` when the command itself was mistyped.

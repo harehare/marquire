@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"text/tabwriter"
 	"time"
 
 	"github.com/harehare/marquire/client"
@@ -37,7 +35,7 @@ func dbInsights(ctx context.Context, c *client.Client, args []string) error {
 	if asJSON {
 		return writeJSON(items)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("no statements in these days")
 	fmt.Fprintln(w, "QUERIES\tERRORS\tTOTAL\tAVG\tMAX\tSTATEMENT")
 
 	for _, x := range items {
@@ -78,7 +76,7 @@ func dbSearches(ctx context.Context, c *client.Client, args []string) error {
 	if asJSON {
 		return writeJSON(items)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("no searches in these days")
 	fmt.Fprintln(w, "SEARCHES\tFOUND NOTHING\tQUERY")
 
 	for _, x := range items {
@@ -107,7 +105,7 @@ func dbSwitch(ctx context.Context, c *client.Client, args []string) error {
 
 	_, err = c.UpdateDatabase(ctx, d.ID, client.DatabasePatch{Config: cfg})
 
-	return err
+	return done(err, "%s is %s for %s", args[0], args[2], d.Name)
 }
 
 // dbMetrics shows the readings over time.
@@ -137,7 +135,7 @@ func dbMetrics(ctx context.Context, c *client.Client, args []string) error {
 	if asJSON {
 		return writeJSON(m)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("")
 	fmt.Fprintln(w, "TIME\tCPU\tMEMORY\tSTORE\tDOCUMENTS")
 
 	for _, p := range m.Points {

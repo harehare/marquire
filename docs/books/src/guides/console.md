@@ -37,7 +37,7 @@ The document is put together from the blocks mq-db parsed: headings, lists, tabl
 
 Only the author can change a query; others save a copy with **Save as new…**. An owner or admin can delete a shared one. When a member leaves, what they shared stays and the rest is deleted. Sharing, changing and deleting a shared query are in the organization's activity.
 
-A query is kept as it is written, with the values in it, on the service, where whoever operates it could read it. It does not change what a person may do: running a query needs their own access. A member saves at most 100 in a database, and saving needs the `db:write` scope. A branch or a restore starts with none. The same is in the API at `/v1/databases/{id}/queries`.
+A query is kept as it is written, with the values in it, on the service, where whoever operates it could read it. It does not change what a person may do: running a query needs their own access. A member saves at most 100 in a database, and saving needs the `db:write` scope. A branch or a restore starts with none. The same is in the command line (`marquire query <db> -saved <name>`) and in the API at `/v1/databases/{id}/queries`.
 
 The history of what you ran stays in your browser. So did saved queries before the service kept them: **Move to my account** under **Saved in this browser** takes them over.
 

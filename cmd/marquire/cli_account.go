@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/harehare/marquire/client"
@@ -78,7 +77,7 @@ func logout() error {
 	}
 	cfg.Token = ""
 
-	return saveConfig(cfg)
+	return done(saveConfig(cfg), "signed out")
 }
 
 func whoami() error {
@@ -125,15 +124,19 @@ func tokenCmd(args []string) error {
 		if asJSON {
 			return writeJSON(ts)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("no tokens: marquire token create -name <name>")
 		fmt.Fprintln(w, "NAME\tID\tPREFIX\tSCOPES\tEXPIRES\tFROM")
 
 		for _, t := range ts {
-			from := "anywhere"
+			from, expires := "anywhere", "never"
+			if t.ExpiresAt != "" {
+				expires = when(t.ExpiresAt)
+			}
+
 			if len(t.AllowedCIDRs) > 0 {
 				from = strings.Join(t.AllowedCIDRs, ",")
 			}
-			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), t.ExpiresAt, from)
+			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.ID, t.Prefix, strings.Join(t.Scopes, ","), expires, from)
 		}
 
 		return w.Flush()
@@ -185,7 +188,7 @@ func tokenCmd(args []string) error {
 			return errors.New("usage: marquire token rm <id>")
 		}
 
-		return c.RevokeToken(ctx, args[1])
+		return done(c.RevokeToken(ctx, args[1]), "revoked")
 	}
 
 	return fmt.Errorf("unknown token command %q", args[0])
@@ -213,7 +216,7 @@ func sessionCmd(args []string) error {
 		if asJSON {
 			return writeJSON(ss)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("")
 		fmt.Fprintln(w, "ID\tCLIENT\tADDRESS\tSIGNED IN\tLAST USED\t")
 
 		for _, s := range ss {
@@ -226,7 +229,7 @@ func sessionCmd(args []string) error {
 			if addr == "" {
 				addr = s.IP
 			}
-			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.UserAgent, addr, s.CreatedAt, s.LastUsedAt, mark)
+			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.UserAgent, addr, when(s.CreatedAt), when(s.LastUsedAt), mark)
 		}
 
 		return w.Flush()
@@ -235,7 +238,7 @@ func sessionCmd(args []string) error {
 			return errors.New("usage: marquire session rm <id>")
 		}
 
-		return c.RevokeSession(ctx, args[1])
+		return done(c.RevokeSession(ctx, args[1]), "signed out")
 	case "rm-others":
 		n, err := c.RevokeOtherSessions(ctx)
 		if err != nil {
@@ -393,7 +396,7 @@ func ssoCmd(args []string) error {
 			fprintf(os.Stderr, "register this redirect URI at the provider: %s\n", s.CallbackURL)
 		}
 
-		return nil
+		return done(nil, "saved")
 	case "require", "unrequire":
 		err := c.RequireSSO(ctx, org, args[0] == "require")
 		if err == nil && args[0] == "require" {
@@ -402,9 +405,9 @@ func ssoCmd(args []string) error {
 
 		return err
 	case "unlink":
-		return c.UnlinkSSO(ctx, org)
+		return done(c.UnlinkSSO(ctx, org), "your account is no longer linked to it")
 	case "rm":
-		return c.DeleteOrgSSO(ctx, org)
+		return done(c.DeleteOrgSSO(ctx, org), "removed")
 	}
 
 	return fmt.Errorf("unknown sso command %q; %s", args[0], usageText)

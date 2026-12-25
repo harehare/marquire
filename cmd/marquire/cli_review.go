@@ -7,7 +7,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/harehare/marquire/client"
 )
@@ -38,7 +37,7 @@ func dbReview(ctx context.Context, c *client.Client, args []string) error {
 		if asJSON {
 			return writeJSON(all)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("no open reviews")
 		fmt.Fprintln(w, "BRANCH\tREQUESTED BY\tAPPROVED BY\tTITLE")
 
 		for _, r := range all {
@@ -114,7 +113,7 @@ func dbReview(ctx context.Context, c *client.Client, args []string) error {
 
 		return nil
 	case "close":
-		return c.CloseReview(ctx, d.ID)
+		return done(c.CloseReview(ctx, d.ID), "closed")
 	}
 
 	return errors.New(reviewUsage)
@@ -137,6 +136,9 @@ func dbRequireReview(ctx context.Context, c *client.Client, args []string) error
 	byAdmins := on && *admins
 
 	_, err = c.UpdateDatabase(ctx, d.ID, client.DatabasePatch{Config: &client.DatabaseConfig{RequireReview: &on, ReviewByAdmins: &byAdmins}})
+	if on {
+		return done(err, "%s takes a branch's changes only once approved", d.Name)
+	}
 
-	return err
+	return done(err, "%s takes changes without approval", d.Name)
 }

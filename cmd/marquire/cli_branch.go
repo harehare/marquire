@@ -80,7 +80,7 @@ func dbRevert(ctx context.Context, c *client.Client, args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "undoing the merge; the branch and the database it was made from are stopped until it is done")
 
-	return c.RevertMerge(ctx, d.ID)
+	return done(c.RevertMerge(ctx, d.ID), "undone")
 }
 
 // dbReset takes a branch back.
@@ -111,7 +111,7 @@ func dbReset(ctx context.Context, c *client.Client, args []string) error {
 
 	fmt.Fprintln(os.Stderr, "resetting; the branch is stopped until it is done, and loses its changes")
 
-	return c.Reset(ctx, d.ID, *toFork)
+	return done(c.Reset(ctx, d.ID, *toFork), "reset %s", d.Name)
 }
 
 // dbDetach makes a branch standalone.
@@ -127,7 +127,7 @@ func dbDetach(ctx context.Context, c *client.Client, args []string) error {
 
 	fmt.Fprintln(os.Stderr, "making the branch standalone; it is stopped until that is done")
 
-	return c.Detach(ctx, d.ID)
+	return done(c.Detach(ctx, d.ID), "%s is a database of its own", d.Name)
 }
 
 // dbDiff compares the documents of two databases.

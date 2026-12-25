@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -647,4 +648,38 @@ func TestRealReviewCommands(t *testing.T) {
 	mustDB(t, "review", "close", "pr")
 	_, _, err = db(t, "review", "show", "pr")
 	wantErr(t, err, "review not found")
+}
+
+func TestSavedQueriesRun(t *testing.T) {
+	s := startReal(t)
+	id := mustDB(t, "create", "docs")
+	must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": "# A\n", "b.md": "# B\n"}))
+
+	post := func(body string) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", os.Getenv("MARQUIRE_URL")+"/v1/databases/"+id+"/queries", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+s.c.Token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+
+		if err != nil || res.StatusCode != 201 {
+			t.Fatalf("%v %v", res, err)
+		}
+		_ = res.Body.Close()
+	}
+	post(`{"name":"by path","query":"SELECT path FROM documents WHERE path = $1"}`)
+
+	if out := mustDB(t, "queries", "docs"); !strings.Contains(out, "by path") || !strings.Contains(out, "only you") {
+		t.Fatal(out)
+	}
+
+	if out := must(t, queryCmd, "docs", "-saved", "by path", "-p", "b.md", "-o", "csv"); out != "path\nb.md\n" {
+		t.Fatalf("%q", out)
+	}
+	_, _, err := run(t, queryCmd, "docs", "-saved", "nope")
+	wantErr(t, err, "no saved query", "marquire db queries docs")
+	_, _, err = run(t, queryCmd, "docs", "SELECT 1", "-saved", "by path")
+	wantErr(t, err, "usage:")
+	_, _, err = run(t, queryCmd, "docs", "SELECT nope FROM documents")
+	wantErr(t, err, "nope")
 }

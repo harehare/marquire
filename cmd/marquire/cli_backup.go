@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"text/tabwriter"
 	"time"
 
 	"github.com/harehare/marquire/client"
@@ -38,22 +37,22 @@ func backupCmd(args []string) error {
 		if asJSON {
 			return writeJSON(bs)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tKIND\tSTATE\tBYTES\tCREATED")
+		w := newTable("no backups yet: marquire backup create <db>")
+		fmt.Fprintln(w, "ID\tKIND\tSTATE\tSIZE\tCREATED")
 
 		for _, b := range bs {
-			fprintf(w, "%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, b.State, b.Bytes, b.CreateTime)
+			fprintf(w, "%s\t%s\t%s\t%s\t%s\n", b.ID, b.Kind, b.State, humanBytes(b.Bytes), when(b.CreateTime))
 		}
 
 		return w.Flush()
 	case "create":
-		return c.CreateBackup(ctx, d.ID)
+		return done(c.CreateBackup(ctx, d.ID), "backed up %s", d.Name)
 	case "rm":
 		if len(args) != 3 {
 			return errors.New("usage: marquire backup rm <db> <backup-id>")
 		}
 
-		return c.DeleteBackup(ctx, args[2])
+		return done(c.DeleteBackup(ctx, args[2]), "deleted the backup")
 	case "policy":
 		return backupPolicy(ctx, c, d.ID, args[2:])
 	case "download":
@@ -89,7 +88,7 @@ func backupCmd(args []string) error {
 			_ = os.Remove(name)
 			return err
 		}
-		fprintf(os.Stderr, "wrote %s (%d bytes). Restore with: mq-db restore --from <unpacked dir> --output store.mq-db\n", name, n)
+		fprintf(os.Stderr, "wrote %s (%s). Restore with: mq-db restore --from <unpacked dir> --output store.mq-db\n", name, humanBytes(n))
 
 		return nil
 	case "restore":
@@ -131,9 +130,9 @@ func backupPolicy(ctx context.Context, c *client.Client, dbID string, args []str
 		// A policy never set has no interval or count, which the service does not take.
 		p.IntervalSeconds, p.Retain = max(p.IntervalSeconds, 3600), max(p.Retain, 1)
 
-		return c.SetBackupPolicy(ctx, dbID, p)
+		return done(c.SetBackupPolicy(ctx, dbID, p), "it is no longer backed up by itself")
 	case *every > 0:
-		return c.SetBackupPolicy(ctx, dbID, client.BackupPolicy{Enabled: true, IntervalSeconds: int64(every.Seconds()), Retain: *keep})
+		return done(c.SetBackupPolicy(ctx, dbID, client.BackupPolicy{Enabled: true, IntervalSeconds: int64(every.Seconds()), Retain: *keep}), "it is backed up every %s, keeping %d", *every, *keep)
 	}
 
 	if !p.Enabled {

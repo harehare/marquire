@@ -1,12 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/harehare/marquire/client"
@@ -32,9 +33,61 @@ func usageCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	printJSON(out)
+	if !stdoutIsTerminal() || asJSON {
+		printJSON(out)
+		return nil
+	}
 
-	return nil
+	dbs, err := c.ListDatabases(ctx)
+	if err != nil {
+		return err
+	}
+
+	return printUsage(out, dbs)
+}
+
+// printUsage writes a month's usage for a person to read.
+func printUsage(raw json.RawMessage, dbs []client.Database) error {
+	type figures struct {
+		DatabaseID string  `json:"database_id"`
+		Queries    int64   `json:"queries"`
+		Errors     int64   `json:"errors"`
+		BytesOut   int64   `json:"bytes_out"`
+		Running    float64 `json:"running_seconds"`
+		Size       *int64  `json:"size_bytes"`
+	}
+	var u struct {
+		Month     string    `json:"month"`
+		Limit     int64     `json:"queries_limit"`
+		Totals    figures   `json:"totals"`
+		Databases []figures `json:"databases"`
+	}
+	if err := json.Unmarshal(raw, &u); err != nil {
+		return err
+	}
+	names := map[string]string{}
+
+	for _, d := range dbs {
+		names[d.ID] = d.Name
+	}
+	limit := ""
+
+	if u.Limit > 0 {
+		limit = fmt.Sprintf(" of %d (%.1f%%)", u.Limit, 100*float64(u.Totals.Queries)/float64(u.Limit))
+	}
+	printf("%s: %d queries%s, %d errors, %s returned\n\n", u.Month, u.Totals.Queries, limit, u.Totals.Errors, humanBytes(u.Totals.BytesOut))
+	w := newTable("no database has been used")
+	fmt.Fprintln(w, "DATABASE\tQUERIES\tERRORS\tRETURNED\tRUNNING\tSIZE")
+
+	for _, d := range u.Databases {
+		size := "-"
+		if d.Size != nil {
+			size = humanBytes(*d.Size)
+		}
+		fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\n", cmp.Or(names[d.DatabaseID], d.DatabaseID), d.Queries, d.Errors, humanBytes(d.BytesOut), time.Duration(d.Running)*time.Second, size)
+	}
+
+	return w.Flush()
 }
 
 // orgID is the organization the saved token acts in.
@@ -70,11 +123,11 @@ func memberCmd(args []string) error {
 		if asJSON {
 			return writeJSON(ms)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("")
 		fmt.Fprintln(w, "EMAIL\tROLE\tUSER ID\tJOINED")
 
 		for _, m := range ms {
-			fprintf(w, "%s\t%s\t%s\t%s\n", m.Email, m.Role, m.UserID, m.CreateTime)
+			fprintf(w, "%s\t%s\t%s\t%s\n", m.Email, m.Role, m.UserID, when(m.CreateTime))
 		}
 
 		return w.Flush()
@@ -83,7 +136,7 @@ func memberCmd(args []string) error {
 			return errors.New("usage: marquire member rm <user-id>")
 		}
 
-		return c.RemoveMember(ctx, org, args[1])
+		return done(c.RemoveMember(ctx, org, args[1]), "removed")
 	}
 
 	return fmt.Errorf("unknown member command %q", args[0])
@@ -138,7 +191,7 @@ func inviteCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		printf("invited %s as %s; the invitation expires %s\n", inv.Email, inv.Role, inv.ExpireTime)
+		printf("invited %s as %s; the invitation expires %s\n", inv.Email, inv.Role, when(inv.ExpireTime))
 
 		return nil
 	case "ls":
@@ -149,11 +202,11 @@ func inviteCmd(args []string) error {
 		if asJSON {
 			return writeJSON(is)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("no open invitations")
 		fmt.Fprintln(w, "EMAIL\tROLE\tID\tEXPIRES")
 
 		for _, i := range is {
-			fprintf(w, "%s\t%s\t%s\t%s\n", i.Email, i.Role, i.ID, i.ExpireTime)
+			fprintf(w, "%s\t%s\t%s\t%s\n", i.Email, i.Role, i.ID, when(i.ExpireTime))
 		}
 
 		return w.Flush()
@@ -162,7 +215,7 @@ func inviteCmd(args []string) error {
 			return errors.New("usage: marquire invite rm <id>")
 		}
 
-		return c.RevokeInvitation(ctx, org, args[1])
+		return done(c.RevokeInvitation(ctx, org, args[1]), "withdrawn")
 	}
 
 	return fmt.Errorf("unknown invite command %q", args[0])
@@ -197,11 +250,11 @@ func activityCmd(args []string) error {
 	if asJSON {
 		return writeJSON(evs)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("no events")
 	fmt.Fprintln(w, "TIME\tACTION\tACTOR\tTARGET\tDETAIL")
 
 	for _, e := range evs {
-		fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Time, e.Action, e.Actor, e.Target, e.Detail)
+		fprintf(w, "%s\t%s\t%s\t%s\t%s\n", when(e.Time), e.Action, e.Actor, e.Target, e.Detail)
 	}
 
 	return w.Flush()
@@ -241,7 +294,7 @@ func webhookCmd(args []string) error {
 		if asJSON {
 			return writeJSON(ws)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("no webhooks: marquire webhook create <https-url>")
 		fmt.Fprintln(w, "ID\tENABLED\tEVENTS\tURL")
 
 		for _, x := range ws {
@@ -295,11 +348,11 @@ func webhookCmd(args []string) error {
 		if asJSON {
 			return writeJSON(ds)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("nothing sent yet: marquire webhook test <id>")
 		fmt.Fprintln(w, "TIME\tEVENT\tSTATE\tTRIES\tSTATUS\tERROR")
 
 		for _, d := range ds {
-			fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\n", d.CreateTime, d.EventType, d.State, d.Attempts, d.LastStatus, d.LastError)
+			fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\n", when(d.CreateTime), d.EventType, d.State, d.Attempts, d.LastStatus, d.LastError)
 		}
 
 		return w.Flush()
@@ -310,14 +363,14 @@ func webhookCmd(args []string) error {
 		}
 		_, err = c.SetWebhookEnabled(ctx, org, id, args[0] == "resume")
 
-		return err
+		return done(err, "%sd", args[0])
 	case "rm":
 		id, err := need1()
 		if err != nil {
 			return err
 		}
 
-		return c.DeleteWebhook(ctx, org, id)
+		return done(c.DeleteWebhook(ctx, org, id), "deleted")
 	}
 
 	return fmt.Errorf("unknown webhook command %q", args[0])
@@ -359,7 +412,7 @@ func orgCmd(args []string) error {
 		return writeJSON(orgs)
 	}
 
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("")
 	fmt.Fprintln(w, "NAME\tID\tPLAN\tROLE")
 
 	for _, o := range orgs {
@@ -404,10 +457,10 @@ func maintenanceCmd(args []string) error {
 
 	switch args[0] {
 	case "set":
-		return c.SetMaintenanceWindow(ctx, id, client.MaintenanceWindow{Days: strings.Split(fs.Arg(0), ","), Start: fs.Arg(1),
-			DurationMinutes: int(length.Minutes()), AutoCompact: *compact})
+		return done(c.SetMaintenanceWindow(ctx, id, client.MaintenanceWindow{Days: strings.Split(fs.Arg(0), ","), Start: fs.Arg(1),
+			DurationMinutes: int(length.Minutes()), AutoCompact: *compact}), "scheduled work runs in this window")
 	case "clear":
-		return c.DeleteMaintenanceWindow(ctx, id)
+		return done(c.DeleteMaintenanceWindow(ctx, id), "scheduled work runs at any time")
 	}
 
 	w, err := c.GetMaintenanceWindow(ctx, id)

@@ -15,7 +15,7 @@ func TestDbNeedsACommandAndKnowsWhatItIsAsked(t *testing.T) {
 	startService(t)
 
 	_, _, err := db(t)
-	wantErr(t, err, "usage: marquire db", "merge", "reset", "protect")
+	wantErr(t, err, "usage: marquire db")
 
 	_, _, err = db(t, "frobnicate")
 	wantErr(t, err, "unknown db command", "frobnicate")

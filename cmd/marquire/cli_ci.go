@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/harehare/marquire/client"
@@ -77,7 +76,7 @@ func ciCmd(args []string) error {
 		if asJSON {
 			return writeJSON(trusts)
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		w := newTable("no repository is trusted: marquire ci add <owner/repo> -db <db>")
 		fmt.Fprintln(w, "ID\tREPOSITORY\tONLY\tSCOPES\tDATABASES\tLAST USED")
 
 		for _, t := range trusts {
@@ -87,7 +86,7 @@ func ciCmd(args []string) error {
 			}
 
 			if t.LastUsed != nil {
-				used = t.LastUsed.Format(time.RFC3339)
+				used = when(t.LastUsed.Format(time.RFC3339))
 			}
 			fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Repository, only, strings.Join(t.Scopes, ","), strings.Join(t.DatabaseIDs, ","), used)
 		}
@@ -100,7 +99,7 @@ func ciCmd(args []string) error {
 			return errors.New(ciUsage)
 		}
 
-		return c.DeleteCITrust(ctx, args[1])
+		return done(c.DeleteCITrust(ctx, args[1]), "removed it; its tokens are revoked")
 	}
 
 	return errors.New(ciUsage)

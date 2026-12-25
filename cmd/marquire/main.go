@@ -37,34 +37,33 @@ import (
 
 var version = "dev"
 
-const usage = `usage: marquire <command> [flags]
-
-commands:
-  serve      run the service (default)
-  agent      run an agent on a host: it starts mq-db for the control plane
-  pki        create a CA and issue the certificates for mutual TLS between the control plane and agents
-  audit      verify the audit log's hash chain, or anchor its head
-  probe      create, query and delete a database against a running service, and report timings
-  loadtest   drive a running service with many concurrent users and report throughput and latency
-  healthcheck  probe /healthz of a running service (for container health checks)
-  mailbox    print the newest mails written by the file mailer
-  operator   grant|revoke platform administrators, clear-ip-allowlist, move, takeover [-db URL]; run on the server
-  pepper     rewrap: re-encrypt stored secrets after rotating MARQUIRE_TOKEN_PEPPER
-  version    print the version
-
-  signup, login, logout, whoami, db, query, upload, import, docs, search, rm-doc, token, backup, usage,
-             activity, webhook, password, sso, member, invite, session
-             use the service as a user; run "marquire help-user" for details
-
-Run "marquire <command> -h" for flags. Settings can also come from MARQUIRE_* environment variables.`
-
 func main() {
 	cmd, args := "serve", os.Args[1:]
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		cmd, args = args[0], args[1:]
 	}
+
+	switch {
+	case len(os.Args) > 1 && isHelp(os.Args[1]):
+		cmd, args = "help", nil
+	case cmd == "help-user": // its former name
+		cmd = "help"
+	case len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version"):
+		cmd = "version"
+	}
 	args = takeJSONFlag(cmd, args)
 	var err error
+
+	if cmd != "help" {
+		var handled bool
+		if handled, err = checkCall(cmd, args); handled {
+			if err != nil {
+				os.Exit(fail(cmd, args, err))
+			}
+
+			return
+		}
+	}
 
 	switch cmd {
 	case "serve":
@@ -142,17 +141,11 @@ func main() {
 	case "version":
 		fmt.Println("marquire", version)
 	case "help":
-		fmt.Println(usage)
-	case "help-user":
-		fmt.Println(cliUsage)
-	default:
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		err = helpCmd(args)
 	}
 
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "marquire:", cleanLines(err.Error()))
-		os.Exit(1)
+		os.Exit(fail(cmd, args, err))
 	}
 }
 

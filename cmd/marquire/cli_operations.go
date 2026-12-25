@@ -3,8 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
-	"text/tabwriter"
 	"time"
 )
 
@@ -36,7 +34,7 @@ func opCmd(args []string) error {
 	defer cancel()
 
 	if args[0] == "cancel" {
-		return c.CancelOperation(ctx, fs.Arg(0))
+		return done(c.CancelOperation(ctx, fs.Arg(0)), "asked it to stop")
 	}
 
 	dbID := ""
@@ -57,7 +55,7 @@ func opCmd(args []string) error {
 	if asJSON {
 		return writeJSON(ops)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("no operations")
 	fmt.Fprintln(w, "ID\tTYPE\tSTATE\tTARGET\tERROR")
 
 	for _, o := range ops {

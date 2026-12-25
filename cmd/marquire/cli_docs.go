@@ -11,10 +11,10 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/harehare/marquire/client"
+	"golang.org/x/term"
 )
 
 func queryCmd(args []string) error {
@@ -23,14 +23,27 @@ func queryCmd(args []string) error {
 	file := fs.String("f", "", "read the query from a file (- for stdin)")
 	var params listFlag
 	fs.Var(&params, "p", "a value for $1, $2, ... in order; repeat it. Read as JSON where it is a number, true, false or null, else as text")
+	saved := fs.String("saved", "", "run the saved query of this `name` or ID (marquire db queries <db>)")
+	format := fs.String("o", "", "write `table`, json or csv (default: a table on a terminal, else json)")
 	tx := fs.Bool("tx", false, "run the file or argument as a JSON array of statements that take effect together or not at all")
 
-	if err := fs.Parse(reorder(args, "f", "p")); err != nil {
+	if err := fs.Parse(reorder(args, "f", "p", "saved", "o")); err != nil {
 		return err
 	}
 
 	rest := fs.Args()
-	if len(rest) < 1 || (*file == "" && len(rest) != 2) || (*tx && len(params) > 0) {
+	if *format != "" && *format != "table" && *format != "json" && *format != "csv" {
+		return misuse{"-o is table, json or csv"}
+	}
+	given := 0
+
+	for _, x := range []bool{*file != "", *saved != "", len(rest) > 1} {
+		if x {
+			given++
+		}
+	}
+
+	if len(rest) < 1 || len(rest) > 2 || given != 1 || (*tx && len(params) > 0) {
 		return errors.New(`usage: marquire query <db> "<query>" [-p value]... | -f <file> | -tx '["INSERT ...", {"query": "...", "params": []}]'`)
 	}
 	q := ""
@@ -48,7 +61,7 @@ func queryCmd(args []string) error {
 			return err
 		}
 		q = string(b)
-	default:
+	case *saved == "":
 		q = rest[1]
 	}
 
@@ -65,13 +78,19 @@ func queryCmd(args []string) error {
 		return err
 	}
 
+	if *saved != "" {
+		s, err := findSaved(ctx, c, d, *saved)
+		if err != nil {
+			return err
+		}
+		q = s.Query
+	}
+
 	out, err := runQuery(ctx, c, d.ID, q, params, *tx)
 	if err != nil {
 		return err
 	}
-	printJSON(out)
-
-	return nil
+	return printResult(out, *format)
 }
 
 // listFlag is a flag that may be given several times.
@@ -278,7 +297,15 @@ func uploadCmd(args []string) error {
 		return client.File{}, false, nil
 	}
 
-	res, err := c.ImportFilesBatched(ctx, d.ID, next, func(done int) { fprintf(os.Stderr, "%d/%d\r", done+tooBig, len(items)) })
+	res, err := c.ImportFilesBatched(ctx, d.ID, next, func(sent int) {
+		if term.IsTerminal(int(os.Stderr.Fd())) {
+			fprintf(os.Stderr, "%d/%d\r", sent+tooBig, len(items))
+		}
+	})
+	if term.IsTerminal(int(os.Stderr.Fd())) {
+		fmt.Fprintln(os.Stderr)
+	}
+
 	if err != nil {
 		return err
 	}
@@ -438,7 +465,17 @@ func rmDocCmd(args []string) error {
 		return err
 	}
 
-	return c.DeleteDocument(ctx, d.ID, args[1])
+	return done(c.DeleteDocument(ctx, d.ID, args[1]), "deleted %s", args[1])
+}
+
+// tagList is a document's tags, which the service gives as a JSON array, as they read.
+func tagList(raw string) string {
+	var tags []string
+	if json.Unmarshal([]byte(raw), &tags) != nil {
+		return raw
+	}
+
+	return strings.Join(tags, ", ")
 }
 
 func docsCmd(args []string) error {
@@ -479,11 +516,11 @@ func docsCmd(args []string) error {
 	if asJSON {
 		return writeJSON(docs)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("no documents: marquire upload <db> <dir>")
 	fmt.Fprintln(w, "PATH\tTITLE\tTAGS")
 
 	for _, x := range docs {
-		fprintf(w, "%s\t%s\t%s\n", x.Path, x.Title, x.Tags)
+		fprintf(w, "%s\t%s\t%s\n", x.Path, x.Title, tagList(x.Tags))
 	}
 
 	return w.Flush()

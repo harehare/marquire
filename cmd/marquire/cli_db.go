@@ -1,48 +1,59 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"text/tabwriter"
 	"time"
 
 	"github.com/harehare/marquire/client"
 )
 
 // dbCommands are what follows `marquire db`. Each gets the arguments from its own name on.
-var dbCommands = map[string]func(context.Context, *client.Client, []string) error{
-	"ls":                dbLs,
-	"create":            dbCreate,
-	"protect":           dbProtect,
-	"unprotect":         dbProtect,
-	"review":            dbReview,
-	"require-review":    dbRequireReview,
-	"no-require-review": dbRequireReview,
-	"branch":            dbBranch,
-	"merge":             dbMerge,
-	"reset":             dbReset,
-	"revert":            dbRevert,
-	"compact":           dbCompact,
-	"detach":            dbDetach,
-	"wake":              dbWake,
-	"diff":              dbDiff,
-	"insights":          dbInsights,
-	"searches":          dbSearches,
-	"search-log":        dbSwitch,
-	"semantic-search":   dbSwitch,
-	"metrics":           dbMetrics,
-	"rm":                dbRm,
-	"deleted":           dbDeleted,
-	"undelete":          dbUndelete,
-	"purge":             dbPurge,
-	"rotate-key":        dbRotateKey,
+var dbCommands map[string]func(context.Context, *client.Client, []string) error
+
+// It is filled here because the help refers to it, and the commands to the help.
+func init() {
+	dbCommands = map[string]func(context.Context, *client.Client, []string) error{
+		"ls":                dbLs,
+		"create":            dbCreate,
+		"protect":           dbProtect,
+		"unprotect":         dbProtect,
+		"review":            dbReview,
+		"require-review":    dbRequireReview,
+		"no-require-review": dbRequireReview,
+		"branch":            dbBranch,
+		"merge":             dbMerge,
+		"reset":             dbReset,
+		"revert":            dbRevert,
+		"compact":           dbCompact,
+		"detach":            dbDetach,
+		"wake":              dbWake,
+		"diff":              dbDiff,
+		"insights":          dbInsights,
+		"searches":          dbSearches,
+		"search-log":        dbSwitch,
+		"semantic-search":   dbSwitch,
+		"metrics":           dbMetrics,
+		"rm":                dbRm,
+		"deleted":           dbDeleted,
+		"undelete":          dbUndelete,
+		"purge":             dbPurge,
+		"rotate-key":        dbRotateKey,
+		"queries":           dbQueries,
+	}
 }
 
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire db ls | create <name> [-idle-after s] | branch <db> <name> [-ttl 168h] | merge <branch> [-n [-p]] [-bypass-review] | reset <branch> [-to-fork] [-n [-p]] | revert <branch> | detach <branch> | protect <db> | unprotect <db> | require-review <db> [-admins-only] | no-require-review <db> | review ls|request|show|approve|close | compact <db> | wake <db> [-wait] | diff <before> <after> [-p] | insights <db> [-sort total_time|count|max_time|errors|bytes_out] [-days 7] [-n 20] | searches <db> [-empty] [-days 7] [-n 20] | search-log <db> on|off | semantic-search <db> on|off | metrics <db> [-range 1h|24h|7d] | rotate-key <db> [-revoke-previous] | rm [-purge] <db> | deleted | undelete <id|name> [new name] | purge <id|name>")
+		return errors.New("usage: marquire db <command>")
+	}
+
+	run, ok := dbCommands[args[0]]
+	if !ok {
+		return fmt.Errorf("unknown db command %q", args[0])
 	}
 
 	c, err := api()
@@ -52,11 +63,6 @@ func dbCmd(args []string) error {
 
 	ctx, cancel := ctxTimeout(6 * time.Minute)
 	defer cancel()
-
-	run, ok := dbCommands[args[0]]
-	if !ok {
-		return fmt.Errorf("unknown db command %q", args[0])
-	}
 
 	return run(ctx, c, args)
 }
@@ -70,15 +76,20 @@ func dbLs(ctx context.Context, c *client.Client, args []string) error {
 	if asJSON {
 		return writeJSON(dbs)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("no databases yet: marquire db create <name>")
 	fmt.Fprintln(w, "NAME\tID\tSTATE\tCREATED\tBRANCH OF")
+
+	names := map[string]string{}
+	for _, d := range dbs {
+		names[d.ID] = d.Name
+	}
 
 	for _, d := range dbs {
 		of := ""
 		if d.Branch != nil {
-			of = d.Branch.DatabaseID + " until " + d.Branch.ExpireTime
+			of = cmp.Or(names[d.Branch.DatabaseID], d.Branch.DatabaseID) + ", until " + when(d.Branch.ExpireTime)
 		}
-		fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.ID, d.State, d.CreateTime, of)
+		fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.ID, d.State, when(d.CreateTime), of)
 	}
 
 	return w.Flush()
@@ -120,8 +131,11 @@ func dbProtect(ctx context.Context, c *client.Client, args []string) error {
 	on := args[0] == "protect"
 
 	_, err = c.UpdateDatabase(ctx, src.ID, client.DatabasePatch{Config: &client.DatabaseConfig{Protected: &on}})
+	if on {
+		return done(err, "%s is protected: it changes by merging a branch into it", src.Name)
+	}
 
-	return err
+	return done(err, "%s takes direct writes again", src.Name)
 }
 
 // dbCompact rewrites the store without its garbage.
@@ -137,7 +151,7 @@ func dbCompact(ctx context.Context, c *client.Client, args []string) error {
 
 	fmt.Fprintln(os.Stderr, "compacting; the database is stopped until it is done")
 
-	return c.Compact(ctx, d.ID)
+	return done(c.Compact(ctx, d.ID), "compacted %s", d.Name)
 }
 
 // dbWake starts a stopped database.
@@ -196,10 +210,10 @@ func dbRm(ctx context.Context, c *client.Client, args []string) error {
 	}
 
 	if purge {
-		return c.DeleteDatabaseNow(ctx, d.ID)
+		return done(c.DeleteDatabaseNow(ctx, d.ID), "removed %s for good", d.Name)
 	}
 
-	return c.DeleteDatabase(ctx, d.ID)
+	return done(c.DeleteDatabase(ctx, d.ID), "deleted %s; marquire db deleted lists what can be brought back", d.Name)
 }
 
 // dbDeleted lists the deleted ones.
@@ -211,11 +225,11 @@ func dbDeleted(ctx context.Context, c *client.Client, args []string) error {
 	if asJSON {
 		return writeJSON(list)
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	w := newTable("no deleted databases")
 	fmt.Fprintln(w, "ID\tNAME\tREMOVED AT")
 
 	for _, d := range list {
-		fprintf(w, "%s\t%s\t%s\n", d.ID, d.Name, d.PurgeTime)
+		fprintf(w, "%s\t%s\t%s\n", d.ID, d.Name, when(d.PurgeTime))
 	}
 
 	return w.Flush()
@@ -236,9 +250,9 @@ func dbUndelete(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 3 {
 		name = args[2]
 	}
-	_, err = c.UndeleteDatabase(ctx, d.ID, name)
+	back, err := c.UndeleteDatabase(ctx, d.ID, name)
 
-	return err
+	return done(err, "%s is back", back.Name)
 }
 
 // dbPurge removes a deleted one for good.
@@ -252,7 +266,7 @@ func dbPurge(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 
-	return c.PurgeDatabase(ctx, d.ID)
+	return done(c.PurgeDatabase(ctx, d.ID), "removed %s for good", d.Name)
 }
 
 // findDeleted is the deleted database with that ID or name. Names are free to be used again once

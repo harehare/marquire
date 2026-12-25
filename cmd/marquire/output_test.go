@@ -52,8 +52,8 @@ func TestJSONOutput(t *testing.T) {
 	}
 	asJSON = false
 
-	if got := takeJSONFlag("query", args); asJSON || len(got) != 2 {
-		t.Fatalf("query: %v", got)
+	if got := takeJSONFlag("upload", args); asJSON || len(got) != 2 {
+		t.Fatalf("upload: %v", got)
 	}
 
 	if got := escapeControls("\"a\u009b\u202e\"\n"); got != "\"a\\u009b\\u202e\"\n" {

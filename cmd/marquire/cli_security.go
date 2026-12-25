@@ -53,7 +53,7 @@ func mfaCmd(args []string) error {
 			return err
 		}
 
-		return c.DisableTOTP(ctx, pw, strings.TrimSpace(code))
+		return done(c.DisableTOTP(ctx, pw, strings.TrimSpace(code)), "MFA is off")
 	case "recovery-codes":
 		code, err := readSecret("Code from the app: ", "MARQUIRE_MFA_CODE")
 		if err != nil {
