@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"regexp"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -115,8 +116,13 @@ func (w *Worker) panicked(ctx context.Context, op store.Operation, perr error) e
 	return w.finish(ctx, op, store.OperationFailed, cause)
 }
 
+// hostPaths finds file paths and URLs, which say how the service is laid out.
+var hostPaths = regexp.MustCompile(`(^|[\s'"(=\[])(?:[a-z][a-z0-9+.-]*:)?(?:/+[^/\s'":,;()\]]+){2,}/?`)
+
+// errJSON is what the organization reads of a failure, in the operation and its webhooks. The log
+// has it whole.
 func errJSON(step string, attempt int, err error) json.RawMessage {
-	b, _ := json.Marshal(map[string]any{"step": step, "attempt": attempt, "detail": err.Error()})
+	b, _ := json.Marshal(map[string]any{"step": step, "attempt": attempt, "detail": hostPaths.ReplaceAllString(err.Error(), "${1}<path>")})
 	return b
 }
 
