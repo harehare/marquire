@@ -143,7 +143,7 @@ func commandGroups() []commandGroup {
 			}},
 		}},
 		{"Running the service", []command{
-			{name: "serve", about: "run the service (what marquire does without a command)"},
+			{name: "serve", about: "run the service"},
 			{name: "agent", about: "run mq-db on a host, for a service elsewhere"},
 			{name: "pki", about: "make the certificates for mutual TLS with agents"},
 			{name: "audit", about: "verify the audit log's hash chain, or anchor its head"},

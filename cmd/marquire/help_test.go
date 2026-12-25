@@ -41,6 +41,26 @@ func TestEveryCommandHasHelp(t *testing.T) {
 	}
 }
 
+func TestNothingStartsWithoutACommand(t *testing.T) {
+	for in, want := range map[string]string{"": "marquire serve", "--data d": "marquire serve --data d"} {
+		_, errOut, err := run(t, func(args []string) error {
+			_, _, err := parseCall(args)
+			return err
+		}, strings.Fields(in)...)
+		wantErr(t, err, want)
+
+		if (in == "") != strings.Contains(errOut, "usage: marquire <command>") {
+			t.Errorf("%q: %q", in, errOut)
+		}
+	}
+
+	for in, want := range map[string]string{"serve --data d": "serve", "-h": "help", "--version": "version", "help-user": "help", "db ls": "db"} {
+		if cmd, _, err := parseCall(strings.Fields(in)); cmd != want || err != nil {
+			t.Errorf("%q: %q %v", in, cmd, err)
+		}
+	}
+}
+
 func TestHelpNeedsNoService(t *testing.T) {
 	t.Setenv("MARQUIRE_URL", "")
 	t.Setenv("MARQUIRE_TOKEN", "")

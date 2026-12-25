@@ -37,22 +37,34 @@ import (
 
 var version = "dev"
 
-func main() {
-	cmd, args := "serve", os.Args[1:]
-	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
-		cmd, args = args[0], args[1:]
+// parseCall splits the command from its arguments. Without one nothing runs: the service writes to
+// the folder it starts in, so it is only started when asked for by name.
+func parseCall(args []string) (cmd string, rest []string, err error) {
+	if len(args) == 0 || args[0] == "" {
+		printOverview(os.Stderr)
+		return "", nil, misuse{"give a command. To run the service: marquire serve"}
 	}
 
-	switch {
-	case len(os.Args) > 1 && isHelp(os.Args[1]):
-		cmd, args = "help", nil
-	case cmd == "help-user": // its former name
-		cmd = "help"
-	case len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version"):
-		cmd = "version"
+	switch first := args[0]; {
+	case isHelp(first):
+		return "help", nil, nil
+	case first == "--version" || first == "-version":
+		return "version", nil, nil
+	case first[0] == '-':
+		return "", args, misuse{"a command goes before the flags. To run the service: marquire serve " + strings.Join(args, " ")}
+	case first == "help-user": // its former name
+		return "help", args[1:], nil
+	}
+
+	return args[0], args[1:], nil
+}
+
+func main() {
+	cmd, args, err := parseCall(os.Args[1:])
+	if err != nil {
+		os.Exit(fail(cmd, args, err))
 	}
 	args = takeJSONFlag(cmd, args)
-	var err error
 
 	if cmd != "help" {
 		var handled bool
