@@ -372,6 +372,15 @@ describe("console", () => {
     await waitFor(() => expect(patches()).toEqual([["/v1/databases/d1", { config: { protected: false } }]]));
   });
 
+  it("leaves what needs an administrator to one", async () => {
+    mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "GET /v1/me": { ...me, role: "member" } });
+    sessionStorage.setItem("marquire.token", "s3");
+    mount("/databases/d1#settings");
+    expect(await screen.findByRole("button", { name: "Protect" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Search by meaning" })).toBeDisabled();
+    expect(screen.getByText(/are changed by an owner or admin/)).toBeInTheDocument();
+  });
+
   it("cannot be protected before the email is confirmed, or while the database is not active", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "GET /v1/me": { ...me, user: { ...me.user, email_verified: false } } });

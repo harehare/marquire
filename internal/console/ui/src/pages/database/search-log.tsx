@@ -23,9 +23,10 @@ export function SearchLog({ d, active, save }: { d: Database; active: boolean; s
       <h2>Searches</h2>
       <p className="muted">{on
         ? "What is searched for here is kept for 30 days, without who searched. Turning this off deletes it."
-        : "What is searched for is not kept. Keeping it shows which searches find nothing, so you know what to write."}</p>
+        : "What is searched for is not kept. Keeping it shows which searches find nothing, so you know what to write."}
+        {me.role === "member" && " An owner or admin turns this on or off."}</p>
       <div className="toolbar">
-        <button className="secondary" type="button" disabled={d.state !== "active" || !me.user.email_verified}
+        <button className="secondary" type="button" disabled={d.state !== "active" || !me.user.email_verified || me.role === "member"}
           onClick={() => void run(() => save(!on), on ? "Searches are no longer kept." : "Searches are being kept.")}>
           {on ? "Stop and delete" : "Keep searches"}
         </button>

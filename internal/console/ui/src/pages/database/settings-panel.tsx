@@ -53,11 +53,11 @@ function Replication({ d }: { d: Database }) {
 }
 
 function SemanticSearch({ d }: { d: Database }) {
-  const { can, set } = useConfig(d);
+  const { can, admin, set } = useConfig(d);
   const on = !!d.config?.semantic_search;
   return (
     <Setting title="Search by meaning" on={on} control={
-      <button className="secondary" type="button" disabled={!can} onClick={() => set({ semantic_search: !on }, on ? "Search by meaning is being turned off." : "Search by meaning is being turned on.")}>{on ? "Search by word only" : "Search by meaning"}</button>}>
+      <button className="secondary" type="button" disabled={!can || !admin} onClick={() => set({ semantic_search: !on }, on ? "Search by meaning is being turned off." : "Search by meaning is being turned on.")}>{on ? "Search by word only" : "Search by meaning"}</button>}>
       {on
         ? "Search goes by meaning as well as by word. The text of the documents is sent to the embeddings API of this service."
         : "Search goes by word. Turning on search by meaning sends the text of the documents to the embeddings API of this service, and its vectors take storage."}
@@ -66,11 +66,11 @@ function SemanticSearch({ d }: { d: Database }) {
 }
 
 function Protection({ d }: { d: Database }) {
-  const { can, set } = useConfig(d);
+  const { can, admin, set } = useConfig(d);
   const on = !!d.config?.protected;
   return (
     <Setting title="Protection" on={on} control={
-      <button className="secondary" type="button" disabled={!can} onClick={() => set({ protected: !on }, on ? "Protection is being turned off." : "Protection is being turned on.")}>{on ? "Unprotect" : "Protect"}</button>}>
+      <button className="secondary" type="button" disabled={!can || !admin} onClick={() => set({ protected: !on }, on ? "Protection is being turned off." : "Protection is being turned on.")}>{on ? "Unprotect" : "Protect"}</button>}>
       {on
         ? "Protected. Documents and SQL cannot change it, and it cannot be deleted. Make a branch, change that, and merge it."
         : "Open to writes. Protecting it refuses every direct write and deletion, so it only changes by merging a branch you have looked at."}
@@ -149,8 +149,10 @@ function Delete({ d }: { d: Database }) {
 }
 
 export function SettingsPanel({ d }: { d: Database }) {
+  const { admin } = useConfig(d);
   return (
     <>
+      {!admin && <p className="muted">Search by meaning, protection and review are changed by an owner or admin.</p>}
       <h2>Serving</h2>
       <div className="card settings"><Scaling d={d} /><Replication d={d} /><SemanticSearch d={d} /></div>
       <h2>Who may change it</h2>
