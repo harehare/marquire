@@ -98,7 +98,7 @@ func orgID(ctx context.Context, c *client.Client) (string, error) {
 
 func memberCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire member ls | rm <user-id>")
+		return errors.New("usage: marquire member ls | role <email|user-id> member|admin|owner | rm <email|user-id>")
 	}
 
 	c, err := api()
@@ -131,15 +131,57 @@ func memberCmd(args []string) error {
 		}
 
 		return w.Flush()
-	case "rm":
-		if len(args) != 2 {
-			return errors.New("usage: marquire member rm <user-id>")
+	case "role":
+		if len(args) != 3 {
+			return errors.New("usage: marquire member role <email|user-id> member|admin|owner")
 		}
 
-		return done(c.RemoveMember(ctx, org, args[1]), "removed")
+		id, err := memberID(ctx, c, org, args[1])
+		if err != nil {
+			return err
+		}
+
+		m, err := c.SetMemberRole(ctx, org, id, args[2])
+		if err != nil {
+			return err
+		}
+		printf("%s is now %s\n", m.Email, m.Role)
+
+		return nil
+	case "rm":
+		if len(args) != 2 {
+			return errors.New("usage: marquire member rm <email|user-id>")
+		}
+
+		id, err := memberID(ctx, c, org, args[1])
+		if err != nil {
+			return err
+		}
+
+		return done(c.RemoveMember(ctx, org, id), "removed")
 	}
 
 	return fmt.Errorf("unknown member command %q", args[0])
+}
+
+// memberID finds a member by address; anything without an @ is an ID already.
+func memberID(ctx context.Context, c *client.Client, org, who string) (string, error) {
+	if !strings.Contains(who, "@") {
+		return who, nil
+	}
+
+	ms, err := c.ListMembers(ctx, org)
+	if err != nil {
+		return "", err
+	}
+
+	for _, m := range ms {
+		if strings.EqualFold(m.Email, who) {
+			return m.UserID, nil
+		}
+	}
+
+	return "", fmt.Errorf("%s is not a member", who)
 }
 
 func inviteCmd(args []string) error {

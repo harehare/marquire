@@ -7,6 +7,7 @@
   - [Command Line](start/cli.md)
 - [Guides](guides/index.md)
   - [A Project Knowledge Base](guides/knowledge-base.md)
+  - [Organizations and Members](guides/organizations.md)
   - [Tokens and Scopes](guides/tokens.md)
   - [Branches](guides/branches.md)
   - [Query insights](guides/insights.md)

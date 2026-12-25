@@ -1,10 +1,13 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import { api, ApiError } from "../api/client";
 import type { TokenResult } from "../api/types";
 import { AuthFrame, SiteFooter, StatusLink } from "../components/chrome";
 import { useFlash } from "../components/flash";
-import { useTitle } from "../components/ui";
+import { Note, useTitle } from "../components/ui";
+import { returnTo } from "../lib/return-to";
+import { aRole } from "../lib/roles";
+import { useInvitation } from "../pages/invite";
 import { useSession } from "./session";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -39,6 +42,8 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
   const [mfa, setMfa] = useState("");
   const [needMfa, setNeedMfa] = useState(false);
   const [busy, setBusy] = useState(false);
+  const invited = useInvitation(token ? "" : returnTo.invitation()).data;
+  useEffect(() => { if (invited) setEmail((e) => e || invited.email); }, [invited]);
   useTitle(mode === "signup" ? "Sign up" : "Log in");
 
   if (token) return <Navigate to="/databases" replace />;
@@ -82,6 +87,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
   );
   return (
     <AuthFrame>
+      {invited && <Note>You are invited to <strong>{invited.org_name}</strong> as {aRole(invited.role)}. {mode === "signup" ? "Create an account" : "Log in, or sign up,"} with {invited.email} to join.</Note>}
       <div className="tabs">{tab("login", "Log in")}{tab("signup", "Sign up")}</div>
       {providers.length > 0 && (
         <div className="sso">

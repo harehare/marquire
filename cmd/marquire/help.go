@@ -109,7 +109,7 @@ func commandGroups() []commandGroup {
 		}},
 		{"Organization", []command{
 			{name: "org", about: "the organizations you belong to", subs: []command{{name: "ls", about: "list them"}, {name: "create", args: "<name>", about: "make one"}}},
-			{name: "member", about: "who is in the organization", subs: []command{{name: "ls", about: "list the members"}, {name: "rm", args: "<user-id>", about: "remove one"}}},
+			{name: "member", about: "who is in the organization", subs: []command{{name: "ls", about: "list the members"}, {name: "role", args: "<email|user-id> member|admin|owner", about: "change what one may do"}, {name: "rm", args: "<email|user-id>", about: "remove one"}}},
 			{name: "invite", about: "invite people", subs: []command{
 				{name: "create", args: "<email>", about: "send an invitation", more: "  -role role  member (default), admin or owner"}, {name: "ls", about: "list the open ones"},
 				{name: "rm", args: "<id>", about: "withdraw one"}, {name: "accept", args: "<token>", about: "join, with the token you were mailed"},

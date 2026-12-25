@@ -145,7 +145,36 @@ func (s *Server) ListMembers(ctx context.Context, req gen.ListMembersRequestObje
 	return gen.ListMembers200JSONResponse(out), nil
 }
 
-func (s *Server) RemoveMember(ctx context.Context, req gen.RemoveMemberRequestObject) (gen.RemoveMemberResponseObject, error) {
+// lockMember locks the organization and returns the member, if the caller may change or remove
+// them. losesOwner is set when they stop being an owner by it.
+func (s *Server) lockMember(ctx context.Context, tx store.Store, p *principal, userID string, losesOwner bool) (store.Membership, error) {
+	if err := tx.LockOrg(ctx, p.OrgID); err != nil {
+		return store.Membership{}, err
+	}
+
+	m, err := tx.GetMembership(ctx, p.OrgID, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return m, errNotFound("member")
+	}
+
+	if err != nil || m.Role != store.RoleOwner {
+		return m, err
+	}
+
+	if p.Role != store.RoleOwner {
+		return m, errForbidden("only an owner can change or remove an owner")
+	}
+
+	if n, err := tx.CountOwners(ctx, p.OrgID); err != nil {
+		return m, err
+	} else if n <= 1 && losesOwner {
+		return m, errConflict("an organization needs at least one owner")
+	}
+
+	return m, nil
+}
+
+func (s *Server) UpdateMember(ctx context.Context, req gen.UpdateMemberRequestObject) (gen.UpdateMemberResponseObject, error) {
 	p, err := need(ctx, gen.OrgAdmin)
 	if err != nil {
 		return nil, err
@@ -155,30 +184,61 @@ func (s *Server) RemoveMember(ctx context.Context, req gen.RemoveMemberRequestOb
 		return nil, err
 	}
 
+	role := store.Role(req.Body.Role)
+	if role == store.RoleOwner && p.Role != store.RoleOwner {
+		return nil, errForbidden("only an owner can make an owner")
+	}
+	out := store.Member{UserID: req.UserId, Role: role}
+
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
-		if err := tx.LockOrg(ctx, p.OrgID); err != nil {
-			return err
-		}
-
-		target, err := tx.GetMembership(ctx, p.OrgID, req.UserId)
-		if errors.Is(err, store.ErrNotFound) {
-			return errNotFound("member")
-		}
-
+		m, err := s.lockMember(ctx, tx, p, req.UserId, role != store.RoleOwner)
 		if err != nil {
 			return err
 		}
 
-		if target.Role == store.RoleOwner {
-			if p.Role != store.RoleOwner {
-				return errForbidden("only an owner can remove an owner")
-			}
+		u, err := tx.GetUser(ctx, req.UserId)
+		if err != nil {
+			return err
+		}
+		out.Email, out.CreatedAt = u.Email, m.CreatedAt
 
-			if n, err := tx.CountOwners(ctx, p.OrgID); err != nil {
-				return err
-			} else if n <= 1 {
-				return errConflict("an organization needs at least one owner")
-			}
+		if m.Role == role {
+			return nil
+		}
+
+		if err := tx.SetMemberRole(ctx, p.OrgID, req.UserId, role); err != nil {
+			return err
+		}
+
+		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditMemberRole, p.OrgID.Resource()+"/members/"+req.UserId, string(m.Role)+" to "+string(role))
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.UpdateMember200JSONResponse(toMember(out)), nil
+}
+
+func (s *Server) RemoveMember(ctx context.Context, req gen.RemoveMemberRequestObject) (gen.RemoveMemberResponseObject, error) {
+	p, err := needUser(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+
+	// Leaving is a person's to decide: a token made for code cannot take its owner out.
+	if leaving := req.UserId == p.UserID && p.signedIn(); !leaving {
+		if _, err := need(ctx, gen.OrgAdmin); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
+		return nil, err
+	}
+
+	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		if _, err := s.lockMember(ctx, tx, p, req.UserId, true); err != nil {
+			return err
 		}
 
 		if err := tx.DeleteMembership(ctx, p.OrgID, req.UserId); err != nil {

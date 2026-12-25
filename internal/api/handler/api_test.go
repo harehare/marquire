@@ -683,6 +683,74 @@ func TestMembersAndRoles(t *testing.T) {
 	problem(t, e.do("DELETE", base+"/"+string(member.ID), owner.Token, nil), 404, "not-found")
 }
 
+func TestChangingRolesAndLeaving(t *testing.T) {
+	e := newEnv(t)
+	owner, bob, carol := e.verifiedUser("owner@example.com"), e.verifiedUser("bob@example.com"), e.verifiedUser("carol@example.com")
+	base := "/orgs/" + string(owner.OrgID) + "/members/"
+	e.join(owner, bob, "bob@example.com", "member")
+	e.join(owner, carol, "carol@example.com", "admin")
+
+	login := func(u user) string {
+		var res gen.AuthResult
+		e.do("POST", "/login", "", map[string]any{"email": u.Email, "password": testPassword, "org_id": owner.OrgID}).decode(t, &res)
+
+		return res.Token.Secret
+	}
+	role := func(token string, who user, to string) resp {
+		return e.do("PATCH", base+string(who.ID), token, map[string]string{"role": to})
+	}
+	bt, ct := login(bob), login(carol)
+
+	problem(t, role(bt, bob, "admin"), 403, "forbidden")           // a member raises nobody
+	problem(t, role(ct, carol, "owner"), 403, "forbidden")         // an admin makes no owner
+	problem(t, role(ct, owner, "member"), 403, "forbidden")        // nor unmakes one
+	problem(t, role(owner.Token, owner, "admin"), 409, "conflict") // the last owner stays
+	problem(t, role(owner.Token, bob, "emperor"), 400, "bad-request")
+	problem(t, e.do("PATCH", "/orgs/"+string(bob.OrgID)+"/members/"+string(bob.ID), owner.Token, map[string]string{"role": "member"}), 404, "not-found")
+
+	var m gen.Member
+	role(ct, bob, "admin").decode(t, &m)
+
+	if m.Email != "bob@example.com" || m.Role != "admin" {
+		t.Fatalf("%+v", m)
+	}
+	// The session from before holds what it was made with; a new one has the role.
+	problem(t, role(bt, carol, "member"), 403, "forbidden")
+	bt = login(bob)
+
+	// Taking a role away works on the next request, for a token made with more.
+	if r := role(bt, carol, "member"); r.Status != 200 {
+		t.Fatalf("bob is an admin: %d %s", r.Status, r.Body)
+	}
+	problem(t, role(ct, bob, "member"), 403, "forbidden")
+
+	// Leaving needs no more than being a member who signed in, and takes nobody else out.
+	problem(t, e.do("DELETE", base+string(bob.ID), ct, nil), 403, "forbidden")
+	var api gen.TokenCreated
+	e.do("POST", "/tokens", ct, map[string]any{"name": "ci", "scopes": []string{"db:read"}}).decode(t, &api)
+	problem(t, e.do("DELETE", base+string(carol.ID), api.Secret, nil), 403, "forbidden")
+
+	if r := e.do("DELETE", base+string(carol.ID), ct, nil); r.Status != 204 {
+		t.Fatalf("leave: %d %s", r.Status, r.Body)
+	}
+	problem(t, e.do("GET", "/databases", ct, nil), 401, "unauthorized")
+
+	// With a second owner the first can step down, and is no owner any more.
+	role(owner.Token, bob, "owner")
+
+	if r := role(owner.Token, owner, "member"); r.Status != 200 {
+		t.Fatalf("step down: %d %s", r.Status, r.Body)
+	}
+	problem(t, role(owner.Token, owner, "owner"), 403, "forbidden")
+
+	var log gen.AuditEventList
+	e.do("GET", "/orgs/"+string(owner.OrgID)+"/audit-log?action=member.role", login(bob), nil).decode(t, &log)
+
+	if len(log.Items) != 4 {
+		t.Fatalf("audit: %+v", log.Items)
+	}
+}
+
 func TestValidationAndErrorShape(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")

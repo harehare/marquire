@@ -30,11 +30,15 @@ func (s *Server) consumeEmailToken(ctx context.Context, tx store.Store, secret, 
 }
 
 func (s *Server) consumeInvitation(ctx context.Context, tx store.Store, secret string, now time.Time) (store.Invitation, error) {
+	return s.findInvitation(ctx, tx.ConsumeInvitation, secret, now)
+}
+
+func (s *Server) findInvitation(ctx context.Context, find func(context.Context, string, time.Time) (store.Invitation, error), secret string, now time.Time) (store.Invitation, error) {
 	var err error
 
 	for _, hash := range s.cfg.Hasher.Candidates("invite:" + secret) {
 		var inv store.Invitation
-		if inv, err = tx.ConsumeInvitation(ctx, hash, now); err == nil {
+		if inv, err = find(ctx, hash, now); err == nil {
 			return inv, nil
 		}
 

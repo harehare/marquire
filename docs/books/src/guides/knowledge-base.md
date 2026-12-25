@@ -11,7 +11,7 @@ Keep one database per project. Your team searches it, their AI assistants read i
 
 ## Set up
 
-Put the team in one organization and create a database for each project. An owner or admin creates databases and invites members.
+Put the team in one organization and create a database for each project. An owner or admin invites the members: see [organizations and members](organizations.md).
 
 ```sh
 marquire db create myproject

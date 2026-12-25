@@ -51,4 +51,4 @@ The console reads your data through the same gateway as the API, so its requests
 
 ## Settings
 
-Account (password, sessions, what you are mailed about, connected applications, multi-factor authentication with a QR code), API tokens, and the organization's members and invitations. The organization's page also has the maintenance window, with the choice to let the service [compact databases automatically](../reference/operating.md#automatic-compaction) inside it.
+Account (password, sessions, what you are mailed about, connected applications, multi-factor authentication with a QR code), API tokens, and the organization's [members and invitations](organizations.md). The organization's page also has the maintenance window, with the choice to let the service [compact databases automatically](../reference/operating.md#automatic-compaction) inside it.

@@ -1,6 +1,7 @@
 # Guides
 
 - [A Project Knowledge Base](knowledge-base.md)
+- [Organizations and Members](organizations.md)
 - [Tokens and Scopes](tokens.md)
 - [Query insights](insights.md)
 - [HTTP API and Clients](api.md)

@@ -421,3 +421,5 @@ form.row+p{margin-top:var(--s3)}
 .choices{display:grid;gap:var(--s2);margin:0;padding:0;border:0}.choices legend{padding:0 0 var(--s2);color:var(--dim);font-size:13px}
 label.choice{display:flex;align-items:flex-start;gap:var(--s3);padding:var(--s3);border:1px solid var(--line);color:var(--ink);font-size:14px;cursor:pointer}label.choice:has(:checked){border-color:var(--accent);background:var(--accent-dim)}label.choice .muted{display:block;font-size:12px}label.choice input{flex:none;width:16px;height:16px;margin-top:2px;accent-color:var(--accent)}
 .result .toolbar{flex-wrap:wrap}
+
+.roles{margin:var(--s3) 0 0}.roles>div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:var(--s3);margin-bottom:var(--s2)}.roles dd{margin:0;color:var(--dim)}

@@ -124,8 +124,8 @@ func (s *Server) CreateInvitation(ctx context.Context, req gen.CreateInvitationR
 		return nil, err
 	}
 
-	body := fmt.Sprintf("%s invited you to join the organization %q on Marquire as %s.\n\nInvitation token:\n\n  %s\n\nSign in (or sign up with this address and verify it), then send the token to POST /v1/invitations/accept as {\"token\":\"...\"}. It expires in 7 days.\n\nIf you do not know this person, ignore this mail.",
-		inviter.Email, org.Name, role, secret)
+	body := fmt.Sprintf("%s invited you to join the organization %q on Marquire as %s.\n\n%s\n\nUse this address, %s, to sign in or to create your account. The invitation expires in 7 days.\n\nIf you do not know this person, ignore this mail.",
+		inviter.Email, org.Name, role, s.inviteHow(secret), email)
 	if err := s.cfg.Mailer.Send(ctx, mailer.Message{To: email, Subject: fmt.Sprintf("You are invited to %s on Marquire", org.Name), Body: body}); err != nil {
 		// An invitation nobody can read is useless: withdraw it and say so.
 		s.cfg.Logger.ErrorContext(ctx, "send invitation mail", slog.Any("err", err))
@@ -135,6 +135,51 @@ func (s *Server) CreateInvitation(ctx context.Context, req gen.CreateInvitationR
 	}
 
 	return gen.CreateInvitation201JSONResponse(toInvitation(inv)), nil
+}
+
+// inviteHow says how to accept. The secret is in the fragment, which browsers do not send, so it
+// stays out of logs.
+func (s *Server) inviteHow(secret string) string {
+	how := "in the console, open Account and enter this invitation token:\n\n  " + secret + "\n\nor run: marquire invite accept " + secret
+	if s.cfg.PublicURL == "" {
+		return "To accept, " + how
+	}
+
+	return "To accept, open:\n\n  " + strings.TrimRight(s.cfg.PublicURL, "/") + "/invite#" + secret + "\n\nWithout the link: " + how
+}
+
+// PreviewInvitation tells whoever holds a mailed token what it is for. All of it is in the mail too.
+func (s *Server) PreviewInvitation(ctx context.Context, req gen.PreviewInvitationRequestObject) (gen.PreviewInvitationResponseObject, error) {
+	ip := clientIP(ctx)
+	if ok, wait := s.lim.confirmIP.Allow(ip); !ok {
+		return nil, errTooMany(wait)
+	}
+
+	inv, err := s.findInvitation(ctx, s.cfg.Store.GetPendingInvitation, strings.TrimSpace(req.Body.Token), s.cfg.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		s.lim.confirmIP.Fail(ip)
+		return nil, errInvitationToken()
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	org, err := s.cfg.Store.GetOrg(ctx, inv.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.InvitationPreview{OrgName: org.Name, Email: inv.Email, Role: gen.Role(inv.Role), ExpireTime: inv.ExpiresAt}
+
+	if u, err := s.cfg.Store.GetUser(ctx, inv.InvitedBy); err == nil {
+		out.InvitedBy = &u.Email
+	}
+
+	return gen.PreviewInvitation200JSONResponse(out), nil
+}
+
+func errInvitationToken() *Error {
+	return newError(400, problem.InvalidToken, "Bad Request", "the invitation token is invalid, expired, revoked or already used")
 }
 
 func (s *Server) RevokeInvitation(ctx context.Context, req gen.RevokeInvitationRequestObject) (gen.RevokeInvitationResponseObject, error) {
@@ -224,7 +269,7 @@ func (s *Server) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationR
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		s.lim.confirmIP.Fail(ip)
-		return nil, newError(400, problem.InvalidToken, "Bad Request", "the invitation token is invalid, expired, revoked or already used")
+		return nil, errInvitationToken()
 	}
 
 	if err != nil {

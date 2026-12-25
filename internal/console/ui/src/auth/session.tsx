@@ -20,6 +20,7 @@ interface Session {
   logout: () => Promise<void>;
   exchangeSso: (code: string, mfa?: string) => Promise<void>;
   switchOrg: (org: OrgSummary) => Promise<void>;
+  leaveOrg: (orgId: string, userId: string) => Promise<OrgSummary | null>;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -40,6 +41,9 @@ export function useMe(): Me {
 }
 
 const providerName = (list: Provider[], id: string) => id.startsWith("oidc:") ? "Single sign-on" : list.find((p) => p.id === id)?.name || id;
+
+const sessionIn = (org: OrgSummary) => api<TokenResult>("POST", "/tokens",
+  { name: "console", scopes: org.role === "member" ? MEMBER_SCOPES : ALL_SCOPES, expires_in_days: 30, org_id: org.id, kind: "session" });
 
 let booted = false; // the sign-in code can be used once, whatever the dev server does to effects
 
@@ -100,13 +104,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Moves the console to another organization of the same user: it gets a token there, and drops
   // the one it was using.
   const switchOrg = useCallback(async (org: OrgSummary) => {
-    const scopes = org.role === "member" ? MEMBER_SCOPES : ALL_SCOPES;
-    const t = await api<TokenResult>("POST", "/tokens", { name: "console", scopes, expires_in_days: 30, org_id: org.id, kind: "session" });
+    const t = await sessionIn(org);
     const old = tokenStore.tokenId;
 
     if (old) { try { await api("DELETE", "/sessions/" + old); } catch { /* it may already be gone, or be an API token */ } }
     signIn(t);
   }, [signIn]);
+
+  // Leaves the current organization and says which one the console is in now. The session here ends
+  // with the membership, so the next one is made first.
+  const leaveOrg = useCallback(async (orgId: string, userId: string) => {
+    const others = (await api<List<OrgSummary>>("GET", "/orgs?page_size=100")).items.filter((o) => o.id !== orgId);
+    let next: { org: OrgSummary; t: TokenResult } | null = null;
+
+    for (const org of others) {
+      try { next = { org, t: await sessionIn(org) }; break; } catch { /* that one may ask for something else first */ }
+    }
+    try {
+      await api("DELETE", `/orgs/${orgId}/members/${userId}`);
+    } catch (e) {
+      if (next) await api("DELETE", "/sessions/" + next.t.token.id).catch(() => undefined);
+      throw e;
+    }
+
+    if (next) signIn(next.t); else signOut();
+    return next?.org ?? null;
+  }, [signIn, signOut]);
 
   useEffect(() => {
     let live = true;
@@ -135,8 +158,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, [exchangeSso, say]);
 
-  const value = useMemo(() => ({ config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg }),
-    [config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg]);
+  const value = useMemo(() => ({ config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg, leaveOrg }),
+    [config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg, leaveOrg]);
 
   if (!ready) return null;
   return <SessionContext value={value}>{children}</SessionContext>;

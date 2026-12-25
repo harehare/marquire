@@ -408,6 +408,10 @@ func (s *Store) ListMembers(ctx context.Context, orgID ids.OrgID, p store.Page) 
 	}, func(m store.Member) store.Cursor { return store.Cursor{CreatedAt: m.CreatedAt, ID: m.UserID} })
 }
 
+func (s *Store) SetMemberRole(ctx context.Context, orgID ids.OrgID, userID string, role store.Role) error {
+	return s.one(ctx, `UPDATE memberships SET role = ? WHERE org_id = ? AND user_id = ?`, role, orgID, userID)
+}
+
 func (s *Store) DeleteMembership(ctx context.Context, orgID ids.OrgID, userID string) error {
 	// Joining again must not bring back the applications allowed before.
 	if _, err := s.exec(ctx, `UPDATE oauth_grants SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL`, micros(time.Now()), orgID, userID); err != nil {
@@ -473,6 +477,10 @@ func (s *Store) RevokePendingInvitations(ctx context.Context, orgID ids.OrgID, e
 	n, _ := res.RowsAffected()
 
 	return int(n), nil
+}
+
+func (s *Store) GetPendingInvitation(ctx context.Context, hash string, now time.Time) (store.Invitation, error) {
+	return scanInvitation(s.queryRow(ctx, `SELECT `+invCols+` FROM invitations WHERE hash = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?`, hash, micros(now)))
 }
 
 func (s *Store) ConsumeInvitation(ctx context.Context, hash string, now time.Time) (store.Invitation, error) {

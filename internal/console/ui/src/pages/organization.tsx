@@ -7,9 +7,10 @@ import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
 import { useConfirm } from "../components/dialog";
 import { Badge, LoadError, Loading, Meter, PageHead, Table, Tabs, useHashTab, useTitle } from "../components/ui";
-import { fmt, human, shortIds } from "../lib/format";
+import { ago, fmt, human, shortIds } from "../lib/format";
 import { activityText } from "../lib/activity";
 import { useAction } from "../lib/hooks";
+import { aRole, isRaise, ROLE_HELP, rolesFor } from "../lib/roles";
 import { orgPath } from "../routes";
 import { useChecked } from "./settings";
 
@@ -160,55 +161,95 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
   const me = useMe();
   const run = useAction();
   const ask = useConfirm();
+  const navigate = useNavigate();
+  const { leaveOrg } = useSession();
   const members = useQuery({ queryKey: ["members", o.id], queryFn: () => api<List<Member>>("GET", `/orgs/${o.id}/members?page_size=100`) });
   const pending = useQuery({ queryKey: ["invitations", o.id], enabled: canAdmin, queryFn: () => api<List<Invitation>>("GET", `/orgs/${o.id}/invitations?page_size=100`) });
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
 
   if (members.isError) return <LoadError error={members.error} />;
-  const roles = me.role === "owner" ? ["member", "admin", "owner"] : ["member", "admin"];
+  const roles = rolesFor(me.role);
+  const list = members.data?.items ?? [];
+  const owners = list.filter((x) => x.role === "owner").length;
+  const full = o.usage.members >= o.limits.max_members;
+  const invite = (to: string, as: string) => run(() => api("POST", `/orgs/${o.id}/invitations`, { email: to, role: as }), `Invitation sent to ${to}. It is open for 7 days.`);
+
+  const change = async (x: Member, to: string) => {
+    const self = x.user_id === me.user.id;
+
+    if (!(await ask(self ? `Become ${aRole(to)}?` : `Make ${x.email} ${aRole(to)}?`, ROLE_HELP[to] + (self ? " You cannot take this back yourself." : ""), "Change role"))) return;
+    await run(() => api("PATCH", `/orgs/${o.id}/members/${x.user_id}`, { role: to }),
+      `${self ? "You are" : x.email + " is"} now ${aRole(to)}.${isRaise(x.role, to) ? " They sign in again to use it." : ""}`);
+  };
+  const leave = async () => {
+    if (!(await ask(`Leave ${o.name}?`, "You lose access to its databases, and your tokens for it stop working. To come back you need a new invitation.", "Leave"))) return;
+    await run(async () => {
+      const next = await leaveOrg(o.id, me.user.id);
+      navigate(next ? orgPath(next.id, "/databases") : "/login", { replace: true });
+    }, `You left ${o.name}.`);
+  };
   return (
     <>
       <h2>Members</h2>
       {canAdmin && (
         <div className="card">
+          {full
+            ? <p className="muted">All {o.limits.max_members} places of the plan are taken. Remove someone to invite another person.</p>
+            : list.length === 1 && <p className="muted">You are the only one here. Invite people to work on the same databases.</p>}
           <form className="row" onSubmit={async (ev) => {
             ev.preventDefault();
 
-            if (await run(() => api("POST", `/orgs/${o.id}/invitations`, { email, role }), `Invitation sent to ${email}.`)) setEmail("");
+            if (await invite(email.trim(), role)) setEmail("");
           }}>
             <label>Invite by email<input type="email" placeholder="teammate@example.com" required aria-label="email to invite" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
             <label>Role<select aria-label="role" value={role} onChange={(e) => setRole(e.target.value)}>{roles.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
-            <button className="primary" disabled={!me.user.email_verified} type="submit">Send invitation</button>
+            <button className="primary" disabled={!me.user.email_verified || full} type="submit">Send invitation</button>
           </form>
+          <p className="muted gap-top">{ROLE_HELP[role]}</p>
         </div>
       )}
       <div className="card">
-        <Table head={["Email", "Role", ""]}>
-          {(members.data?.items ?? []).map((x) => (
-            <tr key={x.user_id}>
-              <td>{x.email}</td><td><span className="badge">{x.role}</span></td>
-              <td className="actions">
-                {canAdmin && x.user_id !== me.user.id ? (
-                  <button className="danger" onClick={async () => {
-                    if (!(await ask(`Remove ${x.email}?`, "They lose access to this organization.", "Remove member"))) return;
-                    await run(() => api("DELETE", `/orgs/${o.id}/members/${x.user_id}`));
-                  }}>Remove</button>
-                ) : null}
-              </td>
-            </tr>
-          ))}
+        <Table head={["Email", "Role", "Joined", ""]}>
+          {list.map((x) => {
+            const self = x.user_id === me.user.id;
+            const last = x.role === "owner" && owners === 1;
+            return (
+              <tr key={x.user_id}>
+                <td>{x.email}{self && <span className="muted"> (you)</span>}</td>
+                <td>{roles.includes(x.role) && !last
+                  ? <select aria-label={"role of " + x.email} value={x.role} onChange={(e) => void change(x, e.target.value)}>{roles.map((r) => <option key={r} value={r}>{r}</option>)}</select>
+                  : <span className="badge" title={last ? "The only owner" : undefined}>{x.role}</span>}</td>
+                <td title={fmt(x.create_time)}>{ago(x.create_time)}</td>
+                <td className="actions">
+                  {self
+                    ? <button className="secondary" type="button" disabled={last} title={last ? "Make someone else an owner first" : undefined} onClick={() => void leave()}>Leave</button>
+                    : roles.includes(x.role) && <button className="danger" type="button" onClick={async () => {
+                      if (!(await ask(`Remove ${x.email}?`, "They lose access to this organization at once, and their tokens for it stop working. The databases stay.", "Remove member"))) return;
+                      await run(() => api("DELETE", `/orgs/${o.id}/members/${x.user_id}`), `${x.email} was removed.`);
+                    }}>Remove</button>}
+                </td>
+              </tr>
+            );
+          })}
         </Table>
+        <details className="gap-top">
+          <summary>What each role may do</summary>
+          <dl className="roles">{Object.entries(ROLE_HELP).map(([r, text]) => <div key={r}><dt><span className="badge">{r}</span></dt><dd>{text}</dd></div>)}</dl>
+        </details>
       </div>
       {pending.data && pending.data.items.length > 0 && (
         <div>
           <h2>Pending invitations</h2>
           <div className="card">
-            <Table head={["Email", "Role", "Expires", ""]}>
+            <Table head={["Email", "Role", "Open until", ""]}>
               {pending.data.items.map((i) => (
                 <tr key={i.id}>
                   <td>{i.email}</td><td><span className="badge">{i.role}</span></td><td>{fmt(i.expire_time)}</td>
-                  <td className="actions"><button className="danger" onClick={() => void run(() => api("DELETE", `/orgs/${o.id}/invitations/${i.id}`), "Invitation revoked.")}>Revoke</button></td>
+                  <td className="actions">
+                    {roles.includes(i.role) && <button className="secondary" type="button" disabled={full} onClick={() => void invite(i.email, i.role)}>Send again</button>}
+                    <button className="danger" type="button" onClick={() => void run(() => api("DELETE", `/orgs/${o.id}/invitations/${i.id}`), "Invitation withdrawn.")}>Withdraw</button>
+                  </td>
                 </tr>
               ))}
             </Table>
@@ -220,28 +261,38 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
 }
 
 export function YourOrganizations({ current }: { current: string }) {
+  const me = useMe();
   const run = useAction();
   const { switchOrg } = useSession();
   const navigate = useNavigate();
   const mine = useQuery({ queryKey: ["orgs"], queryFn: () => api<List<OrgSummary>>("GET", "/orgs?page_size=100") });
+  const [name, setName] = useState("");
 
-  if (!mine.data || mine.data.items.length < 2) return null;
+  if (!mine.data) return null;
+  // The address follows at once, or it would move the console back.
+  const go = async (x: OrgSummary) => { await switchOrg(x); navigate(orgPath(x.id, "/settings/organization")); };
   return (
     <div>
       <h2>Your organizations</h2>
       <div className="card">
-        <Table head={["Organization", "Role", ""]}>
-          {mine.data.items.map((x) => (
-            <tr key={x.id}>
-              <td>{x.name}</td><td><span className="badge">{x.role}</span></td>
-              <td className="actions">{x.id === current ? <span className="badge active">current</span> : <button className="secondary" onClick={() => void run(async () => {
-                // The address follows at once, or it would move the console back.
-                await switchOrg(x);
-                navigate(orgPath(x.id, "/settings/organization"));
-              })}>Switch</button>}</td>
-            </tr>
-          ))}
-        </Table>
+        {mine.data.items.length > 1 && (
+          <Table head={["Organization", "Role", ""]}>
+            {mine.data.items.map((x) => (
+              <tr key={x.id}>
+                <td>{x.name}</td><td><span className="badge">{x.role}</span></td>
+                <td className="actions">{x.id === current ? <span className="badge active">current</span> : <button className="secondary" type="button" onClick={() => void run(() => go(x))}>Switch</button>}</td>
+              </tr>
+            ))}
+          </Table>
+        )}
+        <form className="row gap-top" onSubmit={(ev) => {
+          ev.preventDefault();
+          void run(async () => go(await api<OrgSummary>("POST", "/orgs", { name })), `Created ${name}. Invite the people who work on it.`);
+        }}>
+          <label>New organization<input required pattern="[a-z][a-z0-9\-]{1,61}[a-z0-9]" title="Lowercase letters, digits and hyphens" placeholder="acme-docs" autoComplete="off" aria-label="name of the new organization" value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <button className="secondary" type="submit" disabled={!me.user.email_verified}>Create</button>
+        </form>
+        <p className="muted gap-top">An organization has its own databases, members and limits. Use one for each team.</p>
       </div>
     </div>
   );

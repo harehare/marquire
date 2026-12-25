@@ -121,6 +121,16 @@ func TestMembersAndInvitations(t *testing.T) {
 	_, _, err = run(t, memberCmd, "rm")
 	wantErr(t, err, "usage: marquire member rm")
 
+	_, _, err = run(t, memberCmd, "role", "user@example.com", "member")
+	wantErr(t, err, "at least one owner")
+
+	if out, _, err := run(t, memberCmd, "role", "USER@example.com", "owner"); err != nil || !strings.Contains(out, "user@example.com is now owner") {
+		t.Fatalf("member role: %q %v", out, err)
+	}
+
+	_, _, err = run(t, memberCmd, "rm", "nobody@example.com")
+	wantErr(t, err, "is not a member")
+
 	_, _, err = run(t, inviteCmd)
 	wantErr(t, err, "usage: marquire invite")
 

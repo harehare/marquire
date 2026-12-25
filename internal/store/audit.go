@@ -31,6 +31,7 @@ const (
 	AuditOrgSuspend                 AuditAction = "org.suspend"
 	AuditOrgResume                  AuditAction = "org.resume"
 	AuditMemberRemove               AuditAction = "member.remove"
+	AuditMemberRole                 AuditAction = "member.role"
 	AuditInvitationCreate           AuditAction = "invitation.create"
 	AuditInvitationRevoke           AuditAction = "invitation.revoke"
 	AuditInvitationAccept           AuditAction = "invitation.accept"

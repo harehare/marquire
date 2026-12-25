@@ -46,6 +46,7 @@ var exampleBodies = map[string]map[string]any{
 	"/databases/{id}/backup-policy":   {"enabled": true, "interval_seconds": 86400, "retain": 7},
 	"/databases/{id}/review":          {"title": "Rewrite the setup guide"},
 	"/orgs/{id}/invitations":          {"email": "you@example.com", "role": "member"},
+	"/orgs/{id}/members/{user_id}":    {"role": "admin"},
 	"/orgs/{id}/ip-allowlist":         {"cidrs": []any{"203.0.113.0/24"}},
 	"/orgs/{id}/sso":                  {"issuer": "https://id.example.com", "client_id": "CLIENT_ID"},
 	"/me/delete":                      {"confirm_email": "you@example.com"},

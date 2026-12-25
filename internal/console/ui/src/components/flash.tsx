@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { describeError } from "../api/client";
 
@@ -11,6 +11,8 @@ interface FlashApi {
   clear: () => void;
 }
 
+const WITH_MOVE_MS = 500;
+
 const FlashContext = createContext<FlashApi | null>(null);
 
 // What an action led to ("Backup started.", an error). An error stays until it is dismissed, the
@@ -18,9 +20,11 @@ const FlashContext = createContext<FlashApi | null>(null);
 export function FlashProvider({ children }: { children: ReactNode }) {
   const [flash, setFlash] = useState<FlashMessage | null>(null);
   const { pathname } = useLocation();
-  useEffect(() => setFlash(null), [pathname]);
-  const say = useCallback((kind: FlashMessage["kind"], text: string) => setFlash({ kind, text }), []);
-  const fail = useCallback((e: unknown) => setFlash({ kind: "error", text: describeError(e) }), []);
+  // An action may say something and move the person at once: that message is for the next screen.
+  const saidAt = useRef(0);
+  useEffect(() => { if (Date.now() - saidAt.current > WITH_MOVE_MS) setFlash(null); }, [pathname]);
+  const say = useCallback((kind: FlashMessage["kind"], text: string) => { saidAt.current = Date.now(); setFlash({ kind, text }); }, []);
+  const fail = useCallback((e: unknown) => say("error", describeError(e)), [say]);
   const clear = useCallback(() => setFlash(null), []);
   const value = useMemo(() => ({ flash, say, fail, clear }), [flash, say, fail, clear]);
   return <FlashContext value={value}>{children}</FlashContext>;

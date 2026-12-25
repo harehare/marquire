@@ -536,6 +536,16 @@ paths:
       responses:
         '204': {description: Revoked}
         default: {$ref: '#/components/responses/Problem'}
+  /invitations/preview:
+    post:
+      operationId: previewInvitation
+      tags: [orgs]
+      security: []
+      summary: What a mailed invitation is for, before signing in to accept it
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/InvitationAccept'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/InvitationPreview'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /invitations/accept:
     post:
       operationId: acceptInvitation
@@ -549,9 +559,24 @@ paths:
     parameters:
       - {$ref: '#/components/parameters/Id'}
       - {name: user_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    patch:
+      operationId: updateMember
+      summary: Change a member's role
+      description: |
+        It takes effect on the next request, for every token of the member. Only an owner makes an owner or changes
+        the role of one, and the organization keeps at least one owner. A token never gains scopes it was not made
+        with: after a promotion the member signs in again to use the new role.
+      tags: [orgs]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MemberPatch'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Member'}}}}
+        default: {$ref: '#/components/responses/Problem'}
     delete:
       operationId: removeMember
-      summary: Remove a member from the organization
+      summary: Remove a member from the organization, or leave it
+      description: |
+        Removing others needs `org:admin`, and an owner is removed by an owner only. Anyone who signed in may
+        leave by naming themselves. The last owner cannot go: make someone else an owner first.
       tags: [orgs]
       responses:
         '204': {description: Removed}
@@ -2056,6 +2081,20 @@ components:
       properties:
         email: {type: string, format: email, maxLength: 254}
         role: {$ref: '#/components/schemas/Role'}
+    MemberPatch:
+      type: object
+      required: [role]
+      properties:
+        role: {$ref: '#/components/schemas/Role'}
+    InvitationPreview:
+      type: object
+      required: [org_name, email, role, expire_time]
+      properties:
+        org_name: {type: string}
+        email: {type: string, description: The address it was sent to}
+        role: {$ref: '#/components/schemas/Role'}
+        invited_by: {type: string, description: The address of who sent it}
+        expire_time: {type: string, format: date-time}
     InvitationAccept:
       type: object
       required: [token]

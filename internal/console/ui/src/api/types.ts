@@ -78,7 +78,8 @@ export type Scope = (typeof Scope)[keyof typeof Scope];
 export const MEMBER_SCOPES: Scope[] = [Scope.DbRead, Scope.DbWrite];
 export const ALL_SCOPES: Scope[] = [Scope.DbRead, Scope.DbWrite, Scope.DbAdmin, Scope.OrgAdmin];
 export interface ApiToken { id: string; name: string; prefix: string; scopes: Scope[]; database_ids?: string[]; allowed_cidrs?: string[]; last_used_time?: string }
-export interface Member { user_id: string; email: string; role: string }
+export interface Member { user_id: string; email: string; role: string; create_time: string }
+export interface InvitationPreview { org_name: string; email: string; role: string; invited_by?: string; expire_time: string }
 export interface Invitation { id: string; email: string; role: string; expire_time: string }
 export interface Webhook { id: string; url: string; events: string[]; enabled: boolean }
 export interface Delivery { create_time: string; event_type: string; state: string; attempts: number; last_status?: number; last_error?: string }

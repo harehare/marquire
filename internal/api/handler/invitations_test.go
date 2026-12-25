@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/api/handler"
 )
 
 func TestInvitationFlow(t *testing.T) {
@@ -278,4 +279,32 @@ func TestAuditLogIsForTheOrganizationsAdmins(t *testing.T) {
 	e.do("POST", "/login", "", map[string]any{"email": member.Email, "password": testPassword, "org_id": owner.OrgID}).decode(t, &mres)
 	problem(t, e.do("GET", string(base), mres.Token.Secret, nil), 403, "forbidden")
 	problem(t, e.do("GET", string(base), rival.Token, nil), 404, "not-found")
+}
+
+func TestTheInvitationMailLinksToTheConsole(t *testing.T) {
+	e := newEnv(t, func(c *handler.Config) { c.PublicURL = "https://marquire.example.com/" })
+	owner := e.verifiedUser("owner@example.com")
+	e.do("POST", "/orgs/"+string(owner.OrgID)+"/invitations", owner.Token, map[string]any{"email": "new@example.com", "role": "admin"})
+
+	token := inviteToken(e, "new@example.com")
+	if m, _ := e.mail.Last("new@example.com"); !strings.Contains(m.Body, "https://marquire.example.com/invite#"+token+"\n") {
+		t.Fatalf("mail: %s", m.Body)
+	}
+
+	// Anyone holding the token sees what it is for, and looking does not use it.
+	for range 2 {
+		var p gen.InvitationPreview
+		e.do("POST", "/invitations/preview", "", map[string]string{"token": token}).decode(t, &p)
+
+		if p.Email != "new@example.com" || p.Role != "admin" || p.OrgName == "" || p.InvitedBy == nil || *p.InvitedBy != "owner@example.com" {
+			t.Fatalf("%+v", p)
+		}
+	}
+	problem(t, e.do("POST", "/invitations/preview", "", map[string]string{"token": "nope"}), 400, "invalid-token")
+
+	invitee := e.verifiedUser("new@example.com")
+	if r := e.do("POST", "/invitations/accept", invitee.Token, map[string]string{"token": token}); r.Status != 200 {
+		t.Fatalf("accept: %d %s", r.Status, r.Body)
+	}
+	problem(t, e.do("POST", "/invitations/preview", "", map[string]string{"token": token}), 400, "invalid-token")
 }

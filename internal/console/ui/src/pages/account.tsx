@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import { api } from "../api/client";
-import type { Grant, Identity, List, Notifications, OrgSummary, Session } from "../api/types";
+import type { Grant, Identity, List, Notifications, Session } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { useConfirm } from "../components/dialog";
 import { useFlash } from "../components/flash";
@@ -29,23 +30,14 @@ function PasswordCard() {
   );
 }
 
-// An invitation mail holds a token. Accepting it needs a confirmed address, the one invited.
 function JoinCard() {
-  const me = useMe();
-  const run = useAction();
-  const { switchOrg } = useSession();
+  const navigate = useNavigate();
   const [token, setToken] = useState("");
   return (
     <div className="card">
-      <form className="row" onSubmit={(ev) => {
-        ev.preventDefault();
-        void run(async () => {
-          const o = await api<OrgSummary>("POST", "/invitations/accept", { token: token.trim() });
-          await switchOrg(o);
-        });
-      }}>
+      <form className="row" onSubmit={(ev) => { ev.preventDefault(); navigate("/invite#" + encodeURIComponent(token.trim())); }}>
         <label>Invitation token<input required autoComplete="off" spellCheck={false} aria-label="invitation token" value={token} onChange={(e) => setToken(e.target.value)} /></label>
-        <button className="primary" disabled={!me.user.email_verified} type="submit">Join</button>
+        <button className="primary" type="submit">Continue</button>
       </form>
     </div>
   );

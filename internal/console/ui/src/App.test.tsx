@@ -695,4 +695,73 @@ describe("console", () => {
       expect(JSON.parse(String(patch?.[1].body))).toEqual({ limit_overrides: { max_databases: 7, db_memory_bytes: 536870912 } });
     });
   });
+
+  describe("invitations and members", () => {
+    const invited = { org_name: "globex", email: "a@example.com", role: "member", invited_by: "boss@example.com", expire_time: "2027-01-01T00:00:00Z" };
+
+    it("carries an invitation through signing in", async () => {
+      const calls = mockApi({
+        "POST /v1/invitations/preview": invited,
+        "POST /v1/login": { token: { secret: "s1", token: { id: "t1" } } },
+        "POST /v1/invitations/accept": { id: "o2", name: "globex", role: "member" },
+        "POST /v1/tokens": { secret: "s2", token: { id: "t2" } },
+      });
+      mount("/invite#tok");
+      expect(await screen.findByText(/You are invited to/)).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByLabelText("Email")).toHaveValue("a@example.com"));
+      // Going to the other form and back does not lose it.
+      await userEvent.click(screen.getByRole("button", { name: "Sign up" }));
+      await userEvent.click(screen.getAllByRole("button", { name: "Log in" })[0]);
+      await userEvent.type(screen.getByLabelText("Password"), "a long enough pass");
+      await userEvent.click(screen.getAllByRole("button", { name: "Log in" }).at(-1)!);
+      await userEvent.click(await screen.findByRole("button", { name: "Join globex" }));
+      await waitFor(() => expect(sessionStorage.getItem("marquire.token")).toBe("s2"));
+      expect(calls).toContain("POST /v1/invitations/accept");
+      expect(await screen.findByText("You joined globex.")).toBeInTheDocument();
+      expect(sessionStorage.getItem("marquire.return")).toBeNull();
+    });
+
+    it("does not offer to join as somebody else", async () => {
+      mockApi({ "POST /v1/invitations/preview": { ...invited, email: "b@example.com" } });
+      sessionStorage.setItem("marquire.token", "s3");
+      mount("/invite#tok");
+      expect(await screen.findByText(/was sent to b@example.com/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Join globex" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Use another account" }));
+      await waitFor(() => expect(screen.getByLabelText("Email")).toHaveValue("b@example.com"));
+    });
+
+    const org = { ...me.org, usage: { ...me.org.usage, members: 2 } };
+    const two = { items: [{ user_id: "u1", email: "a@example.com", role: "owner", create_time: "2026-01-01T00:00:00Z" }, { user_id: "u2", email: "b@example.com", role: "member", create_time: "2026-01-01T00:00:00Z" }] };
+
+    it("changes a role after asking, and keeps the only owner", async () => {
+      const calls = mockApi({ "GET /v1/orgs/o1": org, "GET /v1/orgs/o1/members": two, "PATCH /v1/orgs/o1/members/u2": { ...two.items[1], role: "admin" } });
+      sessionStorage.setItem("marquire.token", "s3");
+      mount("/orgs/o1/settings/organization");
+      const role = await screen.findByLabelText("role of b@example.com");
+      expect(screen.queryByLabelText("role of a@example.com")).toBeNull();
+      expect(screen.getByRole("button", { name: "Leave" })).toBeDisabled();
+      await userEvent.selectOptions(role, "admin");
+      expect(calls).not.toContain("PATCH /v1/orgs/o1/members/u2");
+      await userEvent.click(await screen.findByRole("button", { name: "Change role" }));
+      expect(await screen.findByText(/b@example.com is now an admin/)).toBeInTheDocument();
+      expect(calls).toContain("PATCH /v1/orgs/o1/members/u2");
+    });
+
+    it("lets a member leave, and moves to another organization", async () => {
+      const mine = { ...me, role: "member" };
+      const list = { items: [{ ...two.items[0], role: "member" }, { ...two.items[1], role: "owner" }] };
+      const calls = mockApi({
+        "GET /v1/me": mine, "GET /v1/orgs/o1": org, "GET /v1/orgs/o1/members": list, "DELETE /v1/orgs/o1/members/u1": {},
+        "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "member" }, { id: "o2", name: "home", role: "owner" }] }, "POST /v1/tokens": { secret: "s9", token: { id: "t9" } },
+      });
+      sessionStorage.setItem("marquire.token", "s3");
+      mount("/orgs/o1/settings/organization");
+      await userEvent.click(await screen.findByRole("button", { name: "Leave" }));
+      expect(screen.queryByLabelText("email to invite")).toBeNull();
+      await userEvent.click((await screen.findAllByRole("button", { name: "Leave" })).at(-1)!);
+      await waitFor(() => expect(sessionStorage.getItem("marquire.token")).toBe("s9"));
+      expect(calls.indexOf("POST /v1/tokens")).toBeLessThan(calls.indexOf("DELETE /v1/orgs/o1/members/u1"));
+    });
+  });
 });

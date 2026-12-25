@@ -27,6 +27,9 @@ export const LEGACY: Record<string, string> = {
   "/settings": "/settings/account",
 };
 
+// Screens nobody goes to by themselves: a mail or an application leads there.
+const ASIDE: Record<string, string> = { "/invite": "Invitation", "/authorize": "Allow access" };
+
 export const orgPath = (orgId: string, path: string) => `/orgs/${orgId}${path}`;
 export const routePath = (r: Route, orgId: string) => (r.org ? orgPath(orgId, r.path) : r.path);
 export const databasePath = (orgId: string, id: string) => orgPath(orgId, "/databases/" + id);
@@ -39,6 +42,7 @@ export function locate(pathname: string): { view: string | null; detail: string 
   if (seg[0] === "orgs") seg.splice(0, 2);
 
   if (seg[0] === "databases" && seg.length === 2) return { view: "databases", detail: seg[1], title: "Databases" };
-  const r = ROUTES.find((x) => x.path === "/" + seg.join("/"));
-  return r ? { view: r.view, detail: null, title: r.label } : { view: null, detail: null, title: "Not found" };
+  const path = "/" + seg.join("/");
+  const r = ROUTES.find((x) => x.path === path);
+  return r ? { view: r.view, detail: null, title: r.label } : { view: null, detail: null, title: ASIDE[path] ?? "Not found" };
 }

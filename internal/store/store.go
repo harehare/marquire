@@ -808,6 +808,8 @@ type Store interface {
 	CreateMembership(ctx context.Context, m Membership) error
 	GetMembership(ctx context.Context, orgID ids.OrgID, userID string) (Membership, error)
 	ListMembers(ctx context.Context, orgID ids.OrgID, p Page) ([]Member, *Cursor, error)
+	// SetMemberRole changes the role of a member; ErrNotFound if they are not one.
+	SetMemberRole(ctx context.Context, orgID ids.OrgID, userID string, role Role) error
 	DeleteMembership(ctx context.Context, orgID ids.OrgID, userID string) error
 	CountOwners(ctx context.Context, orgID ids.OrgID) (int, error)
 
@@ -819,6 +821,8 @@ type Store interface {
 	RevokeInvitation(ctx context.Context, orgID ids.OrgID, id string, at time.Time) error
 	// RevokePendingInvitations revokes any pending invitation of the address, and reports how many.
 	RevokePendingInvitations(ctx context.Context, orgID ids.OrgID, email string, at time.Time) (int, error)
+	// GetPendingInvitation returns the invitation without using it; ErrNotFound as ConsumeInvitation.
+	GetPendingInvitation(ctx context.Context, hash string, now time.Time) (Invitation, error)
 	// ConsumeInvitation marks a pending invitation accepted and returns it; ErrNotFound if the secret is unknown, used, revoked or expired.
 	ConsumeInvitation(ctx context.Context, hash string, now time.Time) (Invitation, error)
 	CountMembers(ctx context.Context, orgID ids.OrgID) (int, error)

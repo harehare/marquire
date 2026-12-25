@@ -52,6 +52,15 @@ func (c *Client) ListMembers(ctx context.Context, orgID string) ([]Member, error
 	return page.Items, err
 }
 
+// SetMemberRole changes a member's role: member, admin or owner.
+func (c *Client) SetMemberRole(ctx context.Context, orgID, userID, role string) (Member, error) {
+	var m Member
+	_, err := c.do(ctx, "PATCH", "/v1/orgs/"+orgID+"/members/"+userID, map[string]string{"role": role}, nil, &m)
+
+	return m, err
+}
+
+// RemoveMember removes a member. Someone signed in leaves by naming themselves.
 func (c *Client) RemoveMember(ctx context.Context, orgID, userID string) error {
 	_, err := c.do(ctx, "DELETE", "/v1/orgs/"+orgID+"/members/"+userID, nil, nil, nil)
 	return err

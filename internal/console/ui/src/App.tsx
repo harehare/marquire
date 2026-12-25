@@ -12,30 +12,28 @@ import { AuthorizePage } from "./pages/authorize";
 import { AdminPage } from "./pages/admin";
 import { DatabasePage } from "./pages/database";
 import { DatabasesPage } from "./pages/databases";
+import { InvitePage } from "./pages/invite";
 import { MfaGate } from "./pages/mfa-gate";
 import { OrganizationPage } from "./pages/organization";
 import { SettingsLayout, TokensPage } from "./pages/settings";
 import { StatusPage } from "./pages/status";
 import { UsagePage } from "./pages/usage";
+import { returnTo } from "./lib/return-to";
 import { LEGACY, ORG_PATHS, orgPath } from "./routes";
-
-const RETURN_TO = "marquire.return";
 
 // Signed-out visitors get the log-in screen at whatever address they asked for; once signed in,
 // the screen they asked for appears.
 function RequireAuth() {
   const { token, ssoCode, signOut } = useSession();
   const me = useQuery({ ...meQuery, enabled: token !== null });
-  const { pathname, search } = useLocation();
+  const { pathname, search, hash } = useLocation();
   // Once shown, the gate stays until the person leaves it: recovery codes appear on it.
   const needsMfa = !!me.data?.mfa_required && !me.data.mfa_enabled;
   const [gated, setGated] = useState(false);
   useEffect(() => { if (needsMfa) setGated(true); }, [needsMfa]);
   useEffect(() => { setGated(false); }, [token]);
 
-  // Signing in with a provider leaves the page and comes back to /login, so a request from an
-  // application is remembered for when the person is in.
-  if (!token && pathname === "/authorize") sessionStorage.setItem(RETURN_TO, pathname + search);
+  if (!token) returnTo.remember(pathname + search + hash);
 
   // A token the service no longer knows is forgotten.
   useEffect(() => { if (me.isError) signOut(); }, [me.isError, signOut]);
@@ -45,11 +43,11 @@ function RequireAuth() {
   if (!me.data) return <Loading />;
 
   if (needsMfa || gated) return <MfaGate onDone={() => setGated(false)} />;
-  const back = sessionStorage.getItem(RETURN_TO);
+  const back = returnTo.get();
 
-  if (back && pathname !== "/authorize") return <Navigate to={back} replace />;
+  if (back && !returnTo.isAt(back, pathname)) return <Navigate to={back} replace />;
 
-  if (back) sessionStorage.removeItem(RETURN_TO);
+  if (back) returnTo.clear();
   return <Outlet />;
 }
 
@@ -117,6 +115,7 @@ export function App() {
           </Route>
           {ORG_PATHS.map((p) => <Route key={p} path={p.slice(1)} element={<ToCurrentOrg path={p} />} />)}
           <Route path="authorize" element={<AuthorizePage />} />
+          <Route path="invite" element={<InvitePage />} />
           <Route path="settings" element={<SettingsLayout />}>
             <Route index element={<Navigate to="/settings/account" replace />} />
             <Route path="account" element={<AccountPage />} />
