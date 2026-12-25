@@ -63,6 +63,9 @@ export interface Usage {
 
 export interface AuditEvent { time: string; action: string; actor: string; target: string; detail?: string }
 
+export interface Alert { kind: "backup.failed" | "backup.skipped" | "database.down" | "storage.near" | "storage.full"; database_id?: string; title: string; detail: string; open_time: string }
+export interface Notifications { usage: boolean; backups: boolean; databases: boolean }
+
 export interface Backup { id: string; state: string; create_time: string; bytes?: number | null }
 export interface BackupPolicy { enabled: boolean; interval_seconds: number; retain: number; update_time?: string }
 export interface MaintenanceWindow { days: string[]; start: string; duration_minutes: number; auto_compact?: boolean }

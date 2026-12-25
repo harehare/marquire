@@ -230,6 +230,32 @@ paths:
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Me'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /me/notifications:
+    get:
+      operationId: getNotifications
+      tags: [identity]
+      summary: What the caller is mailed about, in the organizations they own or administer
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Notifications'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setNotifications
+      tags: [identity]
+      summary: Choose what the caller is mailed about
+      description: Needs a session (not an API token). Mail about the account itself, such as a new sign-in, is always sent.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Notifications'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Notifications'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /alerts:
+    get:
+      operationId: listAlerts
+      tags: [orgs]
+      summary: The problems the organization has now, the latest first
+      description: Needs `db:read`. A token limited to some databases sees only theirs.
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AlertList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /me/delete:
     post:
       operationId: deleteAccount
@@ -1913,7 +1939,7 @@ components:
         next_page_token: {type: string}
     WebhookEvent:
       type: string
-      enum: ['*', operation.succeeded, operation.failed, member.joined, review.requested, review.approved, webhook.test]
+      enum: ['*', operation.succeeded, operation.failed, member.joined, review.requested, review.approved, alert.opened, alert.resolved, webhook.test]
     Webhook:
       type: object
       required: [id, org_id, url, description, events, enabled, create_time]
@@ -2141,6 +2167,30 @@ components:
         author: {type: string, description: 'An email address. Absent once the author has left the organization'}
         create_time: {type: string, format: date-time}
         update_time: {type: string, format: date-time}
+    Notifications:
+      type: object
+      required: [usage, backups, databases]
+      properties:
+        usage: {type: boolean, description: 'Queries or storage near or at the limit of the plan'}
+        backups: {type: boolean, description: 'A backup that failed or was skipped, and the next good one'}
+        databases: {type: boolean, description: 'A database that cannot start, and the end of a compaction or a detach'}
+    AlertKind:
+      type: string
+      enum: [backup.failed, backup.skipped, database.down, storage.near, storage.full]
+    Alert:
+      type: object
+      required: [kind, title, detail, open_time]
+      properties:
+        kind: {$ref: '#/components/schemas/AlertKind'}
+        database_id: {type: string, description: 'Absent when it is about the whole organization'}
+        title: {type: string}
+        detail: {type: string, description: 'What is known, and what to do about it'}
+        open_time: {type: string, format: date-time}
+    AlertList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Alert'}}
     SavedQueryList:
       type: object
       required: [items]

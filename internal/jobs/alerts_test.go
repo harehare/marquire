@@ -1,0 +1,150 @@
+package jobs_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/jobs"
+	"github.com/harehare/marquire/internal/mail"
+	"github.com/harehare/marquire/internal/provision"
+	"github.com/harehare/marquire/internal/store"
+)
+
+// alerts returns a function that runs the job twice and returns the subjects mailed since the last call.
+func (e *env) alerts() func() string {
+	u := store.User{ID: ids.New(), Email: "owner@example.com", PasswordHash: "h", CreatedAt: e.clk.Now()}
+	must(e.t, e.st.CreateUser(ctx, u))
+	must(e.t, e.st.CreateMembership(ctx, store.Membership{OrgID: e.org.ID, UserID: u.ID, Role: store.RoleOwner, CreatedAt: e.clk.Now()}))
+	rec := &mail.Recorder{}
+	a := &jobs.Alerts{Store: e.st, Mailer: rec, Log: e.log, Now: e.clk.Now}
+	usage := &jobs.UsageAlerter{Store: e.st, Mailer: rec, Log: e.log, Now: e.clk.Now}
+	seen := 0
+
+	return func() string {
+		e.t.Helper()
+
+		for range 2 {
+			must(e.t, usage.RunOnce(ctx))
+			must(e.t, a.RunOnce(ctx))
+		}
+		var out []string
+
+		for _, m := range rec.Messages()[seen:] {
+			out = append(out, strings.TrimPrefix(m.Subject, "Marquire: "))
+		}
+		seen = len(rec.Messages())
+
+		return strings.Join(out, "; ")
+	}
+}
+
+func wantMail(t *testing.T, got, want string) {
+	t.Helper()
+
+	if got != want {
+		t.Fatalf("mailed %q, want %q", got, want)
+	}
+}
+
+func TestAFailingBackupIsMailedOnceAndOnceWhenItWorksAgain(t *testing.T) {
+	e := newEnv(t)
+	d := e.activeDB("docs")
+	e.policy(d, time.Hour, 3)
+	mailed, s, w := e.alerts(), e.scheduler(), e.worker("w")
+
+	for i := range 3 {
+		e.prov.Inject("Backup", provision.ErrPermanent)
+		must(t, s.RunOnce(ctx))
+		e.drain(w)
+		wantMail(t, mailed(), map[bool]string{true: "The last backup of docs failed"}[i == 0])
+		e.clk.Add(time.Hour)
+	}
+	must(t, s.RunOnce(ctx))
+	e.drain(w)
+	wantMail(t, mailed(), "docs is backed up again")
+}
+
+func TestASkippedBackupIsMailed(t *testing.T) {
+	e := newEnv(t) // free plan: 5 backups per database
+	d := e.activeDB("docs")
+	e.policy(d, time.Hour, 1)
+
+	for range 5 {
+		must(t, e.st.CreateBackup(ctx, store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: d.ID, Kind: "manual", State: "available", CreatedAt: e.clk.Now()}))
+	}
+	mailed, s := e.alerts(), e.scheduler()
+	must(t, s.RunOnce(ctx))
+	must(t, s.RunOnce(ctx))
+	wantMail(t, mailed(), "docs is no longer backed up on its schedule")
+
+	must(t, e.st.DeleteBackup(ctx, e.org.ID, e.backups(d)[0].ID))
+	must(t, s.RunOnce(ctx))
+	wantMail(t, mailed(), "docs is backed up on its schedule again")
+
+	// Turning the schedule off ends it without a word.
+	must(t, e.st.CreateBackup(ctx, store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: d.ID, Kind: "manual", State: "available", CreatedAt: e.clk.Now()}))
+	e.drain(e.worker("w"))
+	e.clk.Add(time.Hour)
+	e.policy(d, time.Hour, 3)
+	must(t, s.RunOnce(ctx))
+	wantMail(t, mailed(), "docs is no longer backed up on its schedule")
+	must(t, e.st.SetBackupPolicy(ctx, store.BackupPolicy{DatabaseID: d.ID, OrgID: e.org.ID, IntervalSeconds: 3600, Retain: 3, UpdatedAt: e.clk.Now()}))
+	wantMail(t, mailed(), "")
+
+	if all, _ := e.st.ListAllAlerts(ctx); len(all) != 0 {
+		t.Fatalf("%+v", all)
+	}
+}
+
+func TestADatabaseThatCannotStartIsMailed(t *testing.T) {
+	e := newEnv(t)
+	d := e.activeDB("docs")
+	must(t, e.st.PutInstance(ctx, store.Instance{DatabaseID: d.ID, OrgID: e.org.ID, MqdbVersion: "0.5.0", Generation: 1, DataKey: "k", Run: "running", CreatedAt: e.clk.Now(), UpdatedAt: e.clk.Now()}))
+	must(t, e.st.ClaimInstance(ctx, d.ID, "a1"))
+	mailed := e.alerts()
+	phase := func(p store.InstancePhase) string {
+		t.Helper()
+		must(t, e.st.ReportInstance(ctx, d.ID, "a1", store.InstanceReport{Phase: p, ObservedGeneration: 1}, e.clk.Now()))
+
+		return mailed()
+	}
+	wantMail(t, phase(store.PhaseRunning), "")
+	wantMail(t, phase(store.PhaseFailed), "docs cannot start")
+	wantMail(t, phase(store.PhaseStarting), "") // trying again is not running
+	wantMail(t, phase(store.PhaseFailed), "")
+	wantMail(t, phase(store.PhaseRunning), "docs is running again")
+}
+
+func TestStorageRunningOutIsMailedWithoutRepeats(t *testing.T) {
+	e := newEnv(t) // free plan: 100 MB
+	d := e.activeDB("docs")
+	mailed := e.alerts()
+	var last string
+	use := func(mb int64) string {
+		t.Helper()
+
+		if last != "" {
+			must(t, e.st.DeleteBackup(ctx, e.org.ID, last))
+		}
+		b := store.Backup{ID: ids.New(), OrgID: e.org.ID, DatabaseID: d.ID, Kind: "manual", State: store.BackupPending, CreatedAt: e.clk.Now()}
+		must(t, e.st.CreateBackup(ctx, b))
+		must(t, e.st.SetBackupStatus(ctx, e.org.ID, b.ID, store.BackupAvailable, mb*1_000_000))
+		last = b.ID
+
+		return mailed()
+	}
+
+	for _, step := range []struct {
+		mb   int64
+		want string
+	}{
+		{70, ""}, {85, "acme has used over 80% of its storage"}, {79, ""}, {85, ""}, {100, "acme is out of storage"}, {97, ""}, {100, ""},
+		{90, "acme has room for more again"}, {60, ""}, {81, "acme has used over 80% of its storage"}, {60, ""}, {120, "acme is out of storage"}, {90, "acme has room for more again"},
+	} {
+		if got := use(step.mb); got != step.want {
+			t.Fatalf("at %d MB: mailed %q, want %q", step.mb, got, step.want)
+		}
+	}
+}

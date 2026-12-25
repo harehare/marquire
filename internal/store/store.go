@@ -1051,6 +1051,25 @@ type Store interface {
 	// ClaimUsageAlert records that the (org, month, threshold) warning is being sent. It returns
 	// true only the first time, so the warning is mailed once.
 	ClaimUsageAlert(ctx context.Context, orgID ids.OrgID, month string, threshold int, now time.Time) (bool, error)
+	// OpenAlert records a problem and returns true, or false if it was open already.
+	OpenAlert(ctx context.Context, a Alert) (bool, error)
+	// ResolveAlert ends an open problem, and returns whether there was one.
+	ResolveAlert(ctx context.Context, orgID ids.OrgID, kind AlertKind, dbID ids.DatabaseID, now time.Time) (bool, error)
+	// ListAlerts lists an organization's open problems, the latest first.
+	ListAlerts(ctx context.Context, orgID ids.OrgID) ([]Alert, error)
+	// ListAllAlerts lists every organization's, resolved ones included until they are deleted.
+	ListAllAlerts(ctx context.Context) ([]Alert, error)
+	// MarkAlertMailed claims the mail about an open problem: true for one caller only.
+	MarkAlertMailed(ctx context.Context, a Alert) (bool, error)
+	// DeleteAlert removes the row if it is still as it was read: true for one caller only.
+	DeleteAlert(ctx context.Context, a Alert) (bool, error)
+	// ListFailedInstances lists those that should run and could not be started.
+	ListFailedInstances(ctx context.Context) ([]Instance, error)
+	// ListNotified returns the addresses of the owners and admins who have not muted the topic.
+	ListNotified(ctx context.Context, orgID ids.OrgID, topic Topic) ([]string, error)
+	ListMutedTopics(ctx context.Context, userID string) ([]Topic, error)
+	// SetMutedTopics replaces what the user has muted. Call it inside a transaction.
+	SetMutedTopics(ctx context.Context, userID string, topics []Topic) error
 	// Overview counts users, organizations, databases, operations and the like.
 	Overview(ctx context.Context) (Overview, error)
 	// Health reads the signals of a status page; an instance is stale if its agent has not

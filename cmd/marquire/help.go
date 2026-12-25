@@ -125,7 +125,7 @@ func commandGroups() []commandGroup {
 			{name: "activity", about: "the audit log, newest first", flags: activityCmd},
 			{name: "webhook", about: "send events to an address of yours", subs: []command{
 				{name: "ls", about: "list the webhooks"},
-				{name: "create", args: "<https-url>", about: "add one; its secret is shown once", more: "  -events a,b  operation.succeeded, operation.failed, member.joined, review.requested, review.approved, or * (default)\n  -desc text   a note"},
+				{name: "create", args: "<https-url>", about: "add one; its secret is shown once", more: "  -events a,b  operation.succeeded, operation.failed, member.joined, review.requested, review.approved, alert.opened, alert.resolved, or * (default)\n  -desc text   a note"},
 				{name: "test", args: "<id>", about: "send a test event"}, {name: "log", args: "<id>", about: "show what was sent"},
 				{name: "pause", args: "<id>", about: "stop sending"}, {name: "resume", args: "<id>", about: "send again"}, {name: "rm", args: "<id>", about: "delete one"},
 			}},

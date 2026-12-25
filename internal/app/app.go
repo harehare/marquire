@@ -308,6 +308,7 @@ type App struct {
 	scheduler  *jobs.Scheduler
 	webhooks   *webhook.Worker
 	alerter    *jobs.UsageAlerter
+	alerts     *jobs.Alerts
 	exportDir  string
 	gateway    *gateway.Gateway
 	settings   Settings
@@ -406,6 +407,7 @@ func (a *App) RunJobs(ctx context.Context) {
 
 	if a.alerter != nil {
 		start("usage alerts", func(ctx context.Context) { a.alerter.Run(ctx, 10*time.Minute) })
+		start("alerts", func(ctx context.Context) { a.alerts.Run(ctx, time.Minute) })
 	}
 
 	if a.webhooks != nil {
@@ -830,6 +832,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 			a.scheduler.UpgradeTo = s.DefaultMqdbVersion
 		}
 		a.alerter = &jobs.UsageAlerter{Store: st, Mailer: mailer, Log: log.With("component", "usage-alerts"), Now: time.Now}
+		a.alerts = &jobs.Alerts{Store: st, Mailer: mailer, Log: log.With("component", "alerts"), Now: time.Now}
 	}
 
 	return a, nil

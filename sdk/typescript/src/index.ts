@@ -139,7 +139,7 @@ export interface SearchHit { path: string; section: string; block_type: string; 
 /** One entry of an organization's audit log. */
 export interface AuditEvent { seq: number; time: string; actor: string; action: string; target: string; detail: string }
 
-export type WebhookEventType = "*" | "operation.succeeded" | "operation.failed" | "member.joined" | "review.requested" | "review.approved" | "webhook.test";
+export type WebhookEventType = "*" | "operation.succeeded" | "operation.failed" | "member.joined" | "review.requested" | "review.approved" | "alert.opened" | "alert.resolved" | "webhook.test";
 /** An endpoint that receives events. */
 export interface Webhook {
   id: string; org_id: string; url: string; description: string; events: WebhookEventType[]; enabled: boolean; create_time: string;

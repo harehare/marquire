@@ -273,6 +273,26 @@ describe("console", () => {
     expect(screen.queryByText("Ready to use")).toBeNull();
   });
 
+  it("shows what is wrong with a database, and lets a person mute the mail", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const alert = { kind: "backup.failed", database_id: "d1", title: "The last backup of notes failed", detail: "It has no good backup.", open_time: "2026-12-24T00:00:00Z" };
+    const calls = mockApi({
+      "GET /v1/alerts": { items: [alert, { ...alert, kind: "storage.near", database_id: undefined, title: "acme has used over 80%" }] },
+      "GET /v1/sessions": { items: [] }, "GET /v1/grants": { items: [] }, "GET /v1/me/notifications": { usage: true, backups: true, databases: false }, "PUT /v1/me/notifications": {},
+    });
+    const view = mount("/databases");
+    expect(await screen.findByText("The last backup of notes failed.")).toBeInTheDocument();
+    expect(screen.queryByText(/acme has used over/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/orgs/o1/databases/d1#backups");
+    view.unmount();
+
+    mount("/settings/account");
+    expect(await screen.findByRole("checkbox", { name: /^Databases/ })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: /^Backups/ }));
+    await waitFor(() => expect(calls).toContain("PUT /v1/me/notifications"));
+    expect(vi.mocked(fetch).mock.calls.find((c) => c[1]?.method === "PUT")![1]!.body).toBe(JSON.stringify({ usage: true, backups: false, databases: false }));
+  });
+
   it("deletes a database from its settings, once confirmed", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };

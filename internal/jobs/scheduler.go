@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/harehare/marquire/internal/alert"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/maint"
 	"github.com/harehare/marquire/internal/plan"
@@ -182,7 +183,16 @@ func (s *Scheduler) apply(ctx context.Context, p store.BackupPolicy) error {
 			s.Log.WarnContext(ctx, "scheduler: no room for a scheduled backup; remove manual backups or lower the retention",
 				"database_id", p.DatabaseID, "tenant", p.OrgID, "limit", limit)
 
-			return nil
+			last, err := lastGoodBackup(ctx, tx, p.OrgID, p.DatabaseID)
+			if err != nil {
+				return err
+			}
+
+			return alert.Raise(ctx, tx, store.Alert{OrgID: p.OrgID, Kind: store.AlertBackupSkipped, DatabaseID: p.DatabaseID, Detail: last}, now)
+		}
+
+		if err := alert.Clear(ctx, tx, p.OrgID, store.AlertBackupSkipped, p.DatabaseID, now); err != nil {
+			return err
 		}
 
 		b := store.Backup{ID: ids.New(), OrgID: p.OrgID, DatabaseID: p.DatabaseID, Kind: store.BackupScheduled, State: store.BackupPending, CreatedAt: now}

@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { useDatabases } from "../../api/hooks";
 import type { Database, Usage } from "../../api/types";
 import { useMe } from "../../auth/session";
+import { AlertNotices } from "../../components/alerts";
 import { Badge, CopyButton, LoadError, Loading, Note, PageHead, Tabs, useHashTab, useTitle, BranchBadge } from "../../components/ui";
 import { fmt, human, isNew, num } from "../../lib/format";
 import { databasePath } from "../../routes";
@@ -68,6 +69,7 @@ function DatabaseView({ id }: { id: string }) {
           Changes here do not reach it{d.branch.shares_pages ? " until you merge" : ""}. It is deleted by itself on {fmt(d.branch.expire_time)}.
         </div>
       )}
+      <AlertNotices database={d.id} />
       <div className="card grid meta">
         <div><div className="muted">ID</div><div className="idline"><code>{d.id}</code><CopyButton text={d.id} /></div></div>
         <div title={mine?.measured_time ? "As of " + fmt(mine.measured_time) : "Read from the running database about once a minute"}>

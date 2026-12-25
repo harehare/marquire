@@ -38,11 +38,13 @@ const (
 	MemberJoined       = "member.joined"
 	ReviewRequested    = "review.requested"
 	ReviewApproved     = "review.approved"
+	AlertOpened        = "alert.opened"
+	AlertResolved      = "alert.resolved"
 	Test               = "webhook.test"
 )
 
 // Types are the events a webhook can subscribe to ("*" means all of them).
-var Types = []string{OperationSucceeded, OperationFailed, MemberJoined, ReviewRequested, ReviewApproved, Test}
+var Types = []string{OperationSucceeded, OperationFailed, MemberJoined, ReviewRequested, ReviewApproved, AlertOpened, AlertResolved, Test}
 
 // ValidEvents checks a subscription list and returns it without duplicates.
 func ValidEvents(events []string) ([]string, error) {

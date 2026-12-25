@@ -669,6 +669,10 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		cases[name] = fn
 	}
 
+	for name, fn := range alertCases() {
+		cases[name] = fn
+	}
+
 	for name, fn := range savedQueryCases() {
 		cases[name] = fn
 	}

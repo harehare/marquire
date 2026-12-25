@@ -331,6 +331,10 @@ func (w *Worker) finish(ctx context.Context, op store.Operation, state store.Ope
 			ev["error"] = cause
 		}
 
+		if err := backupAlert(ctx, tx, op, state, w.Now()); err != nil {
+			return err
+		}
+
 		return webhook.Emit(ctx, tx, op.OrgID, "operation."+string(state), map[string]any{"operation": ev}, w.Now())
 	})
 	if err == nil {

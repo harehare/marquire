@@ -94,6 +94,16 @@ An owner or admin who has multi-factor authentication can require it of every me
 
 People are mailed when their account is signed in to from an address it has not been used from, and when they connect an application.
 
+## Mail about problems
+
+An organization's owners and admins are mailed once when one of these begins, and once when it is over:
+
+- a backup failed, or a scheduled one was skipped because the database has as many as the plan allows
+- a database cannot start
+- storage passed 80% (only when it begins) or reached the limit
+
+They are also mailed when the month's queries reach 80% and 100%, and when a compaction or a detach ends. Each person chooses under **Account → Email notifications** whether to get mail about usage, backups and databases. The console shows the problems of databases at the top of the page until they are over.
+
 ## Single sign-on for an organization
 
 An owner or admin can connect the organization's own OpenID Connect provider (**Organization → Single sign-on**): give its issuer address, a client ID and a client secret, and register the redirect address shown there. The issuer must answer `/.well-known/openid-configuration`, and it is checked when you save. The service needs `--public-url` set, or nobody can be sent back to it.

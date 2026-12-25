@@ -375,6 +375,10 @@ func (s *Store) DeleteInstance(ctx context.Context, id ids.DatabaseID) error {
 		return err
 	}
 
+	if _, err := s.exec(ctx, `DELETE FROM alerts WHERE database_id = ?`, id); err != nil {
+		return err
+	}
+
 	if _, err := s.exec(ctx, `DELETE FROM saved_queries WHERE database_id = ?`, id); err != nil {
 		return err
 	}

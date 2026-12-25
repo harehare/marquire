@@ -6,6 +6,7 @@ import { MAX_LISTED, type Doc } from "../api/docs";
 import { useDatabases } from "../api/hooks";
 import type { AuditEvent, Database, List, Usage } from "../api/types";
 import { useMe } from "../auth/session";
+import { AlertNotices } from "../components/alerts";
 import { DayChart, LimitNotices, Sparkline } from "../components/charts";
 import { activityText } from "../lib/activity";
 import { useConfirm } from "../components/dialog";
@@ -178,6 +179,7 @@ export function DatabasesPage() {
       <PageHead title="Databases">{list.length ? <CreateForm /> : null}</PageHead>
       <PageSub>Each database holds Markdown documents that you can query with SQL.</PageSub>
       <LimitNotices org={me.org} />
+      <AlertNotices />
       {list.length ? (
         <div className="dash">
           <div className="card grid">

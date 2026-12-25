@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api/client";
-import type { Grant, Identity, List, OrgSummary, Session } from "../api/types";
+import type { Grant, Identity, List, Notifications, OrgSummary, Session } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { useConfirm } from "../components/dialog";
 import { useFlash } from "../components/flash";
@@ -47,6 +47,33 @@ function JoinCard() {
         <label>Invitation token<input required autoComplete="off" spellCheck={false} aria-label="invitation token" value={token} onChange={(e) => setToken(e.target.value)} /></label>
         <button className="primary" disabled={!me.user.email_verified} type="submit">Join</button>
       </form>
+    </div>
+  );
+}
+
+const TOPICS: [keyof Notifications, string, string][] = [
+  ["usage", "Usage", "Queries or storage near or at the limit of the plan"],
+  ["backups", "Backups", "A backup that failed or was skipped, and when backups work again"],
+  ["databases", "Databases", "A database that cannot start or runs again, and the end of a compaction or a detach"],
+];
+
+function NotificationsCard() {
+  const run = useAction();
+  const q = useQuery({ queryKey: ["notifications"], queryFn: () => api<Notifications>("GET", "/me/notifications") });
+
+  if (q.isError) return <LoadError error={q.error} />;
+
+  if (!q.data) return <Loading />;
+  const now = q.data;
+  return (
+    <div className="card">
+      <p className="muted">Sent to you for the organizations you own or administer. Mail about your account, such as a new sign-in, is always sent.</p>
+      {TOPICS.map(([k, label, what]) => (
+        <label className="check gap-top" key={k}>
+          <input type="checkbox" checked={now[k]} onChange={(e) => void run(() => api("PUT", "/me/notifications", { ...now, [k]: e.target.checked }), e.target.checked ? `You get mail about ${label.toLowerCase()}.` : `No more mail about ${label.toLowerCase()}.`)} />
+          <span>{label}<span className="muted"> · {what}</span></span>
+        </label>
+      ))}
     </div>
   );
 }
@@ -293,6 +320,8 @@ export function AccountPage() {
       <SessionsCard items={sessions.data.items} />
       <h2>Connected applications</h2>
       {grants.data ? <GrantsCard items={grants.data.items} /> : grants.isError ? <LoadError error={grants.error} /> : <Loading />}
+      <h2>Email notifications</h2>
+      <NotificationsCard />
       <h2>Join an organization</h2>
       <JoinCard />
       <h2>Multi-factor authentication</h2>
