@@ -132,6 +132,14 @@ test("import a folder of documents", { skip: mqdb ? false : "set MARQUIRE_MQDB_B
   assert.equal(res.skipped_count, 1);
   assert.equal(res.ignored, 1);
 
+  const q = await c.saveQuery(db.id, { name: "one", query: "SELECT path FROM documents WHERE path = $1" });
+  assert.equal(q.visibility, "private");
+  assert.match(JSON.stringify(await c.runSavedQuery(db.id, "one", ["guide/intro.md"])), /intro/);
+  assert.equal((await c.updateSavedQuery(db.id, q.id, { visibility: "organization" })).visibility, "organization");
+  assert.deepEqual((await c.savedQueries(db.id)).map((x) => [x.name, x.mine]), [["one", true]]);
+  await c.deleteSavedQuery(db.id, q.id);
+  await assert.rejects(c.runSavedQuery(db.id, "one"), (e: MarquireError) => e.status === 404);
+
   await assert.rejects(c.sql(db.id, "SELECT nope FROM documents"), /nope/); // the reason the database gives
   const rows = JSON.stringify(await c.sql(db.id, "SELECT path FROM documents ORDER BY path"));
   assert.ok(rows.includes("guide/intro.md") && rows.includes("日本語.md") && rows.includes(long), rows);

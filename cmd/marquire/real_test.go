@@ -3,7 +3,7 @@ package main
 import (
 	"archive/zip"
 	"fmt"
-	"net/http"
+	"github.com/harehare/marquire/client"
 	"os"
 	"path/filepath"
 	"slices"
@@ -655,19 +655,9 @@ func TestSavedQueriesRun(t *testing.T) {
 	id := mustDB(t, "create", "docs")
 	must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": "# A\n", "b.md": "# B\n"}))
 
-	post := func(body string) {
-		t.Helper()
-		req, _ := http.NewRequest("POST", os.Getenv("MARQUIRE_URL")+"/v1/databases/"+id+"/queries", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+s.c.Token)
-		req.Header.Set("Content-Type", "application/json")
-		res, err := http.DefaultClient.Do(req)
-
-		if err != nil || res.StatusCode != 201 {
-			t.Fatalf("%v %v", res, err)
-		}
-		_ = res.Body.Close()
+	if _, err := s.c.CreateSavedQuery(t.Context(), id, client.SavedQuerySpec{Name: "by path", Query: "SELECT path FROM documents WHERE path = $1"}); err != nil {
+		t.Fatal(err)
 	}
-	post(`{"name":"by path","query":"SELECT path FROM documents WHERE path = $1"}`)
 
 	if out := mustDB(t, "queries", "docs"); !strings.Contains(out, "by path") || !strings.Contains(out, "only you") {
 		t.Fatal(out)
@@ -682,4 +672,23 @@ func TestSavedQueriesRun(t *testing.T) {
 	wantErr(t, err, "usage:")
 	_, _, err = run(t, queryCmd, "docs", "SELECT nope FROM documents")
 	wantErr(t, err, "nope")
+
+	q, err := s.c.FindSavedQuery(t.Context(), id, "by path")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if q, err = s.c.UpdateSavedQuery(t.Context(), id, q.ID, client.SavedQuerySpec{Visibility: "organization"}); err != nil || q.Visibility != "organization" || q.Name != "by path" {
+		t.Fatalf("%+v %v", q, err)
+	}
+
+	if raw, err := s.c.RunSavedQuery(t.Context(), id, q.ID, "a.md"); err != nil || !strings.Contains(string(raw), "a.md") {
+		t.Fatalf("%s %v", raw, err)
+	}
+
+	if err := s.c.DeleteSavedQuery(t.Context(), id, q.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.c.RunSavedQuery(t.Context(), id, "by path")
+	wantErr(t, err, "no saved query")
 }

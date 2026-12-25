@@ -51,32 +51,22 @@ func author(q client.SavedQuery) string {
 	return q.Author
 }
 
-// findSaved is the query of that ID or name. The caller's own goes before someone else's.
+// findSaved is the saved query of that ID or name. One of someone else's is shown: it is their text,
+// and may have changed since it was last run.
 func findSaved(ctx context.Context, c *client.Client, d client.Database, idOrName string) (client.SavedQuery, error) {
-	all, err := c.ListSavedQueries(ctx, d.ID)
+	q, err := c.FindSavedQuery(ctx, d.ID, idOrName)
 	if err != nil {
-		return client.SavedQuery{}, err
-	}
-	var named []client.SavedQuery
-
-	for _, q := range all {
-		if q.ID == idOrName || (q.Name == idOrName && q.Mine) {
-			return q, nil
+		var p *client.Error
+		if errors.As(err, &p) && (p.Status == 404 || p.Status == 409) {
+			err = fmt.Errorf("%s\n  marquire db queries %s lists them", p.Detail, d.Name)
 		}
 
-		if q.Name == idOrName {
-			named = append(named, q)
-		}
+		return q, err
 	}
 
-	switch len(named) {
-	case 0:
-		return client.SavedQuery{}, fmt.Errorf("no saved query %q in %s\n  marquire db queries %s lists them", idOrName, d.Name, d.Name)
-	case 1:
-		// It is someone else's text, and it may have changed since it was last run.
-		fprintf(os.Stderr, "running %q, shared by %s: %s\n", named[0].Name, author(named[0]), strings.Join(strings.Fields(named[0].Query), " "))
-		return named[0], nil
+	if !q.Mine {
+		fprintf(os.Stderr, "running %q, shared by %s: %s\n", q.Name, author(q), strings.Join(strings.Fields(q.Query), " "))
 	}
 
-	return client.SavedQuery{}, fmt.Errorf("%d members share a query named %q: use its ID\n  marquire db queries %s lists them", len(named), idOrName, d.Name)
+	return q, nil
 }

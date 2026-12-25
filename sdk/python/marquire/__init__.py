@@ -305,6 +305,44 @@ class Marquire:
             body["params"] = list(params)
         return self._data("POST", f"/v1/databases/{db_id}/sql", body)
 
+    def saved_queries(self, db_id: str) -> list[dict]:
+        """The caller's saved queries for a database, and those shared with them:
+        [{"id", "name", "query", "visibility", "mine", "author", ...}]."""
+        return self._request("GET", f"/v1/databases/{db_id}/queries")[0]["items"]
+
+    def save_query(self, db_id: str, name: str, query: str, *, visibility: str = "private") -> dict:
+        """Saves a query under a name the caller has not used in this database. visibility "organization"
+        shares it with everyone who can read the database."""
+        return self._request("POST", f"/v1/databases/{db_id}/queries", {"name": name, "query": query, "visibility": visibility})[0]
+
+    def update_saved_query(self, db_id: str, query_id: str, *, name: str = "", query: str = "", visibility: str = "") -> dict:
+        """Changes a saved query of the caller's own. What is left out stays as it is."""
+        body = {k: v for k, v in (("name", name), ("query", query), ("visibility", visibility)) if v}
+        return self._request("PATCH", f"/v1/databases/{db_id}/queries/{query_id}", body)[0]
+
+    def delete_saved_query(self, db_id: str, query_id: str) -> None:
+        """Deletes a saved query: the caller's own or, for an administrator, a shared one."""
+        self._request("DELETE", f"/v1/databases/{db_id}/queries/{query_id}")
+
+    def find_saved_query(self, db_id: str, id_or_name: str) -> dict:
+        """The saved query with that ID or name. The caller's own goes before a shared one; several
+        shared by one name are an error."""
+        found = self.saved_queries(db_id)
+        for q in found:
+            if q["id"] == id_or_name or (q["mine"] and q["name"] == id_or_name):
+                return q
+        shared = [q for q in found if q["name"] == id_or_name]
+        if len(shared) > 1:
+            raise MarquireError(409, "Conflict", f"{len(shared)} members share a query named {id_or_name}: use its ID")
+        if not shared:
+            raise MarquireError(404, "Not Found", f"no saved query {id_or_name}")
+        return shared[0]
+
+    def run_saved_query(self, db_id: str, id_or_name: str, params: Optional[Iterable[Any]] = None) -> Any:
+        """Runs the saved query with that ID or name, as it is now. A shared one is its author's to
+        change: read it with find_saved_query first if that matters."""
+        return self.sql(db_id, self.find_saved_query(db_id, id_or_name)["query"], params)
+
     def transaction(self, db_id: str, statements: Iterable[Any]) -> Any:
         """Runs up to 50 statements that take effect together or not at all. Each is SQL text or
         {"query", "params"} and counts as a query for the monthly allowance (mq-db 0.5 or later)."""

@@ -151,6 +151,29 @@ class ClientTest(unittest.TestCase):
             self.c.sql("d", "SELECT 1")
         self.assertEqual((cm.exception.status, cm.exception.code), (403, "quota-exceeded"))
 
+    def test_saved_queries_are_found_and_run(self):
+        q = lambda i, name, mine: {"id": i, "name": name, "query": "SELECT " + i, "mine": mine}
+        Fake.script = {
+            ("GET", "/v1/databases/d/queries"): [(200, {"items": [q("1", "a", False), q("2", "a", True), q("3", "b", False), q("4", "b", False), q("5", "c", False)]}, {})],
+            ("POST", "/v1/databases/d/sql"): [(200, [], {})],
+        }
+        self.assertEqual([self.c.find_saved_query("d", x)["id"] for x in ("a", "1", "4", "c")], ["2", "1", "4", "5"])
+        for name, status in (("b", 409), ("nope", 404)):
+            with self.assertRaises(MarquireError) as cm:
+                self.c.run_saved_query("d", name)
+            self.assertEqual(cm.exception.status, status)
+        self.c.run_saved_query("d", "c", [1])
+        self.assertEqual(Fake.calls[-1][2], {"query": "SELECT 5", "params": [1]})
+
+    def test_saved_queries_are_made_and_changed(self):
+        Fake.script = {
+            ("POST", "/v1/databases/d/queries"): [(201, {"id": "1"}, {})],
+            ("PATCH", "/v1/databases/d/queries/1"): [(200, {"id": "1"}, {})],
+        }
+        self.c.save_query("d", "a", "SELECT 1")
+        self.c.update_saved_query("d", "1", visibility="organization")
+        self.assertEqual([c[2] for c in Fake.calls], [{"name": "a", "query": "SELECT 1", "visibility": "private"}, {"visibility": "organization"}])
+
     def test_the_reason_the_database_gives_is_kept(self):
         Fake.script = {("POST", "/v1/databases/d/sql"): [(400, {"error": "unknown column: nope"}, {})]}
         with self.assertRaises(MarquireError) as cm:

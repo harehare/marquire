@@ -76,6 +76,14 @@ export interface InsightOptions {
 }
 /** What was searched for in a database; `enabled` says whether it keeps that (config `search_log`). */
 export interface SearchReport { enabled: boolean; from: string; to: string; retention_days: number; items: { query: string; searches: number; empty: number }[] }
+/** Who sees a saved query: its author alone, or everyone in the organization who can read the database. */
+export type Visibility = "private" | "organization";
+export interface SavedQuery {
+  id: string; name: string; query: string; visibility: Visibility;
+  /** Whether the caller is the author. `author` is an address, absent once they have left. */
+  mine: boolean; author?: string;
+  create_time: string; update_time: string;
+}
 /** What a database used over one span. memory_bytes and cpu_cores are absent where the host cannot measure them. */
 export interface MetricPoint { time: string; memory_bytes?: number; cpu_cores?: number; store_bytes: number; documents: number }
 export interface Metrics {
@@ -602,6 +610,45 @@ export class Marquire {
   /** Runs SQL and returns the response body as is. A cold start (503) is retried. */
   sql<T = unknown>(dbId: string, query: string, params?: unknown[]): Promise<T> {
     return this.data<T>("POST", `/v1/databases/${dbId}/sql`, { query, ...(params ? { params } : {}) });
+  }
+
+  /** The caller's saved queries for a database, and those shared with them. */
+  async savedQueries(dbId: string): Promise<SavedQuery[]> {
+    return (await this.request<{ items: SavedQuery[] }>("GET", `/v1/databases/${dbId}/queries`)).data.items;
+  }
+
+  /** Saves a query under a name the caller has not used in this database. It is private unless said otherwise. */
+  async saveQuery(dbId: string, q: { name: string; query: string; visibility?: Visibility }): Promise<SavedQuery> {
+    return (await this.request<SavedQuery>("POST", `/v1/databases/${dbId}/queries`, q)).data;
+  }
+
+  /** Renames, rewrites, shares or stops sharing a saved query of the caller's own. */
+  async updateSavedQuery(dbId: string, id: string, patch: { name?: string; query?: string; visibility?: Visibility }): Promise<SavedQuery> {
+    return (await this.request<SavedQuery>("PATCH", `/v1/databases/${dbId}/queries/${id}`, patch)).data;
+  }
+
+  /** Deletes a saved query: the caller's own or, for an administrator, a shared one. */
+  async deleteSavedQuery(dbId: string, id: string): Promise<void> {
+    await this.request("DELETE", `/v1/databases/${dbId}/queries/${id}`);
+  }
+
+  /** The saved query with that ID or name. The caller's own goes before a shared one; several shared by one name are an error. */
+  async findSavedQuery(dbId: string, idOrName: string): Promise<SavedQuery> {
+    const all = await this.savedQueries(dbId);
+    const mine = all.find((q) => q.id === idOrName || (q.mine && q.name === idOrName));
+    if (mine) return mine;
+    const shared = all.filter((q) => q.name === idOrName);
+    if (shared.length > 1) throw new MarquireError(409, "Conflict", `${shared.length} members share a query named ${idOrName}: use its ID`);
+    if (!shared[0]) throw new MarquireError(404, "Not Found", `no saved query ${idOrName}`);
+    return shared[0];
+  }
+
+  /**
+   * Runs the saved query with that ID or name, as it is now. A shared one is its author's to change:
+   * read it with {@link findSavedQuery} first if that matters.
+   */
+  async runSavedQuery<T = unknown>(dbId: string, idOrName: string, params?: unknown[]): Promise<T> {
+    return this.sql<T>(dbId, (await this.findSavedQuery(dbId, idOrName)).query, params);
   }
 
   /**
