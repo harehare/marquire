@@ -2,8 +2,8 @@
 //
 //   make build && node scripts/demo/record.cjs
 //
-// Needs Google Chrome, ffmpeg, mq-db (on PATH, or MARQUIRE_MQDB_BIN) and the playwright package
-// (`npm i --no-save playwright` here, or point NODE_PATH at one). It starts its own service with a
+// Needs ffmpeg, mq-db (on PATH, or MARQUIRE_MQDB_BIN) and playwright with its own browser
+// (`npm i --no-save playwright && npx playwright install chromium` here, or point NODE_PATH at one). It starts its own service with a
 // throwaway data directory and account, and removes them afterwards.
 const { chromium } = require("playwright");
 const { spawn, execFileSync } = require("node:child_process");
@@ -66,7 +66,7 @@ async function tour(page) {
   await click(name);
   await name.pressSequentially("notes", { delay: 90 });
   await click(page.getByRole("button", { name: "Create database" }));
-  await page.locator(".tile .badge.active").waitFor({ timeout: 20000 });
+  await page.locator(".tile .badge.active, .tile [class*=serving-]").first().waitFor({ timeout: 20000 });
   await wait(1200);
   await click(page.locator(".tile-name"));
   await wait(1500);
@@ -74,19 +74,40 @@ async function tour(page) {
   await page.getByText("Added 3 sample documents.").waitFor({ timeout: 20000 });
   await wait(1000);
   await scroll(620);
-  await wait(2500);
+  await wait(1800);
   await scroll(-620);
+
+  // A query, saved for next time.
   await click(page.getByRole("button", { name: "Headings" }));
   await wait(600);
   await click(page.getByRole("button", { name: "Run", exact: true }));
   await page.locator(".card.result table").waitFor();
-  await scroll(520);
-  await wait(2500);
-  await scroll(-900);
+  await wait(1800);
+  await click(page.getByRole("button", { name: "Save…" }));
+  await page.getByLabel("Name", { exact: true }).pressSequentially("All headings", { delay: 60 });
+  await wait(900);
+  await click(page.getByRole("button", { name: "Save", exact: true }));
+  await page.locator(".saved-head").waitFor();
+  await wait(1300);
+
+  // A document, and the one it links to.
   await click(page.getByRole("tab", { name: "Documents" }));
-  await wait(1200);
-  await click(page.getByRole("button", { name: "reference/api.md", exact: true }));
-  await wait(3300);
+  await click(page.getByRole("button", { name: "guides/getting-started.md", exact: true }));
+  await wait(1600);
+  await click(page.getByRole("button", { name: "the reference" }));
+  await wait(2200);
+
+  // A search, opened at the match.
+  await click(page.getByRole("tab", { name: "Search" }));
+  const words = page.locator("#panel-search input[type=search]").first();
+  await click(words);
+  await words.pressSequentially("quota", { delay: 90 });
+  await page.keyboard.press("Enter");
+  const hit = page.locator("#panel-search .hits .link").first();
+  await hit.waitFor();
+  await wait(900);
+  await click(hit);
+  await wait(2600);
 }
 
 async function main() {
@@ -97,7 +118,7 @@ async function main() {
   try {
     const base = "http://" + (await addr);
     const account = await signUp(base, data);
-    browser = await chromium.launch({ channel: "chrome" });
+    browser = await chromium.launch(); // not channel "chrome": its window frame leaves a grey strip in the video
     // Sign in off camera, so the recording starts on the console.
     const login = await browser.newPage();
     await login.goto(base + "/login");

@@ -14,7 +14,7 @@ Marquire takes its name from *quire*, a bundle of sheets: it keeps your bundles 
 > Marquire is under active development and its API may change. The control plane, agent, gateway and web console work today.
 
 <p align="center">
-  <img src="docs/assets/demo.gif" width="960" alt="The web console: create a database, add documents, query them with SQL and preview one" />
+  <img src="docs/assets/demo.gif" width="960" alt="The web console: create a database, add documents, query them with SQL, save the query, follow a link between documents and open a search match" />
 </p>
 
 ## What it is for
