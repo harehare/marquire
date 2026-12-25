@@ -80,6 +80,15 @@ func (s *Server) issueToken(ctx context.Context, st store.Store, kind, userID st
 	return s.issueTokenVia(ctx, st, kind, userID, orgID, name, scopes, databaseIDs, expires, false, false, cidrs...)
 }
 
+// databasesNote names the databases a token is limited to.
+func databasesNote(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+
+	return " databases " + strings.Join(ids, ",")
+}
+
 // issueTokenVia is issueToken that says whether the sign-in was made with the organization's own
 // identity provider.
 func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, sso, person bool, cidrs ...string) (gen.TokenCreated, error) {
@@ -105,7 +114,7 @@ func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID
 		what = "of the role"
 	}
 
-	if err := s.audit(ctx, st, orgID, userID, action, "tokens/"+t.ID, "name "+name+" scopes "+what+" databases "+strings.Join(databaseIDs, ",")+tokenCIDRNote(cidrs)); err != nil {
+	if err := s.audit(ctx, st, orgID, userID, action, "tokens/"+t.ID, "name "+name+" scopes "+what+databasesNote(databaseIDs)+tokenCIDRNote(cidrs)); err != nil {
 		return gen.TokenCreated{}, err
 	}
 

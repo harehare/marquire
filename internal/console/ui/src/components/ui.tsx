@@ -27,13 +27,13 @@ export function LoadError({ error }: { error: unknown }) {
 const shown = (v: ReactNode) => (typeof v === "number" ? num(v) : v);
 
 export const Stat = ({ label, value, of }: { label: string; value: ReactNode; of?: ReactNode }) => (
-  <div><div className="muted">{label}</div><div className="stat">{shown(value)}{of != null ? <small> / {shown(of)}</small> : null}</div></div>
+  <div><div className="muted">{label}</div><div className="stat"><span className="figure">{shown(value)}</span>{of != null ? <small> / {shown(of)}</small> : null}</div></div>
 );
 
 export const Meter = ({ label, used, max, show = num }: { label: string; used: number; max: number; show?: (n: number) => string }) => (
   <div>
     <div className="muted">{label}</div>
-    <div className="stat">{show(used)}<small> / {show(max)}</small></div>
+    <div className="stat"><span className="figure">{show(used)}</span><small> / {show(max)}</small></div>
     <div className="meter"><i style={{ width: `${Math.min(100, (used / max) * 100)}%` }} /></div>
   </div>
 );

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, ApiError } from "../api/client";
@@ -264,7 +264,7 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
 export function YourOrganizations({ current }: { current: string }) {
   const me = useMe();
   const run = useAction();
-  const { switchOrg } = useSession();
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const mine = useOrgs();
   const [name, setName] = useState("");
@@ -280,8 +280,8 @@ export function YourOrganizations({ current }: { current: string }) {
   }, [hash, ready]);
 
   if (!mine.data) return null;
-  // The address follows at once, or it would move the console back.
-  const go = async (x: OrgSummary) => { await switchOrg(x); navigate(orgPath(x.id, "/settings/organization")); };
+  // Going to the address is what switches (OrgScope), once the list knows the organization.
+  const go = async (x: OrgSummary) => { await qc.refetchQueries({ queryKey: ["orgs"] }); navigate(orgPath(x.id, "/settings/organization")); };
   return (
     <div>
       <h2>Your organizations</h2>
@@ -291,7 +291,7 @@ export function YourOrganizations({ current }: { current: string }) {
             {mine.data.items.map((x) => (
               <tr key={x.id}>
                 <td>{x.name}</td><td><span className="badge">{x.role}</span></td>
-                <td className="actions">{x.id === current ? <span className="badge active">current</span> : <button className="secondary" type="button" onClick={() => void run(() => go(x))}>Switch</button>}</td>
+                <td className="actions">{x.id === current ? <span className="badge active">current</span> : <button className="secondary" type="button" onClick={() => navigate(orgPath(x.id, "/settings/organization"))}>Switch</button>}</td>
               </tr>
             ))}
           </Table>
@@ -389,7 +389,7 @@ function SingleSignOn({ o }: { o: Org }) {
       <h2>Single sign-on</h2>
       <div className="card">
         <p className="muted">Let members sign in with your own OpenID Connect provider. Register this address as the redirect URI there:</p>
-        <p><code>{s.callback_url || "Set the service's public address first."}</code></p>
+        {s.callback_url ? <p><code>{s.callback_url}</code></p> : <div className="notice">There is no redirect URI yet: whoever runs this service has to set its public address (<code>--public-url</code>) first.</div>}
         <form onSubmit={save}>
           <label>Issuer<input name="issuer" type="url" required placeholder="https://idp.example.com" defaultValue={s.issuer} onChange={(e) => setIssuer(e.target.value)} /></label>
           <label>Client ID<input name="client_id" required defaultValue={s.client_id} onChange={(e) => setClientId(e.target.value)} /></label>

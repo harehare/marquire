@@ -4,15 +4,11 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import type { AdminAgent, AdminOperation, AdminOrg, AdminOverview, AdminPlan, AdminUser, LimitOverrides, Limits, List } from "../api/types";
 import { Modal, useConfirm } from "../components/dialog";
-import { Badge, LoadError, Loading, Table, useTitle } from "../components/ui";
+import { Stat, PageHead, Badge, LoadError, Loading, Table, useTitle } from "../components/ui";
 import { fmt, human } from "../lib/format";
 import { useAction } from "../lib/hooks";
 
 const by = (m: Record<string, number>) => Object.entries(m).map(([k, v]) => `${v} ${k}`).join(", ") || "none";
-
-function Stat({ label, v }: { label: string; v?: number }) {
-  return <div className="stat"><div className="muted">{label}</div><div className="big">{String(v ?? 0)}</div></div>;
-}
 
 function Operations({ title, list }: { title: string; list: List<AdminOperation> }) {
   return (
@@ -212,19 +208,24 @@ export function AdminPage() {
 
   const error = overview.error ?? orgs.error ?? failed.error ?? waiting.error ?? agents.error ?? plans.error;
 
+  // The one refusal there is something to do about.
+  if (error instanceof Error && error.message.includes("multi-factor")) {
+    return <><PageHead title="Administration" /><div className="notice">Administrators need multi-factor authentication. <Link to="/settings/account">Set it up in your account</Link>, then come back.</div></>;
+  }
+
   if (error) return <LoadError error={error} />;
 
   if (!overview.data || !orgs.data || !failed.data || !waiting.data || !agents.data || !plans.data) return <Loading />;
   const ov = overview.data;
   return (
     <div>
-      <h1>Administration</h1>
-      <div className="stats">
-        <Stat label="Users" v={ov.users} />
-        <Stat label="Organizations" v={ov.orgs} />
-        <Stat label="Running databases" v={ov.running_instances} />
-        <Stat label="Webhooks waiting" v={ov.deliveries_waiting} />
-        <Stat label="Webhooks given up" v={ov.deliveries_failed} />
+      <PageHead title="Administration" />
+      <div className="card grid five">
+        <Stat label="Users" value={ov.users ?? 0} />
+        <Stat label="Organizations" value={ov.orgs ?? 0} />
+        <Stat label="Running databases" value={ov.running_instances ?? 0} />
+        <Stat label="Webhooks waiting" value={ov.deliveries_waiting ?? 0} />
+        <Stat label="Webhooks given up" value={ov.deliveries_failed ?? 0} />
       </div>
       <p className="muted">{"Databases: " + by(ov.databases) + ". Operations: " + by(ov.operations) + "."}</p>
       <Agents list={agents.data.items} />
@@ -234,8 +235,8 @@ export function AdminPage() {
         <Table head={["Name", "Plan", "Databases", "Members", "Queries this month", "Storage", "Created", "Status"]}>
           {orgs.data.items.map((o) => (
             <tr key={o.id}>
-              <td>{o.name}</td>
-              <td>
+              <td className="nowrap">{o.name}</td>
+              <td className="nowrap">
                 <select aria-label={"plan of " + o.name} value={o.plan} onChange={async (e) => {
                   const plan = e.target.value;
 
