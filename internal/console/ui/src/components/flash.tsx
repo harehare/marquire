@@ -13,8 +13,8 @@ interface FlashApi {
 
 const FlashContext = createContext<FlashApi | null>(null);
 
-// The message at the top of a screen ("Backup started.", an error). It stays until the person
-// moves to another screen or something newer replaces it.
+// What an action led to ("Backup started.", an error). An error stays until it is dismissed, the
+// person moves to another screen, or something newer replaces it.
 export function FlashProvider({ children }: { children: ReactNode }) {
   const [flash, setFlash] = useState<FlashMessage | null>(null);
   const { pathname } = useLocation();
@@ -38,4 +38,24 @@ export function Flash() {
 
   if (!flash) return null;
   return <div className={"notice " + flash.kind} role={flash.kind === "error" ? "alert" : "status"}>{flash.text}</div>;
+}
+
+const TOAST_MS = 8000;
+
+// The same message over the foot of the screen, where it is seen however far down the button was.
+export function Toast() {
+  const { flash, clear } = useFlash();
+  useEffect(() => {
+    if (flash?.kind !== "ok") return;
+    const t = setTimeout(clear, TOAST_MS);
+    return () => clearTimeout(t);
+  }, [flash, clear]);
+
+  if (!flash) return null;
+  return (
+    <div className={"notice toast " + flash.kind}>
+      <div role={flash.kind === "error" ? "alert" : "status"}>{flash.text}</div>
+      <button className="link x" type="button" aria-label="Dismiss" onClick={clear}>×</button>
+    </div>
+  );
 }

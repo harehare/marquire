@@ -74,7 +74,7 @@ describe("console", () => {
     expect(sessionStorage.getItem("marquire.token")).toBe("s3");
   });
 
-  it("opens a database with its five sections and runs a query", async () => {
+  it("opens a database with its sections and runs a query", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({
       "GET /v1/databases/d1": dbs.items[0],
@@ -84,7 +84,7 @@ describe("console", () => {
     });
     mount("/databases/d1");
     expect(await screen.findByRole("tab", { name: "Query" })).toBeInTheDocument();
-    for (const n of ["Overview", "Insights", "Documents", "Connect", "Backups"]) expect(screen.getByRole("tab", { name: n })).toBeInTheDocument();
+    for (const n of ["Overview", "Insights", "Documents", "Branches", "Backups", "Connect", "Settings"]) expect(screen.getByRole("tab", { name: n })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Query" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Query" }), "SELECT path FROM documents");
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
@@ -104,6 +104,7 @@ describe("console", () => {
     expect(screen.getByRole("button", { name: "ops.md" })).toBeInTheDocument();
     const [, init] = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith("/search"))!;
     expect(JSON.parse(String(init?.body))).toEqual({ query: "rollback", limit: 50 });
+    await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
     await userEvent.click(screen.getByRole("button", { name: "Search by meaning" }));
     await waitFor(() => {
       const patch = vi.mocked(fetch).mock.calls.find(([, i]) => i?.method === "PATCH");
@@ -159,7 +160,7 @@ describe("console", () => {
       "GET /v1/operations/op1": { id: "op1", state: "failed", error: { detail: "merge conflict, nothing was merged:\n  a.md: changed differently on both sides" } },
     });
     mount("/databases/d1");
-    await userEvent.click(await screen.findByRole("tab", { name: "Backups" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Branches" }));
     await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
     await userEvent.click(screen.getByRole("button", { name: "Stop both and merge" }));
     expect(await screen.findByText(/a\.md: changed differently on both sides/)).toBeInTheDocument();
@@ -169,7 +170,68 @@ describe("console", () => {
   const sharing = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
   const patches = () => vi.mocked(fetch).mock.calls.filter(([, i]) => i?.method === "PATCH").map(([u, i]) => [String(u), JSON.parse(String(i!.body))]);
   const posts = (suffix: string) => vi.mocked(fetch).mock.calls.filter(([u, i]) => String(u).endsWith(suffix) && i?.method === "POST").map(([, i]) => (i?.body ? JSON.parse(String(i.body)) : null));
-  const backups = async () => { await userEvent.click(await screen.findByRole("tab", { name: "Backups" })); };
+  const settings = async () => { await userEvent.click(await screen.findByRole("tab", { name: "Settings" })); };
+  const branches = async () => { await userEvent.click(await screen.findByRole("tab", { name: "Branches" })); };
+
+  const row = { path: "a.md", title: "A", tags: "[]", block_count: 3, code_languages: "[]", block_type: "heading", lang: null, n: 3 };
+
+  it("does not call a database empty before its size was measured", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const unmeasured = { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 0, queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }] };
+    mockApi({ "GET /v1/databases/d1": dbs.items[0], "GET /v1/usage": unmeasured, "POST /v1/databases/d1/sql": [row] });
+    const view = mount("/databases/d1");
+    expect(await screen.findByText("Largest documents")).toBeInTheDocument();
+    expect(screen.queryByText("This database is empty")).toBeNull();
+    view.unmount();
+    vi.unstubAllGlobals();
+
+    mockApi({ "GET /v1/databases/d1": dbs.items[0], "POST /v1/databases/d1/sql": [] });
+    mount("/databases/d1");
+    expect(await screen.findByText("This database is empty")).toBeInTheDocument();
+  });
+
+  it("deletes a database from its settings, once confirmed", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    const calls = mockApi({ "GET /v1/databases/d1": dbs.items[0], "DELETE /v1/databases/d1": { id: "op1", state: "pending" } });
+    mount("/databases/d1#settings");
+    await userEvent.click(await screen.findByRole("button", { name: "delete notes" }));
+    expect(calls).not.toContain("DELETE /v1/databases/d1");
+    await userEvent.click(screen.getAllByRole("button", { name: "Delete database" }).at(-1)!);
+    expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
+    expect(calls).toContain("DELETE /v1/databases/d1");
+  });
+
+  it("does not offer to delete a protected database", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi({ "GET /v1/databases/d1": { ...dbs.items[0], config: { require_review: true } } });
+    mount("/databases/d1#settings");
+    expect(await screen.findByRole("button", { name: "delete notes" })).toBeDisabled();
+  });
+
+  it("jumps to a section of a database from the keyboard", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    mockApi({ "GET /v1/databases/d1": dbs.items[0] });
+    mount("/databases");
+    await screen.findByRole("heading", { name: "Databases" });
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await userEvent.type(await screen.findByLabelText("go to"), "notes conn{Enter}");
+    expect(await screen.findByRole("tab", { name: "Connect" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByLabelText("go to")).toBeNull();
+  });
+
+  it("keeps the theme that was chosen", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    mockApi();
+    mount("/databases");
+    await userEvent.click(await screen.findByRole("button", { name: /a@example.com/ }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Light" }));
+    expect(document.documentElement.style.colorScheme).toBe("light");
+    expect(localStorage.getItem("marquire.theme")).toBe("light");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "System" }));
+    expect(document.documentElement.style.colorScheme).toBe("");
+  });
 
   it("marks a branch and names its source, in the sidebar and on its page", async () => {
     sessionStorage.setItem("marquire.token", "s3");
@@ -187,7 +249,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "PATCH /v1/databases/d1": { id: "op1", state: "pending" } });
     mount("/databases/d1");
-    await backups();
+    await settings();
     expect(await screen.findByText(/Open to writes/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Protect" }));
     await waitFor(() => expect(patches()).toEqual([["/v1/databases/d1", { config: { protected: true } }]]));
@@ -201,7 +263,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], config: { protected: true } }, "PATCH /v1/databases/d1": { id: "op1", state: "pending" } });
     mount("/databases/d1");
-    await backups();
+    await settings();
     expect(await screen.findByText(/Protected\. Documents and SQL cannot change it/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Unprotect" }));
     await waitFor(() => expect(patches()).toEqual([["/v1/databases/d1", { config: { protected: false } }]]));
@@ -211,14 +273,14 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "GET /v1/me": { ...me, user: { ...me.user, email_verified: false } } });
     const view = mount("/databases/d1");
-    await backups();
+    await settings();
     expect(await screen.findByRole("button", { name: "Protect" })).toBeDisabled();
     view.unmount();
     vi.unstubAllGlobals();
 
     mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], state: "updating" } });
     mount("/databases/d1");
-    await backups();
+    await settings();
     expect(await screen.findByRole("button", { name: "Protect" })).toBeDisabled();
   });
 
@@ -226,7 +288,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     const api = mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0] }); // no PATCH route: the service answers 404
     mount("/databases/d1");
-    await backups();
+    await settings();
     await userEvent.click(await screen.findByRole("button", { name: "Protect" }));
     await waitFor(() => expect(api).toContain("PATCH /v1/databases/d1"));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
@@ -236,7 +298,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z" } } });
     mount("/databases/d1");
-    await backups();
+    await settings();
     expect(await screen.findByText("Open to writes", { exact: false })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Merge into source…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reset to source…" })).toBeNull();
@@ -246,7 +308,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "succeeded" } });
     mount("/databases/d1");
-    await backups();
+    await branches();
     await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
     await userEvent.click(screen.getByRole("button", { name: "Stop both and merge" }));
     expect(await screen.findByText(/^Merged\./)).toBeInTheDocument();
@@ -260,7 +322,7 @@ describe("console", () => {
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "pending" },
       get "GET /v1/operations/op1"() { return { id: "op1", state: states.shift() ?? "succeeded" }; } });
     mount("/databases/d1");
-    await backups();
+    await branches();
     await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
     await userEvent.click(screen.getByRole("button", { name: "Stop both and merge" }));
     expect(await screen.findByText(/^Merged\./, undefined, { timeout: 5000 })).toBeInTheDocument();
@@ -271,7 +333,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "succeeded" } });
     mount("/databases/d1");
-    await backups();
+    await branches();
     await userEvent.click(await screen.findByRole("button", { name: "Merge into source…" }));
     expect(screen.getByRole("button", { name: "Stop both and merge" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -283,7 +345,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/reset": { id: "op1", state: "succeeded" } });
     mount("/databases/d1");
-    await backups();
+    await branches();
     await userEvent.click(await screen.findByRole("button", { name: "Reset to source…" }));
     await userEvent.click(screen.getByRole("button", { name: /^Discard .*changes$/ }));
     expect(await screen.findByText("The branch is back to its source.")).toBeInTheDocument();
@@ -297,7 +359,7 @@ describe("console", () => {
     sessionStorage.setItem("marquire.token", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/reset": { id: "op1", state: "failed", error: { detail: "the branch has branches of its own" } } });
     mount("/databases/d1");
-    await backups();
+    await branches();
     await userEvent.click(await screen.findByRole("button", { name: "Reset to source…" }));
     await userEvent.click(screen.getByRole("button", { name: /^Discard .*changes$/ }));
     expect(await screen.findByText("the branch has branches of its own")).toBeInTheDocument();
@@ -347,7 +409,7 @@ describe("console", () => {
       "POST /v1/databases/d1/sql": [{ path: "a.md", hash: "h9", markdown: "# A\nafter\n" }, { path: "new.md", hash: "h4" }, { path: "same.md", hash: "h3" }],
     });
     mount("/databases/d1");
-    await userEvent.click(await screen.findByRole("tab", { name: "Backups" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Branches" }));
     await userEvent.click(await screen.findByRole("button", { name: "Reset to source…" }));
     const diff = await screen.findByLabelText("what differs");
     expect(diff).toHaveTextContent("1 only in the branch, 1 only in the source, 1 differ, 1 the same");
@@ -385,7 +447,7 @@ describe("console", () => {
       "POST /v1/databases/d1/review/approve": {},
     });
     mount("/databases/d1");
-    await userEvent.click(await screen.findByRole("tab", { name: "Backups" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Branches" }));
     expect(await screen.findByLabelText("what differs")).toHaveTextContent("+ new.md");
     await userEvent.click(screen.getByRole("button", { name: "Approve what is shown" }));
     expect(posts("/d1/review/approve")).toHaveLength(1);
@@ -437,7 +499,7 @@ describe("console", () => {
       "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] }, "GET /v1/orgs/o1": me.org,
       "GET /v1/orgs/o1/sso": sso, "GET /v1/oauth/identities": { items: [] }, "PUT /v1/orgs/o1/sso/requirement": { required: true },
     });
-    mount("/orgs/o1/settings/organization");
+    mount("/orgs/o1/settings/organization#security");
     expect(await screen.findByText("https://m.example/v1/sso/o1/callback")).toBeInTheDocument();
     expect(screen.getByLabelText("Issuer")).toHaveValue("https://idp.example.com");
     // Not linked by this administrator yet: requiring it could lock them out.

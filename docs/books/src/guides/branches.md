@@ -52,7 +52,7 @@ marquire db revert pr-142                    # after a merge: take it back
 - **The merge is a commit to the source** like any write, so its backups and replica stay valid, and a [point in time](#as-of-a-time) after it can be restored.
 - **A branch that has branches of its own cannot be reset.** A detached branch is no longer one, so it cannot be merged or reset.
 - **A token** needs `db:write` for the branch and for its source. They need mq-db with `branch merge --json` (0.5.0).
-- The API is `POST /v1/databases/{id}/merge` and `POST /v1/databases/{id}/reset` (`{"to_fork": true}`), each `202` and an operation (`merge_branch`, `reset_branch`, `reset_branch_to_fork`). The SDKs have `mergeBranch` and `resetBranch` (`merge_branch`, `reset_branch` in Python, `Merge` and `Reset` in Go), and the Backups tab of a branch in the console has **Merge and reset**.
+- The API is `POST /v1/databases/{id}/merge` and `POST /v1/databases/{id}/reset` (`{"to_fork": true}`), each `202` and an operation (`merge_branch`, `reset_branch`, `reset_branch_to_fork`). The SDKs have `mergeBranch` and `resetBranch` (`merge_branch`, `reset_branch` in Python, `Merge` and `Reset` in Go), and the Branches tab of a branch in the console has **Merge and reset**.
 
 ## Protect a database
 
@@ -67,7 +67,7 @@ marquire db protect myproject      # unprotect to undo
 - **Not refused**: merging a branch into it, and everything the service does itself (backups, compaction, a restore into a new database).
 - **A branch, or a restore, made from it is not protected**, so it can be written to.
 - **Who**: turning protection on or off needs `db:admin`. A token that can write cannot lift it.
-- It is the `protected` field of the database's config (`PATCH /v1/databases/{id}`, or at creation), `protect` and `unprotect` in the TypeScript SDK (`protect_database`, `unprotect_database` in Python), and a switch on the Backups tab in the console.
+- It is the `protected` field of the database's config (`PATCH /v1/databases/{id}`, or at creation), `protect` and `unprotect` in the TypeScript SDK (`protect_database`, `unprotect_database` in Python), and a switch on the Settings tab in the console.
 
 ## Review before merging
 
@@ -82,7 +82,7 @@ marquire db review approve pr-142 -revision 3
 marquire db merge pr-142
 ```
 
-The console has the same on the branch's Backups tab: **Request review**, the changes, **Approve what is shown**.
+The console has the same on the branch's Branches tab: **Request review**, the changes, **Approve what is shown**.
 
 - **Who approves.** A member with `db:write`, who neither asked for the review nor changed the branch; with `-admins-only`, an owner or admin. It has to be a person who **signed in** (password, GitHub, Google or your identity provider): API tokens, CI workflows, applications over MCP, and sessions made with an API token cannot. The token `signup` gives is an API token, so sign in once after signing up.
 - **An approval is of what was looked at.** It names a revision, and any later change to the branch leaves it behind. A merge spends it. It also stops counting when the one who gave it leaves the organization or is suspended, or when only owners and admins may approve and they are not one.

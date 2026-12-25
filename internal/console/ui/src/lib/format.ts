@@ -1,7 +1,19 @@
 export const human = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? (n / 1e3).toFixed(1) + " KB" : n + " B");
+export const num = (n: number) => n.toLocaleString();
 export const hours = (s: number) => (s >= 3600 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 60) + " min");
 export const fmt = (t?: string | null) => (t ? new Date(t).toLocaleString() : "—");
-export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+// "3 min ago"; the full time belongs in a tooltip.
+export function ago(t: string, now = Date.now()): string {
+  const s = Math.max(0, (now - Date.parse(t)) / 1000);
+
+  if (s < 60) return "just now";
+
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  return s < 7 * 86400 ? Math.floor(s / 86400) + " d ago" : new Date(t).toLocaleDateString();
+}
+export const plural = (n: number, one: string, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
 export const stamp = () => new Date().toISOString().replace(/[:T]/g, "-").slice(0, 19);
 
 // "tokens/01a26510-cc1e-72ab-87c7-314815c370d4" is read by its kind and first characters.

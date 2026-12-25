@@ -1,14 +1,15 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { api, idempotencyKey, request } from "../api/client";
+import { api, idempotencyKey } from "../api/client";
 import { useDatabases } from "../api/hooks";
 import type { AuditEvent, Database, List, Usage } from "../api/types";
 import { useMe } from "../auth/session";
 import { DayChart, LimitNotices, Sparkline } from "../components/charts";
+import { activityText } from "../lib/activity";
 import { useConfirm } from "../components/dialog";
 import { Badge, CopyButton, LoadError, Loading, PageHead, PageSub, Stat, useTitle, BranchBadge } from "../components/ui";
-import { fmt, human, DB_NAME_PATTERN } from "../lib/format";
+import { ago, DB_NAME_PATTERN, fmt, human, plural } from "../lib/format";
 import { branchTree, type Listed } from "../lib/branches";
 import { useAction } from "../lib/hooks";
 import { databasePath, orgPath } from "../routes";
@@ -39,7 +40,7 @@ function CreateForm() {
 }
 
 // The latest changes, without the sign-ins that would otherwise be most of them.
-function ActivityCard({ events }: { events: AuditEvent[] }) {
+function ActivityCard({ events, names }: { events: AuditEvent[]; names: Map<string, string> }) {
   const me = useMe();
   const shown = events.filter((e) => !e.action.startsWith("session.")).slice(0, 4);
   return (
@@ -47,10 +48,10 @@ function ActivityCard({ events }: { events: AuditEvent[] }) {
       <h3>Recent activity</h3>
       {shown.length ? (
         <ul className="plain recent">
-          {shown.map((e, i) => <li key={i}><span className="mono" title={e.target}>{e.action}</span><span className="muted">{fmt(e.time)}</span></li>)}
+          {shown.map((e, i) => <li key={i}><span title={e.action + " " + e.target}>{activityText(e.action)}<span className="mono muted"> {names.get(e.target.replace("databases/", ""))}</span></span><span className="muted" title={fmt(e.time)}>{ago(e.time)}</span></li>)}
         </ul>
       ) : <div className="muted">Nothing yet.</div>}
-      <Link className="more" to={orgPath(me.org.id, "/settings/organization")}>All activity</Link>
+      <Link className="more" to={orgPath(me.org.id, "/settings/organization#activity")}>All activity</Link>
     </div>
   );
 }
@@ -96,8 +97,8 @@ function RecentlyDeleted() {
             <tr key={d.id}>
               <td>{d.name}</td>
               <td>{d.purge_time ? fmt(d.purge_time) : ""}</td>
-              <td>
-                <button className="small" aria-label={"restore " + d.name} disabled={!me.user.email_verified} onClick={() => void restore(d)}>Restore</button>{" "}
+              <td className="actions">
+                <button className="secondary small" aria-label={"restore " + d.name} disabled={!me.user.email_verified} onClick={() => void restore(d)}>Restore</button>{" "}
                 <button className="danger small" aria-label={"remove " + d.name + " for good"} disabled={!me.user.email_verified} onClick={() => void purge(d)}>Remove now</button>
               </td>
             </tr>
@@ -111,8 +112,6 @@ function RecentlyDeleted() {
 export function DatabasesPage() {
   useTitle("Databases");
   const me = useMe();
-  const run = useAction();
-  const ask = useConfirm();
   const dbs = useDatabases();
   const items = dbs.data?.items;
 
@@ -135,27 +134,22 @@ export function DatabasesPage() {
   const mine = new Map((usage.data?.databases || []).map((x) => [x.database_id, x]));
   const total = (k: "document_count" | "size_bytes") => list.reduce((n, d) => n + (mine.get(d.id)?.[k] || 0), 0);
 
-  const remove = async (d: Database) => {
-    if (!(await ask(`Delete ${d.name}?`, "It stops serving now. Where this service keeps deleted databases, it can be restored from “Recently deleted” for a while; after that its data and backups are removed.", "Delete database"))) return;
-    await run(async () => {
-      const cur = await request<Database>("GET", "/databases/" + d.id);
-      await api("DELETE", "/databases/" + d.id, undefined, { "If-Match": cur.headers.get("ETag") ?? "", ...idempotencyKey() });
-    }, `Deleting ${d.name}…`);
-  };
-
   const tile = ({ db: d, source }: Listed) => {
     const m = mine.get(d.id), days = daily[list.indexOf(d)]?.data;
-    const facts = m?.document_count == null ? "Size is measured while it runs" : `${m.document_count} document${m.document_count === 1 ? "" : "s"} · ${human(m.size_bytes || 0)}`;
+    const facts = m?.document_count == null ? "Not measured yet" : m.document_count === 0 ? "No documents yet" : `${plural(m.document_count, "document")} · ${human(m.size_bytes || 0)}`;
+    const reclaim = d.serving?.reclaimable_bytes ? ` · ${human(d.serving.reclaimable_bytes)} to reclaim` : "";
+    const serving = d.state === "active" ? d.serving?.state : undefined;
     return (
       <article className={d.branch ? "tile branch" : "tile"} key={d.id}>
-        <div className="tile-head"><Link className="tile-name" to={databasePath(me.org.id, d.id)}>{d.name}</Link><Badge state={d.state} /></div>
-        {d.branch && <div><BranchBadge /> <span className="muted">of {source ? <Link to={databasePath(me.org.id, source.id)}>{source.name}</Link> : "another database"}</span></div>}
-        <div className="muted">{m?.document_count === 0 ? "No documents yet" : facts}</div>
-        {d.serving && <div className="muted" title={SERVING_HINT[d.serving.state]}>{SERVING_LABEL[d.serving.state]}{d.serving.reclaimable_bytes ? ` · ${human(d.serving.reclaimable_bytes)} to reclaim` : ""}</div>}
-        {days ? <Sparkline usage={days} /> : null}
-        <div className="tile-foot">
-          <span className="muted">{m?.queries || 0} queries this month</span>
-          <button className="danger small" aria-label={"delete " + d.name} disabled={d.state === "deleting" || !me.user.email_verified} onClick={() => void remove(d)}>Delete</button>
+        <div className="tile-head">
+          <Link className="tile-name" to={databasePath(me.org.id, d.id)}>{d.name}</Link>
+          {serving ? <span title={SERVING_HINT[serving]}><Badge state={"serving-" + serving}>{SERVING_LABEL[serving]}</Badge></span> : <Badge state={d.state} />}
+        </div>
+        {d.branch && <div className="tile-source"><BranchBadge /> <span className="muted">of {source ? <Link to={databasePath(me.org.id, source.id)}>{source.name}</Link> : "another database"}</span></div>}
+        <div className="muted">{facts}{reclaim}</div>
+        <div className="tile-foot muted">
+          {days?.days.some((x) => x.queries) ? <Sparkline usage={days} /> : null}
+          {m?.queries ? plural(m.queries, "query", "queries") : "No queries"} this month
         </div>
       </article>
     );
@@ -170,14 +164,14 @@ export function DatabasesPage() {
         <div className="dash">
           <div className="card grid">
             <Stat label="Databases" value={me.org.usage.databases} of={me.org.limits.max_databases} />
-            <Stat label="Documents" value={total("document_count")} />
+            <Stat label="Documents" value={list.some((d) => mine.get(d.id)?.document_count != null) ? total("document_count") : "—"} />
             <Stat label="Queries this month" value={me.org.usage.queries_this_month} of={me.org.limits.max_queries_per_month} />
             <Stat label="Stored, with backups" value={human(me.org.usage.storage_bytes)} of={human(me.org.limits.max_storage_bytes)} />
           </div>
           <div className="tiles">{branchTree(list).map(tile)}</div>
           <div className="pair">
             {usage.data ? <div className="card"><h3>Queries per day, {usage.data.month}</h3><DayChart usage={usage.data} /></div> : null}
-            {recent.data ? <ActivityCard events={recent.data} /> : null}
+            {recent.data ? <ActivityCard events={recent.data} names={new Map(list.map((d) => [d.id, d.name]))} /> : null}
           </div>
           <StartCard />
         </div>

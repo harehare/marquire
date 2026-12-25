@@ -5,9 +5,10 @@ import { api, ApiError, idempotencyKey } from "../../api/client";
 import type { Backup, BackupExport, BackupPolicy, Database, List } from "../../api/types";
 import { tokenStore } from "../../api/client";
 import { useMe } from "../../auth/session";
+import { useConfirm } from "../../components/dialog";
 import { useFlash } from "../../components/flash";
 import { Badge, LoadError, Table } from "../../components/ui";
-import { DB_NAME_PATTERN, fmt } from "../../lib/format";
+import { DB_NAME_PATTERN, fmt, human } from "../../lib/format";
 import { download } from "../../lib/table";
 import { useAction } from "../../lib/hooks";
 import { orgPath } from "../../routes";
@@ -92,6 +93,7 @@ export function BackupsPanel({ d, restoring, onRestore }: { d: Database; restori
   const me = useMe();
   const run = useAction();
   const { say } = useFlash();
+  const ask = useConfirm();
   const unverified = !me.user.email_verified;
   const pending = (list?: Backup[]) => list?.some((b) => b.state === "pending");
   const backups = useQuery({
@@ -119,17 +121,19 @@ export function BackupsPanel({ d, restoring, onRestore }: { d: Database; restori
               <tr key={b.id}>
                 <td>{fmt(b.create_time)}</td>
                 <td><Badge state={b.state} /></td>
-                <td className="mono">{b.bytes ?? "—"}</td>
+                <td>{b.bytes == null ? "—" : human(b.bytes)}</td>
                 <td className="actions">
-                  {b.state === "available" && <button className="secondary" disabled={unverified} onClick={() => onRestore(b.id)}>Restore</button>}{" "}
+                  {b.state === "available" && <button className="secondary small" disabled={unverified} onClick={() => onRestore(b.id)}>Restore</button>}{" "}
                   {b.state === "available" && (
-                    <button className="secondary" onClick={() => void run(async () => {
+                    <button className="secondary small" onClick={() => void run(async () => {
                       say("ok", "Preparing the download. Large backups take a while.");
                       await downloadBackup(b);
                       say("ok", "Downloaded. Unpack it and restore with mq-db restore --from <folder> --output store.mq-db.");
                     })}>Download</button>
                   )}{" "}
-                  <button className="danger" onClick={() => void run(() => api("DELETE", "/backups/" + b.id))}>Delete</button>
+                  <button className="danger small" onClick={async () => {
+                    if (await ask("Delete this backup?", `The backup of ${fmt(b.create_time)} is removed. This cannot be undone.`, "Delete backup")) await run(() => api("DELETE", "/backups/" + b.id), "Backup deleted.");
+                  }}>Delete</button>
                 </td>
               </tr>
             ))}

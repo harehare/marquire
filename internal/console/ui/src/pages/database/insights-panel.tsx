@@ -53,7 +53,7 @@ export function InsightsPanel({ d, active, onQuery }: { d: Database; active: boo
           ))}
         </Table>
       )}
-      <p className="muted">Statements are grouped by shape: <code>?</code> stands for a value. Up to 200 shapes a day are kept for each database, and the rest are counted as <code>other</code>. Figures are kept for {q.data?.retention_days ?? 30} days.</p>
+      <p className="muted gap-top">Statements are grouped by shape: <code>?</code> stands for a value. Up to 200 shapes a day are kept for each database, and the rest are counted as <code>other</code>. Figures are kept for {q.data?.retention_days ?? 30} days.</p>
     </div>
   );
 }

@@ -8,16 +8,18 @@ The console inherits the look of the mq-db site and book: **flat** (no shadows, 
 | --- | --- | --- | --- |
 | base | `#0D1220` | `#FFFFFF` | Page ground |
 | surface | `#141B2D` | `#F6F6F7` | Cards, sidebar |
-| raised | `#1A2338` | `#F1F1F3` | Inputs, hover |
-| line | `#27314A` | `#E4E4E7` | Rules (1px) |
+| raised | `#1A2338` | `#EDEDF0` | Inputs, hover |
+| line | `#27314A` | `#DCDCE1` | Rules (1px) |
 | ink | `#F4F4F5` | `#0A0A0B` | Body text |
 | ink-dim | `#A5ADC2` | `#52525B` | Secondary text |
-| ink-faint | `#737C94` | — | Disabled, placeholders |
+| ink-faint | `#7F89A3` | `#6B6B74` | Disabled, placeholders |
 | **accent** | `#F97316` | `#C2410C` | Primary buttons, links, selection |
 | accent-hover | `#FB923C` | `#9A3412` | Hover |
 | accent-dim | `#3A1D08` | `#FFEDD5` | Faint accent surfaces |
-| ok / info | `#86D6AA` / `#7DD3FC` | `#0F766E` / — | Success, information (same as the string and number colors) |
+| ok / info | `#86D6AA` / `#7DD3FC` | `#0F766E` / `#0369A1` | Success, information (same as the string and number colors) |
 | error | a red distinct from the accent | | Errors |
+
+Each token is one `light-dark()` pair in `app.css`, and the theme only sets `color-scheme`. Text on the accent is `on-accent`: navy on the dark theme, white on the light one, where navy would not have enough contrast.
 
 Use the accent for **one role per screen** (the primary action and the current position). Never rely on color alone for state: add text or a symbol.
 
@@ -44,7 +46,10 @@ Implementation notes: React builds the DOM from text nodes only (no `dangerously
 - Footer: one quiet line (version, Documentation, GitHub) at the foot of every screen, at the bottom even when the screen is short.
 - Width: the screen takes the whole window. Settings, Connect and Backups stop at 960px.
 - Secondary buttons are neutral; orange is for the primary action and the current position.
-- Database page: a summary (ID, size, documents, version) above five tabs: Overview (what the documents hold: block kinds, code languages, tags, largest documents), Query, Documents, Connect, Backups. The open tab is in the address (`#documents`). The per-day chart is on Usage.
+- Database page: a summary (ID, size, documents, version) above its tabs: Overview (what the documents hold: block kinds, code languages, tags, largest documents), Search, Query, Documents, Insights, Branches, Backups, Connect, Settings. On a narrow screen the bar scrolls. The open tab is in the address (`#documents`). The per-day chart is on Usage.
 - Documents: a filterable list; a path opens a preview built from the stored blocks. mq-db does not keep the source Markdown, so the preview is not the file and there is no editor.
+- Settings are rows (`Setting` in `components/ui.tsx`): the name and what it does on the left, the control on the right. Several rows share a card.
+- What an action led to shows as a toast at the foot of the screen, so it is seen however far down the button was. Success goes away by itself; an error stays until dismissed.
+- Go to… (⌘K, Ctrl+K) jumps to a database, a section or a screen.
 - The old paths (`/tokens`, `/organization`, `/security`) redirect to the settings screens.
 - Inputs: checkboxes, dropdowns and the upload drop zone have their own look, with the same colors and square corners as other controls. The focus ring is a 2px accent outline, and fields are spaced so rings do not overlap a neighbor.

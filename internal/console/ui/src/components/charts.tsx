@@ -1,6 +1,6 @@
 import type { Usage } from "../api/types";
 import { Note } from "./ui";
-import { human } from "../lib/format";
+import { human, num } from "../lib/format";
 import type { Org } from "../api/types";
 
 const daysIn = (month: string) => { const [y, m] = month.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
@@ -28,11 +28,13 @@ export function DayChart({ usage: u }: { usage: Usage }) {
   const by = new Map(u.days.map((d) => [d.day, d]));
   const W = 720, H = 140, padL = 8, padB = 22, padT = 18, bw = (W - padL) / n;
   const rows = Array.from({ length: n }, (_, i) => by.get(dayKey(u.month, i)) || { queries: 0, errors: 0 });
-  const max = Math.max(1, ...rows.map((r) => r.queries));
+  const max = Math.max(0, ...rows.map((r) => r.queries));
+
+  if (!max) return <div className="muted">No queries yet this month.</div>;
   const y0 = H - padB, scale = (y0 - padT) / max;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`Queries per day, ${u.month}`}>
-      <text x={padL} y={11} className="tick">{max} max per day</text>
+      <text x={padL} y={11} className="tick">{num(max)} max per day</text>
       <line x1={padL} x2={W} y1={y0} y2={y0} className="axis" />
       {rows.map((r, i) => {
         const x = padL + i * bw + 1, w = Math.max(1, bw - 2), hq = r.queries * scale, he = Math.min(hq, r.errors * scale);
@@ -63,7 +65,7 @@ export function LimitNotices({ org: o }: { org: Org }) {
   ];
   return (
     <>
-      {checks.map(([label, used, max, what, show = String]) => {
+      {checks.map(([label, used, max, what, show = num]) => {
         if (!max) return null;
 
         if (used >= max) return <Note key={label} kind="error">{`${label}: at the limit (${show(used)} of ${show(max)}). ${what}`}</Note>;

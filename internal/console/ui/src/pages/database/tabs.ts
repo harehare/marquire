@@ -1,0 +1,1 @@
+export const DATABASE_TABS = [["overview", "Overview"], ["search", "Search"], ["query", "Query"], ["documents", "Documents"], ["insights", "Insights"], ["branches", "Branches"], ["backups", "Backups"], ["connect", "Connect"], ["settings", "Settings"]] as const;

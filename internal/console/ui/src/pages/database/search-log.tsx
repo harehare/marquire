@@ -20,8 +20,8 @@ export function SearchLog({ d, active, save }: { d: Database; active: boolean; s
   const items = q.data?.items;
   return (
     <section aria-label="Searches">
-      <h3>Searches</h3>
-      <p>{on
+      <h2>Searches</h2>
+      <p className="muted">{on
         ? "What is searched for here is kept for 30 days, without who searched. Turning this off deletes it."
         : "What is searched for is not kept. Keeping it shows which searches find nothing, so you know what to write."}</p>
       <div className="toolbar">

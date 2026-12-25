@@ -6,8 +6,9 @@ import type { AuditEvent, Delivery, Identity, Invitation, IpAllowlist, List, Mai
 import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
 import { useConfirm } from "../components/dialog";
-import { Badge, LoadError, Loading, Meter, PageHead, Table, useTitle } from "../components/ui";
+import { Badge, LoadError, Loading, Meter, PageHead, Table, Tabs, useHashTab, useTitle } from "../components/ui";
 import { fmt, human, shortIds } from "../lib/format";
+import { activityText } from "../lib/activity";
 import { useAction } from "../lib/hooks";
 import { orgPath } from "../routes";
 import { useChecked } from "./settings";
@@ -260,7 +261,7 @@ function Activity({ o }: { o: Org }) {
           <Table head={["Time", "Action", "By", "Details"]}>
             {list.map((e, i) => (
               <tr key={i}>
-                <td>{fmt(e.time)}</td><td className="mono">{e.action}</td><td>{who(e.actor)}</td>
+                <td>{fmt(e.time)}</td><td title={e.action}>{activityText(e.action)}</td><td>{who(e.actor)}</td>
                 <td className="activity-detail"><div className="mono" title={e.target}>{shortIds(e.target)}</div>{e.detail ? <div className="muted">{e.detail}</div> : null}</td>
               </tr>
             ))}
@@ -329,7 +330,7 @@ function SingleSignOn({ o }: { o: Org }) {
           <label>Issuer<input name="issuer" type="url" required placeholder="https://idp.example.com" defaultValue={s.issuer} onChange={(e) => setIssuer(e.target.value)} /></label>
           <label>Client ID<input name="client_id" required defaultValue={s.client_id} onChange={(e) => setClientId(e.target.value)} /></label>
           <label>Client secret<input name="client_secret" type="password" autoComplete="off" required={!s.configured} placeholder={s.configured ? "Unchanged" : ""} value={secret} onChange={(e) => setSecret(e.target.value)} /></label>
-          <button className="primary" type="submit">{s.configured ? "Save" : "Connect"}</button>
+          <button className="primary start" type="submit">{s.configured ? "Save" : "Connect"}</button>
         </form>
       </div>
       {s.configured && (
@@ -377,18 +378,23 @@ function AllowedAddresses({ o }: { o: Org }) {
           if (await run(() => api("PUT", `/orgs/${o.id}/ip-allowlist`, { cidrs }), cidrs.length ? "Allowed addresses saved." : "Any address is allowed.")) setText(null);
         }}>
           <label>Addresses<textarea rows={4} spellCheck={false} value={value} onChange={(e) => setText(e.target.value)} placeholder="203.0.113.0/24" /></label>
-          <button className="secondary" type="submit">Save</button>
+          <button className="secondary start" type="submit">Save</button>
         </form>
       </div>
     </>
   );
 }
 
+const ORG_TABS = [["members", "Members"], ["security", "Security"], ["maintenance", "Maintenance"], ["webhooks", "Webhooks"], ["activity", "Activity"]] as const;
+type OrgTab = (typeof ORG_TABS)[number][0];
+
 export function OrganizationPage() {
   useTitle("Organization");
   const me = useMe();
   const org = useQuery({ queryKey: ["org", me.org.id], queryFn: () => api<Org>("GET", "/orgs/" + me.org.id) });
   const canAdmin = ["owner", "admin"].includes(me.role);
+  const tabs = canAdmin ? ORG_TABS : ORG_TABS.filter(([k]) => k === "members" || k === "maintenance");
+  const [tab, setTab] = useHashTab<OrgTab>(tabs);
 
   // The organizations stay reachable when this one cannot be read, for example from an address
   // it does not accept: otherwise there is no way to another.
@@ -400,21 +406,21 @@ export function OrganizationPage() {
     <div>
       <PageHead title={<span>{o.name} <span className="badge">{o.plan}</span></span>} />
       <LimitNotices org={o} />
-      <div className="card grid">
+      <div className="card grid five">
         <Meter label="Databases" used={o.usage.databases} max={o.limits.max_databases} />
         <Meter label="Members" used={o.usage.members} max={o.limits.max_members} />
         <Meter label="Tokens" used={o.usage.tokens} max={o.limits.max_tokens} />
         <Meter label="Storage" used={o.usage.storage_bytes} max={o.limits.max_storage_bytes} show={human} />
         <Meter label="Queries this month" used={o.usage.queries_this_month} max={o.limits.max_queries_per_month} />
       </div>
-      <Members o={o} canAdmin={canAdmin} />
-      <YourOrganizations current={o.id} />
-      <WindowCard o={o} />
-      {canAdmin && <RequireMfa o={o} />}
-      {canAdmin && <SingleSignOn o={o} />}
-      {canAdmin && <AllowedAddresses o={o} />}
-      {canAdmin && <Webhooks o={o} />}
-      {canAdmin && <Activity o={o} />}
+      <Tabs tabs={tabs} tab={tab} onTab={setTab} />
+      <div className="tabpanel" role="tabpanel" id={"panel-" + tab} aria-labelledby={"tab-" + tab}>
+        {tab === "members" && <><Members o={o} canAdmin={canAdmin} /><YourOrganizations current={o.id} /></>}
+        {tab === "security" && <><RequireMfa o={o} /><SingleSignOn o={o} /><AllowedAddresses o={o} /></>}
+        {tab === "maintenance" && <WindowCard o={o} />}
+        {tab === "webhooks" && <Webhooks o={o} />}
+        {tab === "activity" && <Activity o={o} />}
+      </div>
     </div>
   );
 }

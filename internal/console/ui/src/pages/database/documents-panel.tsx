@@ -149,7 +149,7 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
       </div>
       <div className="card">
         {off && <div className="muted gap-bottom">Documents can be added when the database is active.</div>}
-        <div className="muted gap-bottom">Upload Markdown files</div>
+        <h3>Upload Markdown files</h3>
         <div className={cx("dropzone", off && "off", over && "over")} role="button" tabIndex={off ? -1 : 0} aria-disabled={off} aria-label="Choose Markdown files or an archive to upload"
           onClick={choose} onKeyDown={zoneKeys} onDragOver={(e) => { e.preventDefault(); if (!off) setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
           <div className="dz-title">Drop Markdown files or a .zip / .tar.gz archive here</div>
@@ -178,7 +178,7 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
         <div className="stack">
           <label>Or write one here<input placeholder="notes/today.md" aria-label="document path" autoComplete="off" value={path} onChange={(e) => setPath(e.target.value)} /></label>
           <textarea rows={5} spellCheck={false} className="mono" aria-label="Markdown" placeholder={"# A title\n\nSome text"} value={text} onChange={(e) => setText(e.target.value)} />
-          <div className="toolbar"><button className="primary" type="button" disabled={off || uploading} onClick={() => void save()}>Save document</button></div>
+          <div className="toolbar"><button className="primary" type="button" disabled={off || uploading || !path.trim() || !text.trim()} onClick={() => void save()}>Save document</button></div>
         </div>
       </div>
       {previewing && <PreviewDialog id={d.id} path={previewing} onClose={() => setPreviewing(null)} />}

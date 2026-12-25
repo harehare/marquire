@@ -16,11 +16,17 @@ The first screen shows totals for the organization, a card for each database, qu
 | Insights | What the database was asked, by the shape of the statement: runs, errors, total, average and slowest time. Also what people search for, if you choose to keep it. [More](insights.md) |
 | Documents | Upload, filter by path, title or `#tag`, preview and delete |
 | Connect | Commands and code for this database |
-| Backups | Create, restore into a new database, download. Also **Branch** (deletes itself), and **Compact** (reclaim dead space) or, for a branch that shares its source's pages, **Make standalone** |
+| Branches | The branches of this database, and a form to make one (it deletes itself). On a branch that shares its source's pages: review, **Merge** and **Reset** |
+| Backups | The schedule, back up now, restore into a new database, download |
+| Settings | Scaling to zero, replication, protection and review, **Compact** (reclaim dead space) or **Make standalone** for a branch, and deleting the database |
 
 Usage comes from a reading the host takes about once a minute while the database runs, and is kept for 7 days (`GET /v1/databases/{id}/metrics`). Looking at it does not wake the database or count as a query. Memory and CPU need cgroups on the host (see `MARQUIRE_CGROUP`); without them only the size of the store is shown.
 
 The preview shows the blocks mq-db parsed, as plain text. mq-db does not keep the Markdown source, so keep your own copy of the files.
+
+## Getting around
+
+**⌘K** (Ctrl+K on Windows and Linux) opens a box that jumps to any database, section or screen: type a few letters of each, such as `docs back`. The open section is in the address, so a link leads to it. The account menu switches between the light and dark theme; without a choice, the console follows your system.
 
 ## What counts as a query
 

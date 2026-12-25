@@ -91,11 +91,11 @@ export function QueryPanel({ d, injected }: { d: Database; injected: { text: str
         <div>
           {off && <div className="muted gap-bottom">Queries are available when the database is active.</div>}
           <div className="toolbar">
-            <button className="primary" type="button" disabled={off || running} onClick={() => void run()}>Run</button>
+            <button className="primary" type="button" disabled={off || running || !text.trim()} onClick={() => void run()}>Run</button>
             <span className="muted grow" title="⌘/Ctrl+Enter runs the selected text, or the whole query. Ctrl+Space opens suggestions; Tab or Enter accepts one.">⌘/Ctrl+Enter</span>
-            <input placeholder="name" aria-label="name for the saved query" autoComplete="off" maxLength={60} value={saveName} onChange={(e) => setSaveName(e.target.value)}
+            <input placeholder="Save as…" aria-label="name for the saved query" autoComplete="off" maxLength={60} value={saveName} onChange={(e) => setSaveName(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />
-            <button className="secondary" type="button" onClick={save}>Save</button>
+            <button className="secondary" type="button" disabled={!text.trim() || !saveName.trim()} onClick={save}>Save</button>
           </div>
           <SqlEditor ref={editor} value={text} onChange={setText} tables={tables} onRun={() => void run()} />
         </div>
@@ -114,7 +114,7 @@ export function QueryPanel({ d, injected }: { d: Database; injected: { text: str
                 </details>
               ))}
             </div>
-            <button className="secondary" type="button" disabled={off} onClick={() => void showSchema()}>Load tables</button>
+            <button className="secondary" type="button" disabled={off} onClick={() => void showSchema()}>{schema.kind === "loaded" ? "Reload" : "Load tables"}</button>
           </div>
           <SideList title="Saved" items={saved} onLoad={load} onRemove={(i) => { const l = saved.filter((_, j) => j !== i); mem.set(sk, l); setSaved(l); }} />
           <SideList title="History" items={history} onLoad={load} />

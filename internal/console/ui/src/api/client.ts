@@ -69,6 +69,8 @@ export const idempotencyKey = (): Record<string, string> => ({ "Idempotency-Key"
 // What a person should read for any failure: the message, field errors and a retry hint.
 export function describeError(e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+
+  if (e.status === 412) return "Someone changed this at the same moment, so nothing was done. Look at how it is now and try again.";
   const fields = e.problem.errors?.map((x) => `${x.field}: ${x.message}`).join("; ");
   return e.message + (fields ? ` (${fields})` : "") + (e.problem.retry_after_seconds ? ` Try again in ${e.problem.retry_after_seconds}s.` : "");
 }

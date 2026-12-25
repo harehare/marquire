@@ -1,7 +1,8 @@
 import { highlightMarkdown, hitsMarkdown, snippet } from "./search";
 import { SQL_BUILTIN_TABLES, sqlSuggestions, sqlTokens } from "./sql";
 import { extractTable, toCsv } from "./table";
-import { device, human, shortIds } from "./format";
+import { ApiError, describeError } from "../api/client";
+import { ago, device, human, plural, shortIds } from "./format";
 
 describe("sql", () => {
   it("offers tables after FROM", () => {
@@ -104,4 +105,19 @@ describe("highlightMarkdown", () => {
   it("marks the words of the query, ignoring case", () => {
     expect(highlightMarkdown(text, "see").filter((s) => s.hit).map((s) => s.text)).toEqual(["see", "See", "SEE"]);
   });
+});
+
+describe("figures", () => {
+  it("says how long ago", () => {
+    const now = Date.parse("2026-01-10T12:00:00Z");
+    expect([5, 180, 7200, 3 * 86400].map((s) => ago(new Date(now - s * 1000).toISOString(), now))).toEqual(["just now", "3 min ago", "2 h ago", "3 d ago"]);
+    expect(ago(new Date(now + 5000).toISOString(), now)).toBe("just now"); // a clock that is ahead
+  });
+  it("counts in words", () => {
+    expect([plural(1, "query", "queries"), plural(2, "query", "queries"), plural(0, "document")]).toEqual(["1 query", "2 queries", "0 documents"]);
+  });
+});
+
+it("explains a change made at the same moment without protocol words", () => {
+  expect(describeError(new ApiError({ title: "Precondition Failed", detail: "retry with the new ETag" }, 412))).toMatch(/^Someone changed this/);
 });

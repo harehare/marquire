@@ -6,9 +6,11 @@ import type { Me } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { branchTree } from "../lib/branches";
 import { useAction } from "../lib/hooks";
+import { savedTheme, saveTheme, THEMES } from "../lib/theme";
 import { ADMIN, databasePath, inSettings, locate, NAV, orgPath, routePath, SETTINGS, type Route } from "../routes";
 import { SiteFooter, StatusLink } from "./chrome";
-import { Flash } from "./flash";
+import { Toast } from "./flash";
+import { GoTo } from "./palette";
 import { BranchIcon, cx } from "./ui";
 
 // The frame around every signed-in screen: sidebar, top bar, the account menu and the footer.
@@ -36,17 +38,18 @@ export function Shell() {
       <div className="content">
         <header className="topbar">
           <Breadcrumbs />
+          <GoTo />
           <div className="top-links"><a href="/api">API reference</a><StatusLink>Status</StatusLink></div>
           <AccountMenu me={me} />
         </header>
         <main ref={main} tabIndex={-1}>
-          <Flash />
           <VerifyBanner me={me} />
           <SuspendedBanner me={me} />
           <Outlet />
         </main>
         <SiteFooter />
       </div>
+      <Toast />
     </div>
   );
 }
@@ -104,6 +107,7 @@ function SideNav({ me }: { me: Me }) {
 function AccountMenu({ me }: { me: Me }) {
   const { logout } = useSession();
   const [open, setOpen] = useState(false);
+  const [theme, setTheme] = useState(savedTheme);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
 
@@ -135,6 +139,10 @@ function AccountMenu({ me }: { me: Me }) {
       <div ref={panel} className="menu" role="menu" hidden={!open} onKeyDown={keys}>
         <div className="menu-head"><div className="mono">{me.user.email}</div><div className="muted">{me.org.name} · {me.org.plan}</div></div>
         <a className="menu-item narrow-only" role="menuitem" href="/api">API reference</a>
+        <div className="menu-theme" role="group" aria-label="theme" onClick={(e) => e.stopPropagation()}>
+          <span className="muted">Theme</span>
+          <span className="seg">{THEMES.map(([t, label]) => <button key={t} type="button" role="menuitemradio" aria-checked={t === theme} className={t === theme ? "on" : ""} onClick={() => { saveTheme(t); setTheme(t); }}>{label}</button>)}</span>
+        </div>
         <button className="menu-item" role="menuitem" type="button" onClick={() => void logout()}>Log out</button>
       </div>
     </div>

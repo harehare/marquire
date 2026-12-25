@@ -93,8 +93,8 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
       {mode === "login" && <OrgSignIn />}
       <form onSubmit={submit}>
         <Field label="Email"><input name="email" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-        <Field label="Password">
-          <input name="password" type="password" required autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={mode === "signup" ? 10 : undefined}
+        <Field label={mode === "signup" ? "Password (12 characters or more)" : "Password"}>
+          <input name="password" type="password" required autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={mode === "signup" ? 12 : undefined}
             value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         {mode === "signup" && (
