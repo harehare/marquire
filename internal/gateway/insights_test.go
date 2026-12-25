@@ -70,6 +70,12 @@ func TestShapesPerDatabaseAndDayAreBounded(t *testing.T) {
 
 	for i := 0; i < 260; i++ { // each is a different shape: the column name differs
 		r.post(r.path("sql"), r.tok(gen.DbRead), fmt.Sprintf(`{"query":"SELECT c%d FROM t"}`, i))
+
+		if i%100 == 99 { // the bound is on the day, not on what is written at once
+			if err := r.gw.Flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 
 	if err := r.gw.Flush(ctx); err != nil {

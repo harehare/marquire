@@ -543,6 +543,13 @@ type SearchRow struct {
 // MaxSearchesPerDay is how many different searches a database keeps for a day. Later ones are not kept.
 const MaxSearchesPerDay = 500
 
+// MaxShapesPerDay is how many different shapes a database keeps for a day. The rest are counted
+// under one, OtherShape.
+const (
+	MaxShapesPerDay = 200
+	OtherShape      = "other"
+)
+
 // InsightSort says what ListInsights orders by, largest first.
 type InsightSort string
 
@@ -1055,7 +1062,7 @@ type Store interface {
 	// ListUsage returns rows with fromDay <= day <= toDay (inclusive, "YYYY-MM-DD").
 	ListUsage(ctx context.Context, orgID ids.OrgID, fromDay, toDay string) ([]UsageRow, error)
 	// AddInsights adds the given amounts to the matching (database, day, shape) rows, creating
-	// them, in one transaction.
+	// them up to MaxShapesPerDay and adding to OtherShape past that, in one transaction.
 	AddInsights(ctx context.Context, rows []InsightRow) error
 	// ListInsights sums a database's rows over fromDay <= day <= toDay by shape, ordered by sort
 	// (largest first), at most limit of them. The row's Day is empty; MaxMS is the largest of the days.

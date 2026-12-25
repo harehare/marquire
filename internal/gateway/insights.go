@@ -17,13 +17,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// maxShapesPerDay bounds how many different statement shapes one database keeps for a day. A
-// program that builds statements with values in the text (no placeholders to remove) would
-// otherwise make a row for each. The rest are counted under one shape, "other".
-const maxShapesPerDay = 200
-
-const otherShape = "other"
-
 type insightKey struct {
 	db      ids.DatabaseID
 	day     string
@@ -35,7 +28,9 @@ type insightDay struct {
 	day string
 }
 
-// insightBook is the shapes seen and not yet written. It is guarded by meter.mu.
+// insightBook is the shapes seen and not yet written. It is guarded by meter.mu. It bounds them by
+// day as the store does (a program that builds statements with values in names would otherwise
+// fill the memory), and the store counts those already written.
 type insightBook struct {
 	rows   map[insightKey]*store.InsightRow
 	shapes map[insightDay]int
@@ -70,8 +65,8 @@ func (g *Gateway) recordInsight(ctx context.Context, orgID ids.OrgID, dbID ids.D
 	r := b.rows[k]
 	if r == nil {
 		d := insightDay{dbID, day}
-		if b.shapes[d] >= maxShapesPerDay {
-			id, shape = otherShape, otherShape
+		if b.shapes[d] >= store.MaxShapesPerDay {
+			id, shape = store.OtherShape, store.OtherShape
 			k.shapeID = id
 
 			r = b.rows[k]
