@@ -151,6 +151,12 @@ class ClientTest(unittest.TestCase):
             self.c.sql("d", "SELECT 1")
         self.assertEqual((cm.exception.status, cm.exception.code), (403, "quota-exceeded"))
 
+    def test_the_reason_the_database_gives_is_kept(self):
+        Fake.script = {("POST", "/v1/databases/d/sql"): [(400, {"error": "unknown column: nope"}, {})]}
+        with self.assertRaises(MarquireError) as cm:
+            self.c.sql("d", "SELECT nope FROM documents")
+        self.assertIn("unknown column: nope", str(cm.exception))
+
     def _updating(self, final):
         Fake.script = {
             ("GET", "/v1/databases/d"): [(200, final, {"ETag": '"v3"'})],

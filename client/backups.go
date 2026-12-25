@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -102,7 +101,7 @@ func (c *Client) DownloadBackup(ctx context.Context, backupID string, w io.Write
 
 	res, err := c.send(req, true)
 	if err != nil {
-		return 0, errors.New(strings.ReplaceAll(err.Error(), c.Token, "[redacted]"))
+		return 0, c.redact(err)
 	}
 	defer res.Body.Close()
 

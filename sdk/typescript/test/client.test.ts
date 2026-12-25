@@ -132,6 +132,7 @@ test("import a folder of documents", { skip: mqdb ? false : "set MARQUIRE_MQDB_B
   assert.equal(res.skipped_count, 1);
   assert.equal(res.ignored, 1);
 
+  await assert.rejects(c.sql(db.id, "SELECT nope FROM documents"), /nope/); // the reason the database gives
   const rows = JSON.stringify(await c.sql(db.id, "SELECT path FROM documents ORDER BY path"));
   assert.ok(rows.includes("guide/intro.md") && rows.includes("日本語.md") && rows.includes(long), rows);
   assert.ok(!rows.includes("escape"));
@@ -259,9 +260,11 @@ test("a database is protected, unprotected and renamed; a protected one is not d
   // A branch that shares no pages with its source (the fake provisioner starts no instance for this one) is neither merged nor reset.
   const src = await c.createDatabase("src");
   const br = await c.branch(src.id, "pr-1");
-  await assert.rejects(c.mergeBranch(br.id), MarquireError);
-  await assert.rejects(c.resetBranch(br.id), MarquireError);
-  await assert.rejects(c.resetBranch(br.id, true), MarquireError);
+  if (!mqdb) {
+    await assert.rejects(c.mergeBranch(br.id), MarquireError);
+    await assert.rejects(c.resetBranch(br.id), MarquireError);
+    await assert.rejects(c.resetBranch(br.id, true), MarquireError);
+  }
   await assert.rejects(c.mergeBranch(src.id), MarquireError); // no branch at all
 
   // An organization's sign-in provider is read, refused when unreachable, and cannot be required without one.
@@ -283,8 +286,7 @@ test("a database is protected, unprotected and renamed; a protected one is not d
 
 test("a token that may only write cannot change protection", async () => {
   const c = new Marquire({ baseUrl: base, pollIntervalMs: 20 });
-  await c.signup("protect-scope@example.com", "a long enough pass");
-  await c.verifyEmail(mailToken("protect-scope@example.com", "Confirm"));
+  await c.login("protect@example.com", "a long enough pass"); // the service takes 10 sign-ups an hour from one address
   const db = await c.createDatabase("guarded");
   const writer = new Marquire({ baseUrl: base, token: (await c.createToken({ name: "ci", scopes: ["db:read", "db:write"] })).secret, pollIntervalMs: 20 });
   await assert.rejects(writer.protect(db.id), (e: MarquireError) => e.status === 403);

@@ -99,7 +99,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, hdr map[
 	// A raw body is an archive being sent, which may be large.
 	res, err := c.send(req, raw)
 	if err != nil {
-		return nil, errors.New(strings.ReplaceAll(err.Error(), c.Token, "[redacted]"))
+		return nil, c.redact(err)
 	}
 	defer res.Body.Close()
 
@@ -113,8 +113,15 @@ func (c *Client) do(ctx context.Context, method, path string, body any, hdr map[
 			Detail     string `json:"detail"`
 			RetryAfter int    `json:"retry_after_seconds"`
 		}
+		// The database's own answer, to SQL it cannot run, says why under another name.
+		var d struct {
+			Error string `json:"error"`
+		}
+
 		if json.Unmarshal(b, &p) == nil && p.Title != "" {
 			e.Type, e.Title, e.Detail, e.RetryAfter = p.Type, p.Title, p.Detail, p.RetryAfter
+		} else if json.Unmarshal(b, &d) == nil {
+			e.Detail = d.Error
 		}
 
 		return res.Header, e
@@ -129,6 +136,15 @@ func (c *Client) do(ctx context.Context, method, path string, body any, hdr map[
 	}
 
 	return res.Header, nil
+}
+
+// redact keeps the token out of an error. One that does not hold it is left as it is, for its type.
+func (c *Client) redact(err error) error {
+	if c.Token == "" || !strings.Contains(err.Error(), c.Token) {
+		return err
+	}
+
+	return errors.New(strings.ReplaceAll(err.Error(), c.Token, "[redacted]"))
 }
 
 func newKey() string {

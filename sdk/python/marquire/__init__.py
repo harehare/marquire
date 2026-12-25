@@ -505,7 +505,7 @@ def _problem(e: urllib.error.HTTPError) -> MarquireError:
     return MarquireError(
         e.code,
         p.get("title") or e.reason or "error",
-        p.get("detail") or "",
+        p.get("detail") or p.get("error") or "",  # error: the database's own answer to SQL it cannot run
         float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
         (p.get("type") or "").rsplit(":", 1)[-1],
     )

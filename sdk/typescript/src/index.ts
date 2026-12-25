@@ -233,9 +233,9 @@ export class Marquire {
     const res = await this.f(this.baseUrl + path, { method, redirect: "error", headers: h, body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body) });
     const text = await res.text();
     if (!res.ok) {
-      let p: { title?: string; detail?: string; retry_after_seconds?: number } = {};
+      let p: { title?: string; detail?: string; error?: string; retry_after_seconds?: number } = {}; // error: the database's own answer to SQL it cannot run
       try { p = JSON.parse(text); } catch { /* not JSON */ }
-      throw new MarquireError(res.status, p.title ?? (res.statusText || "Error"), p.detail, p.retry_after_seconds);
+      throw new MarquireError(res.status, p.title ?? (res.statusText || "Error"), p.detail ?? p.error, p.retry_after_seconds);
     }
     return { data: (text ? JSON.parse(text) : undefined) as T, headers: res.headers };
   }
