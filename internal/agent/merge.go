@@ -369,7 +369,12 @@ func (a *Agent) reset(ctx context.Context, bin string, op agentapi.Op, toFork bo
 
 	var grant sandbox.Paths
 	if base := a.cowBase(branch); exists(filepath.Join(a.instDir(base), "store.mq-db")) {
-		grant.Read = []string{filepath.Join(a.instDir(base), "store.mq-db")}
+		if toFork {
+			grant.Read = []string{filepath.Join(a.instDir(base), "store.mq-db")}
+		} else {
+			// Cut anew from the base, which mq-db notes beside the base's store: see branch.
+			grant.Write = []string{a.instDir(base)}
+		}
 	}
 
 	out, stderr, _, err := a.mqdbJSON(ctx, grant, bin, a.instDir(branch), args...)

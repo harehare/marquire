@@ -61,8 +61,10 @@ func (a *Agent) branch(ctx context.Context, bin string, op agentapi.Op) agentapi
 	tmp := storePath + ".branching"
 	_ = os.Remove(tmp)
 
-	// The base is only read: a read grant on its file, nothing of its directory.
-	if out, err := a.mqdb(ctx, sandbox.Paths{Read: []string{basePath}}, bin, dir, "branch", "--db", basePath, "--to", tmp); err != nil {
+	// The base's store is only read, but mq-db locks and writes the list of its branches beside it.
+	// The grant is the directory, not those files: the base's own mq-db may write there, and could
+	// put a link to another database in place of a file that is granted by name.
+	if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{a.instDir(base)}}, bin, dir, "branch", "--db", basePath, "--to", tmp); err != nil {
 		_ = os.Remove(tmp)
 
 		if strings.Contains(out, "unrecognized subcommand") || strings.Contains(out, "unexpected argument") {
