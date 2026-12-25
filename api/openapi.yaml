@@ -94,7 +94,8 @@ paths:
       description: |
         A block matches by word, or when it holds the query as it is written, which finds the words
         inside a run of Japanese or Chinese. It counts as one query, and only reads, whatever the token
-        may do.
+        may do. Where `config.semantic_search` is on, blocks close in meaning are merged in; if the
+        embeddings API does not answer, words alone are used.
       requestBody:
         required: true
         content:
@@ -113,9 +114,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, semantic]
                 properties:
                   items: {type: array, items: {$ref: '#/components/schemas/SearchHit'}}
+                  semantic: {type: boolean, description: 'Whether meaning was taken into account (`config.semantic_search`), and not words alone'}
         default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/documents:
     parameters: [{$ref: '#/components/parameters/Id'}]
@@ -1477,7 +1479,7 @@ components:
         depth: {type: integer, description: 'The level of a heading, otherwise 0'}
         lang: {type: string, description: 'The language of a code block'}
         pre: {type: integer, description: 'Where the block is in its document: a larger one comes later'}
-        score: {type: number, description: 'BM25; higher is better, 0 for a match that is not by word'}
+        score: {type: number, description: 'Higher is better. Compare it only within one answer'}
     SqlStatement:
       type: object
       required: [query]
@@ -2230,6 +2232,13 @@ components:
             Keep what is searched for in this database for 30 days, without who searched (`/databases/{id}/searches`).
             Off by default. Turning it on or off needs `db:admin`, and turning it off deletes what was kept. A branch
             or a restore starts with it off.
+        semantic_search:
+          type: boolean
+          description: |
+            Search by meaning as well as by word. The text of the documents is sent to the embeddings API the operator
+            of the service chose, and the vectors are kept in the database (table `marquire_embeddings`), where they
+            take storage. Off by default; turning it on or off needs `db:admin`. `422` if the service has no such API.
+            A branch or a restore starts with it off.
         protected:
           type: boolean
           description: |

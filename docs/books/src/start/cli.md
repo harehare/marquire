@@ -17,6 +17,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `db compact <db>` | Reclaim the dead space in the store. The database is stopped meanwhile: [operating](../reference/operating.md#dead-space) |
 | `db insights <db> [-sort total_time\|count\|max_time\|errors\|bytes_out] [-days 7] [-n 20]` | What the database was asked, by the shape of the statement: [insights](../guides/insights.md) |
 | `db search-log <db> on\|off` | Keep what is searched for in the database (off by default; turning it off deletes it): [search log](../guides/insights.md#what-people-search-for) |
+| `db semantic-search <db> on\|off` | Search by meaning as well as by word: [search](../guides/knowledge-base.md#search) |
 | `db searches <db> [-empty] [-days 7] [-n 20]` | What was searched for; `-empty` shows only what found nothing |
 | `db wake <db> [-wait]` | Start a database that is scaled to zero. With `-wait`, show its phase until it serves queries |
 | `query <db> "SELECT ..."` | Run SQL (`-f file`, or `-f -` for stdin) |

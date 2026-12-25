@@ -38,7 +38,7 @@ func errPrecondition() *Error {
 
 func toDatabase(d store.Database) gen.Database {
 	out := gen.Database{Id: string(d.ID), Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
-		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected, RequireReview: d.Config.RequireReview, ReviewByAdmins: d.Config.ReviewByAdmins, SearchLog: d.Config.SearchLog},
+		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected, RequireReview: d.Config.RequireReview, ReviewByAdmins: d.Config.ReviewByAdmins, SearchLog: d.Config.SearchLog, SemanticSearch: d.Config.SemanticSearch},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.BranchedFrom != "" && d.ExpiresAt != nil {
 		out.Branch = &struct {
@@ -64,6 +64,14 @@ func toDatabase(d store.Database) gen.Database {
 func (s *Server) canReplicate(c *gen.DatabaseConfig) *Error {
 	if c != nil && c.Replicated != nil && *c.Replicated && s.cfg.NoReplication {
 		return errInvalid("config.replicated", "this service has no backup destination (--backup-url), so databases cannot be replicated")
+	}
+
+	return nil
+}
+
+func (s *Server) canSearchByMeaning(c *gen.DatabaseConfig) *Error {
+	if c != nil && c.SemanticSearch != nil && *c.SemanticSearch && s.cfg.NoSemanticSearch {
+		return errInvalid("config.semantic_search", "this service has no embeddings API (--embed-url), so it cannot search by meaning")
 	}
 
 	return nil
@@ -108,6 +116,10 @@ func fromConfig(c *gen.DatabaseConfig, base store.DatabaseConfig) store.Database
 
 	if c.SearchLog != nil {
 		base.SearchLog = c.SearchLog
+	}
+
+	if c.SemanticSearch != nil {
+		base.SemanticSearch = c.SemanticSearch
 	}
 
 	return base
@@ -205,6 +217,17 @@ func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseReque
 			return operationResult{}, err
 		}
 
+		if err := s.canSearchByMeaning(b.Config); err != nil {
+			return operationResult{}, err
+		}
+
+		// Whoever may write may make a database, but not decide these.
+		if cfg := fromConfig(b.Config, store.DatabaseConfig{}); cfg.Semantic() || cfg.LogsSearches() {
+			if _, err := need(ctx, gen.DbAdmin); err != nil {
+				return operationResult{}, err
+			}
+		}
+
 		org, err := tx.GetOrg(ctx, p.OrgID)
 		if err != nil {
 			return operationResult{}, err
@@ -295,6 +318,12 @@ func (s *Server) UpdateDatabase(ctx context.Context, req gen.UpdateDatabaseReque
 				return operationResult{}, err
 			}
 		}
+		// It sends the documents to another service.
+		if b.Config != nil && b.Config.SemanticSearch != nil && *b.Config.SemanticSearch != d.Config.Semantic() {
+			if _, err := need(ctx, gen.DbAdmin); err != nil {
+				return operationResult{}, err
+			}
+		}
 		// Nor may a token made for code lift the review that stands between it and the database.
 		if c := b.Config; c != nil && (c.RequireReview != nil && *c.RequireReview != d.Config.ReviewRequired() || c.ReviewByAdmins != nil && *c.ReviewByAdmins != d.Config.AdminsReview()) {
 			if !p.signedIn() || !p.manages() {
@@ -303,6 +332,10 @@ func (s *Server) UpdateDatabase(ctx context.Context, req gen.UpdateDatabaseReque
 		}
 		d.Config = fromConfig(b.Config, d.Config)
 		if err := s.canReplicate(b.Config); err != nil {
+			return operationResult{}, err
+		}
+
+		if err := s.canSearchByMeaning(b.Config); err != nil {
 			return operationResult{}, err
 		}
 

@@ -46,6 +46,9 @@ type DatabaseConfig struct {
 	// SearchLog keeps what is searched for, for Searches. Turning it on or off needs db:admin, and
 	// turning it off deletes what was kept.
 	SearchLog *bool `json:"search_log,omitempty"`
+	// SemanticSearch sends the documents to the service's embeddings API, so that Search also goes
+	// by meaning. Turning it on or off needs db:admin.
+	SemanticSearch *bool `json:"semantic_search,omitempty"`
 }
 
 // DatabaseSpec describes a database to create. Only Name is required.

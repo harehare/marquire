@@ -379,6 +379,8 @@ type DatabaseConfig struct {
 	// SearchLog keeps what is searched for in the database, for GetSearches. Off unless turned on:
 	// it is the one place where something a caller typed is kept.
 	SearchLog *bool `json:"search_log,omitempty"`
+	// SemanticSearch sends the documents to the embeddings API of the service and ranks by meaning too.
+	SemanticSearch *bool `json:"semantic_search,omitempty"`
 }
 
 // IsProtected says whether the database refuses direct writes: one that takes changes only after
@@ -396,6 +398,9 @@ func (c DatabaseConfig) AdminsReview() bool { return c.ReviewByAdmins != nil && 
 
 // LogsSearches says whether what is searched for is kept.
 func (c DatabaseConfig) LogsSearches() bool { return c.SearchLog != nil && *c.SearchLog }
+
+// Semantic says whether searches also go by meaning.
+func (c DatabaseConfig) Semantic() bool { return c.SemanticSearch != nil && *c.SemanticSearch }
 
 // IdleAfterColumn is how a config's idle time is kept beside it for queries: 0 for the default,
 // -1 for never, otherwise the seconds.

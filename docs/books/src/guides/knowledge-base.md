@@ -55,7 +55,18 @@ In the console, open the database and use the **Search** tab. From a terminal:
 marquire search myproject rollback
 ```
 
-Search is by words. There is no semantic (vector) search.
+Search is by words unless you turn on search by meaning, which finds "sign in fails" for "cannot log in":
+
+```sh
+marquire db semantic-search myproject on     # needs db:admin
+```
+
+- It needs an embeddings API, which the operator of the service sets ([configuration](../reference/configuration.md#search-by-meaning)). **The text of your documents and searches is sent there.**
+- Matches by word and by meaning are merged into one ranking. If the API does not answer, search goes by word.
+- Vectors are made in the background after a change. They are kept in the database, in the table `marquire_embeddings`, and take storage: about 7 KB for each block at 768 dimensions.
+- Turning it off stops the sending and keeps the vectors. To free the space, run `DROP TABLE marquire_embeddings` and then `marquire db compact`.
+- A branch or a restore starts with it off.
+- In the [search log](insights.md#what-people-search-for), "found nothing" still means that no word matched.
 
 ## Keep it up to date from CI
 

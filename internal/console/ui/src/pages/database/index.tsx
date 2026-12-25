@@ -140,6 +140,23 @@ function ReviewRequirement({ d }: { d: Database }) {
   );
 }
 
+function SemanticSearch({ d }: { d: Database }) {
+  const run = useAction();
+  const me = useMe();
+  const on = !!d.config?.semantic_search;
+  return (
+    <div className="card">
+      <p>{on
+        ? "Search goes by meaning as well as by word. The text of the documents is sent to the embeddings API of this service."
+        : "Search goes by word. Turning on search by meaning sends the text of the documents to the embeddings API of this service, and its vectors take storage."}</p>
+      <button className="secondary" type="button" disabled={d.state !== "active" || !me.user.email_verified}
+        onClick={() => void run(() => patchDatabase(d.id, { config: { semantic_search: !on } }), on ? "Search by meaning is being turned off." : "Search by meaning is being turned on.")}>
+        {on ? "Search by word only" : "Search by meaning"}
+      </button>
+    </div>
+  );
+}
+
 // How long the database waits without a query before it scales to zero. 0 keeps it running,
 // which the plan limits; the service says no if the plan has none.
 const IDLE_CHOICES: [string, string][] = [["", "Default (5 minutes)"], ["60", "1 minute"], ["900", "15 minutes"], ["3600", "1 hour"], ["0", "Always on"]];
@@ -324,7 +341,7 @@ function DatabaseView({ id }: { id: string }) {
           <div key={k} className="tabpanel" role="tabpanel" id={"panel-" + k} aria-labelledby={"tab-" + k} hidden={tab !== k}>
             {k === "overview" && <><MetricsCard id={d.id} active={tab === k && d.state === "active"} /><OverviewPanel d={d} active={tab === k} onTag={(t) => { setFilter("#" + t); setTab("documents"); }} /></>}
             {k === "query" && <QueryPanel d={d} injected={injected} />}
-            {k === "search" && <SearchPanel d={d} />}
+            {k === "search" && <><SearchPanel d={d} /><SemanticSearch d={d} /></>}
             {k === "insights" && <InsightsPanel d={d} active={tab === k} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
             {k === "insights" && <SearchLog d={d} active={tab === k} save={(on) => patchDatabase(d.id, { config: { search_log: on } })} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}

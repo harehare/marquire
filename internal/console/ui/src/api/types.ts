@@ -34,7 +34,7 @@ export interface Database {
   purge_time?: string;
   restored_from?: { backup_id: string; database_id: string };
   branch?: { database_id: string; expire_time: string; shares_pages?: boolean };
-  config?: { replicated?: boolean; idle_after_s?: number; protected?: boolean; require_review?: boolean; review_by_admins?: boolean; search_log?: boolean };
+  config?: { replicated?: boolean; idle_after_s?: number; protected?: boolean; require_review?: boolean; review_by_admins?: boolean; search_log?: boolean; semantic_search?: boolean };
   replicated_time?: string;
   serving?: { state: "running" | "starting" | "stopped" | "compacting"; reclaimable_bytes?: number; reclaimable_measured_time?: string };
 }

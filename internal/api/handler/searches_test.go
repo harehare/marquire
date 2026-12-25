@@ -5,9 +5,43 @@ import (
 	"testing"
 
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/api/handler"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/store"
 )
+
+func TestSemanticSearchNeedsAnAPIAndAnAdministrator(t *testing.T) {
+	for _, none := range []bool{true, false} {
+		e := newEnv(t, func(c *handler.Config) { c.NoSemanticSearch = none })
+		u := e.verifiedUser("a@example.com")
+		id, _ := e.createDB(u.Token, "docs")
+		w := e.do("POST", "/tokens", u.Token, map[string]any{"name": "ci", "scopes": []string{"db:read", "db:write"}})
+		var tok struct {
+			Secret string `json:"secret"`
+		}
+		w.decode(t, &tok)
+
+		set := func(token string) resp {
+			_, etag := e.getDB(u.Token, id)
+			return e.do("PATCH", "/databases/"+id, token, map[string]any{"config": map[string]any{"semantic_search": true}}, "If-Match", etag, "Idempotency-Key", key())
+		}
+
+		if none {
+			problem(t, set(u.Token), 422, "invalid-request")
+			continue
+		}
+		problem(t, set(tok.Secret), 403, "forbidden")
+
+		for _, k := range []string{"semantic_search", "search_log"} {
+			body := map[string]any{"name": "new", "config": map[string]any{k: true}}
+			problem(t, e.do("POST", "/databases", tok.Secret, body, "Idempotency-Key", key()), 403, "forbidden")
+		}
+
+		if r := set(u.Token); r.Status != 202 {
+			t.Fatalf("%d %s", r.Status, r.Body)
+		}
+	}
+}
 
 func TestTheSearchLogIsForAdministratorsToTurnOnAndForgetsWhenOff(t *testing.T) {
 	e := newEnv(t)

@@ -54,7 +54,7 @@ func TestSearchWithNoMatchIsAnEmptyList(t *testing.T) {
 	r := newRig(t, "active", "running", "running")
 	r.answers(200, `[]`)
 
-	if code, body, _ := r.post(r.path("search"), r.tok(gen.DbRead), `{"query":"x"}`); code != 200 || strings.TrimSpace(body) != `{"items":[]}` {
+	if code, body, _ := r.post(r.path("search"), r.tok(gen.DbRead), `{"query":"x"}`); code != 200 || strings.TrimSpace(body) != `{"items":[],"semantic":false}` {
 		t.Fatalf("%d %s", code, body)
 	}
 }

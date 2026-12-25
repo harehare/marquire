@@ -73,7 +73,7 @@ func (s *Server) BranchDatabase(ctx context.Context, req gen.BranchDatabaseReque
 		cfg := src.Config
 		cfg.Replicated, cfg.IdleAfterS = nil, nil
 		cfg.Protected, cfg.RequireReview, cfg.ReviewByAdmins = nil, nil, nil // a scratch copy is for writing to
-		cfg.SearchLog = nil
+		cfg.SearchLog, cfg.SemanticSearch = nil, nil
 
 		d := store.Database{ID: ids.NewDatabaseID(), OrgID: p.OrgID, Name: b.Name, MqdbVersion: src.MqdbVersion, State: store.DatabaseCreating, Config: cfg,
 			Version: 1, Generation: 1, RestoredFromDatabase: src.ID,

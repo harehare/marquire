@@ -51,6 +51,8 @@ export interface DatabaseConfig {
   idle_after_s?: number;
   /** Keep what is searched for, for `searches`. Needs db:admin; turning it off deletes what was kept. */
   search_log?: boolean;
+  /** Search by meaning too: sends the documents to the service's embeddings API. Needs db:admin. */
+  semantic_search?: boolean;
 }
 export interface Database {
   id: string; name: string; state: "creating" | "active" | "deleting" | "failed" | "deleted";

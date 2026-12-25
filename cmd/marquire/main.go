@@ -185,6 +185,8 @@ func serve(args []string) error {
 	fs.StringVar(&s.PublicURL, "public-url", s.PublicURL, "the address browsers use, e.g. https://marquire.example.com; needed for signing in with GitHub or Google")
 	fs.StringVar(&s.BackupURL, "backup-url", s.BackupURL, "also copy backups here: file:<dir>, s3://bucket/prefix or rclone:remote:path")
 	fs.StringVar(&s.StatusURL, "status-url", s.StatusURL, "a status page hosted elsewhere, which the console links to")
+	fs.StringVar(&s.EmbedURL, "embed-url", s.EmbedURL, "an OpenAI-compatible API for semantic search, such as http://localhost:11434/v1")
+	fs.StringVar(&s.EmbedModel, "embed-model", s.EmbedModel, "the model it makes vectors with")
 	fs.BoolVar(&s.WebhookAllowPrivate, "webhook-allow-private", s.WebhookAllowPrivate, "development only: let webhooks use http and local or private addresses")
 	fs.StringVar(&s.PlansFile, "plans-file", s.PlansFile, "JSON file that defines plans, or changes free and pro (docs/deployment.md)")
 	fs.StringVar(&s.MinFreeDisk, "min-free-disk", s.MinFreeDisk, "take no writes for the databases of a host with less free space than this (default 1GiB; 0: never)")

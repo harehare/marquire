@@ -104,6 +104,11 @@ describe("console", () => {
     expect(screen.getByRole("button", { name: "ops.md" })).toBeInTheDocument();
     const [, init] = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith("/search"))!;
     expect(JSON.parse(String(init?.body))).toEqual({ query: "rollback", limit: 50 });
+    await userEvent.click(screen.getByRole("button", { name: "Search by meaning" }));
+    await waitFor(() => {
+      const patch = vi.mocked(fetch).mock.calls.find(([, i]) => i?.method === "PATCH");
+      expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ config: { semantic_search: true } });
+    });
   });
 
   it("shows what a database was asked, by the shape of the statement", async () => {

@@ -78,6 +78,8 @@ type Config struct {
 	SSOClient       *http.Client
 	// NoReplication is set when the service knows nothing would copy a replicated database.
 	NoReplication bool
+	// NoSemanticSearch is set when the service has no embeddings API.
+	NoSemanticSearch bool
 }
 
 type limiters struct {

@@ -84,6 +84,8 @@ type Gateway struct {
 	// control plane, for a process that is only a gateway: there may be several, and each would
 	// count the same time again.
 	NoHousekeeping bool
+	// Embed makes vectors for the databases that ask for semantic search; nil means there is none.
+	Embed Embedder
 	// Tel records metrics and spans; nil means none.
 	Tel *telemetry.Telemetry
 
@@ -93,6 +95,7 @@ type Gateway struct {
 	shares   *orgShares
 	disks    diskWatch
 	meter    *meter
+	syncs    *syncs
 	breakers breakers
 	proxy    *httputil.ReverseProxy
 	keys     keyCache
@@ -167,6 +170,7 @@ func (g *Gateway) init() {
 		g.mem = newMemory()
 		g.shares = newOrgShares()
 		g.meter = newMeter()
+		g.syncs = newSyncs()
 		g.storage = newStorageMeter()
 		g.proxy = &httputil.ReverseProxy{
 			Rewrite: func(*httputil.ProxyRequest) {}, // set per request; see serve
@@ -284,6 +288,7 @@ type target struct {
 	cold      bool // the request waited for the database to start
 	// logSearches keeps what is searched for (see recordSearch).
 	logSearches bool
+	semantic    bool
 }
 
 // serve runs one request through the checks, in the order that matters, and forwards it.
@@ -439,7 +444,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		return
 	}
 
-	t.logSearches = db.Config.LogsSearches()
+	t.logSearches, t.semantic = db.Config.LogsSearches(), db.Config.Semantic()
 
 	if !g.breakers.allow(id, g.Now(), g.BreakerThreshold) {
 		refuse(&refusal{"circuit_open", http.StatusServiceUnavailable, problem.CircuitOpen, "Service Unavailable", "the database is not accepting connections; retry shortly", g.BreakerOpenFor})
@@ -633,6 +638,14 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, rt route, orgI
 		w.Header().Set("X-Marquire-Cold-Start", "true")
 	}
 
+	if t.semantic && rt.scope == gen.DbWrite {
+		defer func() {
+			if !failed && sw.status < 300 {
+				g.syncVectors(orgID, t.id, true)
+			}
+		}()
+	}
+
 	if rt.handle != nil {
 		failed = rt.handle(g, w, r, orgID, t)
 		if failed {
@@ -719,6 +732,7 @@ func (g *Gateway) prune() {
 	g.keys.prune(now, g.StaleFor)
 	g.mem.prune(now, g.StaleFor)
 	g.pruneShares(now)
+	g.syncs.prune(now)
 }
 
 // touch records activity, at most every two seconds per database, to spare the store.

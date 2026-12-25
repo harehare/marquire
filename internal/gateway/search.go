@@ -1,14 +1,13 @@
 package gateway
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -73,48 +72,44 @@ func (g *Gateway) search(w http.ResponseWriter, r *http.Request, orgID ids.OrgID
 		return false
 	}
 
-	sql := searchSQL(words, limit)
-	body, _ := json.Marshal(map[string]string{"query": sql})
+	semantic := t.semantic && g.Embed != nil
+	pool := limit
 
-	up, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL(t.addr, "/sql").String(), bytes.NewReader(body))
-	if err != nil {
-		g.problem(w, r, http.StatusInternalServerError, problem.Internal, "Internal Server Error", "internal error")
-		return false
+	if semantic {
+		pool = max(limit, minPool)
 	}
-	up.Header.Set("Authorization", "Bearer "+t.key)
-	up.Header.Set("Content-Type", "application/json")
 
+	var (
+		near    []SearchHit
+		nearErr error
+		wg      sync.WaitGroup
+	)
+
+	if semantic {
+		wg.Go(func() { near, nearErr = g.similar(r.Context(), t, words, pool) })
+	}
+
+	sql := searchSQL(words, pool)
 	began := time.Now()
+	status, contentType, answer, err := g.ask(r.Context(), t, sql)
+	g.recordInsight(r.Context(), orgID, t.id, sql, time.Since(began), err != nil || status >= 300, int64(len(answer)))
+	wg.Wait()
 
-	resp, err := g.proxy.Transport.RoundTrip(up)
-	if err != nil {
+	switch {
+	case errors.Is(err, errLargeAnswer):
+		g.problem(w, r, http.StatusRequestEntityTooLarge, problem.PayloadTooLarge, "Payload Too Large", fmt.Sprintf("the matches are over %d MiB; ask for fewer with limit", maxBatchAnswer>>20))
+		return false
+	case err != nil:
 		g.Log.WarnContext(r.Context(), "gateway: search: database stopped answering", "error", err)
 		g.Auth.Problem(w, r, http.StatusServiceUnavailable, problem.UpstreamUnavailable, "Service Unavailable", "the database is not reachable right now; retry", time.Second)
 
 		return true
-	}
-	defer resp.Body.Close()
-
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxBatchAnswer+1))
-	g.recordInsight(r.Context(), orgID, t.id, sql, time.Since(began), err != nil || resp.StatusCode >= 300, int64(len(answer)))
-
-	if err != nil {
-		g.problem(w, r, http.StatusBadGateway, problem.UpstreamUnavailable, "Bad Gateway", "the database stopped answering; retry")
-		return true
-	}
-
-	if len(answer) > maxBatchAnswer {
-		g.problem(w, r, http.StatusRequestEntityTooLarge, problem.PayloadTooLarge, "Payload Too Large", fmt.Sprintf("the matches are over %d MiB; ask for fewer with limit", maxBatchAnswer>>20))
-		return false
-	}
-
-	// What the database says of a statement it would not run is its to say, as for /sql.
-	if resp.StatusCode >= 300 {
-		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-		w.WriteHeader(resp.StatusCode)
+	case status >= 300: // the database's own words, as for /sql
+		w.Header().Set("Content-Type", contentType)
+		w.WriteHeader(status)
 		_, _ = w.Write(answer)
 
-		return resp.StatusCode >= 500
+		return status >= 500
 	}
 
 	hits := []SearchHit{}
@@ -129,21 +124,37 @@ func (g *Gateway) search(w http.ResponseWriter, r *http.Request, orgID ids.OrgID
 		g.recordSearch(orgID, t.id, words, len(hits) > 0)
 	}
 
+	if semantic {
+		// Without vectors (not made yet, or the API is down) the words still find something.
+		if nearErr != nil {
+			g.Log.WarnContext(r.Context(), "gateway: semantic search", "database", t.id, "error", nearErr)
+		}
+		semantic = nearErr == nil && len(near) > 0
+
+		if semantic {
+			hits = fuse(limit, hits, near)
+		} else {
+			hits = hits[:min(limit, len(hits))]
+		}
+		g.syncVectors(orgID, t.id, false)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"items": hits})
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": hits, "semantic": semantic})
 
 	return false
 }
 
+const hitColumns = "d.path AS path, split_part(b.anchor, '::', 1) AS section, b.block_type AS block_type, b.content AS content, " +
+	"b.depth AS depth, b.lang AS lang, b.pre AS pre"
+
 // searchSQL is the query of `mq-db find`: blocks that match by word, ranked by BM25, and those
 // that hold the words as they are written, which finds them inside a run of Japanese or Chinese.
 func searchSQL(words string, limit int) string {
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	q := quote(words)
-	like := quote("%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(words) + "%")
+	q := sqlText(words)
+	like := sqlText("%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(words) + "%")
 
-	return "SELECT d.path AS path, split_part(b.anchor, '::', 1) AS section, b.block_type AS block_type, b.content AS content, " +
-		"b.depth AS depth, b.lang AS lang, b.pre AS pre, bm25(b.content, " + q + ") AS score " +
+	return "SELECT " + hitColumns + ", bm25(b.content, " + q + ") AS score " +
 		"FROM blocks b JOIN documents d ON d.id = b.document_id " +
 		"WHERE match(b.content, " + q + ") OR b.content LIKE " + like + ` ESCAPE '\' ` +
 		"ORDER BY score DESC, d.path, b.pre LIMIT " + strconv.Itoa(limit)

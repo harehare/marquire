@@ -41,6 +41,7 @@ Your Markdown stays in git; Marquire is where it is searched and queried. [Set i
 - **Merge and reset a branch**: publish a branch's documents on the database it was made from, by document path (a conflict merges nothing and names the paths), undo that merge, and take the branch back to the source: `marquire db merge`, `db revert`, `db reset`, the API, the SDKs and the console ([guide](docs/books/src/guides/branches.md#merge-a-branch-and-reset-it))
 - **Protected databases**: refuse every direct write and deletion, so a database only changes by merging a branch that was looked at first ([guide](docs/books/src/guides/branches.md#protect-a-database))
 - **Query insights**: what each database was asked, grouped by the shape of the statement (values removed): runs, errors, total and slowest time, in the console, `marquire db insights`, the API and the SDKs; also exported to OpenTelemetry ([guide](docs/books/src/guides/insights.md))
+- **Search by meaning**: optional, per database, with an embeddings API you choose, such as a local Ollama ([guide](docs/books/src/guides/knowledge-base.md#search))
 - **Search log**: see what people and assistants search for and what finds nothing, for the databases where you turn it on ([guide](docs/books/src/guides/insights.md#what-people-search-for))
 - **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](docs/runbooks/load-test.md))
 - **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs
@@ -152,6 +153,9 @@ Every setting is a flag or an environment variable.
 | `--public-url` / `MARQUIRE_PUBLIC_URL` | none | The address browsers use, such as `https://marquire.example.com`. Needed to sign in with GitHub or Google |
 | `--status-url` / `MARQUIRE_STATUS_URL` | none | A status page hosted elsewhere. The console links to it instead of its own `/status`, which is down when the service is |
 | `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent. Needed to replicate databases: a database with `config.replicated` has a base copy and its log sent there every `MARQUIRE_ARCHIVE_EVERY` (1 minute) |
+| `--embed-url` / `MARQUIRE_EMBED_URL` | none | An OpenAI-compatible API (`/embeddings` is added), such as `http://localhost:11434/v1` for Ollama. Lets databases turn on search by meaning, which sends their documents there |
+| `--embed-model` / `MARQUIRE_EMBED_MODEL` | none | The model to use. Needed with `--embed-url` |
+| `MARQUIRE_EMBED_API_KEY`, `MARQUIRE_EMBED_DIMENSIONS` | none | The API's key, and a vector size for models that can shorten theirs |
 | `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](docs/deployment.md#sign-in-with-github-or-google) |
 | `MARQUIRE_OAUTH_GOOGLE_CLIENT_ID`, `MARQUIRE_OAUTH_GOOGLE_CLIENT_SECRET` | off | Enable "Continue with Google" |
 | `MARQUIRE_TOKEN_PEPPER` | generated in `<data>/pepper` | Key for token hashes and the seal around stored secrets |

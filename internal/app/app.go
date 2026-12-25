@@ -31,6 +31,7 @@ import (
 	"github.com/harehare/marquire/internal/backupstore"
 	"github.com/harehare/marquire/internal/cgroup"
 	"github.com/harehare/marquire/internal/console"
+	"github.com/harehare/marquire/internal/embed"
 	"github.com/harehare/marquire/internal/gateway"
 	"github.com/harehare/marquire/internal/jobs"
 	"github.com/harehare/marquire/internal/mail"
@@ -126,6 +127,9 @@ type Settings struct {
 	// StatusURL is a status page hosted somewhere else, which stays up when this service is down.
 	// The console's "Status" links go there; without it they go to its own /status.
 	StatusURL string // MARQUIRE_STATUS_URL
+	// EmbedURL is an OpenAI-compatible API that databases with semantic search send their text to.
+	EmbedURL, EmbedModel, EmbedAPIKey string // MARQUIRE_EMBED_URL, MARQUIRE_EMBED_MODEL, MARQUIRE_EMBED_API_KEY
+	EmbedDimensions                   string // MARQUIRE_EMBED_DIMENSIONS
 	// Client credentials registered with each provider. A provider with an ID needs a secret
 	// too. They are environment-only, so they do not show in a process listing.
 	GitHubClientID, GitHubClientSecret string // MARQUIRE_OAUTH_GITHUB_CLIENT_ID, MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET
@@ -175,6 +179,10 @@ func FromEnv() Settings {
 		DefaultMqdbVersion:  os.Getenv("MARQUIRE_MQDB_VERSION"),
 		PublicURL:           os.Getenv("MARQUIRE_PUBLIC_URL"),
 		StatusURL:           os.Getenv("MARQUIRE_STATUS_URL"),
+		EmbedURL:            os.Getenv("MARQUIRE_EMBED_URL"),
+		EmbedModel:          os.Getenv("MARQUIRE_EMBED_MODEL"),
+		EmbedAPIKey:         os.Getenv("MARQUIRE_EMBED_API_KEY"),
+		EmbedDimensions:     os.Getenv("MARQUIRE_EMBED_DIMENSIONS"),
 		GitHubClientID:      os.Getenv("MARQUIRE_OAUTH_GITHUB_CLIENT_ID"),
 		GitHubClientSecret:  os.Getenv("MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET"),
 		GoogleClientID:      os.Getenv("MARQUIRE_OAUTH_GOOGLE_CLIENT_ID"),
@@ -416,6 +424,20 @@ func (a *App) supervisor() supervise.Supervisor {
 	return supervise.Supervisor{Log: a.log.With("component", "supervisor"), OnFailure: func(ctx context.Context, name string) {
 		a.Telemetry.M.Failures.Add(context.WithoutCancel(ctx), 1, telemetry.Attr("component", name))
 	}}
+}
+
+func (s Settings) embedder() (*embed.Client, error) {
+	dims := 0
+
+	if s.EmbedDimensions != "" {
+		n, err := strconv.Atoi(s.EmbedDimensions)
+		if err != nil {
+			return nil, errors.New("MARQUIRE_EMBED_DIMENSIONS must be a number")
+		}
+		dims = n
+	}
+
+	return embed.New(s.EmbedURL, s.EmbedModel, s.EmbedAPIKey, dims)
 }
 
 // runsAgent says whether this process will run an agent of its own.
@@ -700,7 +722,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		Store:          st, Mailer: mailer, Hasher: auth.NewHasher(pepper, previous...), Sealer: sealer,
 		Logger: log, DefaultMqdbVersion: s.DefaultMqdbVersion, Telemetry: tel, AllowPrivateWebhooks: s.WebhookAllowPrivate, SSOAllowPrivate: s.WebhookAllowPrivate, ExportDir: exportDir, OAuth: providers, PublicURL: s.PublicURL,
 		// Agents elsewhere have their own destinations, which only they know.
-		NoReplication: s.BackupURL == "" && !s.NoAgent,
+		NoReplication: s.BackupURL == "" && !s.NoAgent, NoSemanticSearch: s.EmbedURL == "",
 	})
 	if err != nil {
 		st.Close()
@@ -726,6 +748,12 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 	gw := &gateway.Gateway{Store: st, Auth: gatewayAuth{auth_}, Unseal: sealer.Open, Log: log.With("component", "gateway"), IdleAfter: s.IdleAfter, Tel: tel, MinFreeDisk: minFree, NoHousekeeping: s.Role == RoleGateway}
+	if s.EmbedURL != "" {
+		if gw.Embed, err = s.embedder(); err != nil {
+			st.Close()
+			return nil, err
+		}
+	}
 	api := &agentapi.Server{Store: st, Unseal: sealer.Open, Token: agentToken, Log: log.With("component", "agentapi"), RequireClientCert: s.AgentClientCA != "", AllowAnyCertName: s.AgentCertAnyName, ExportDir: exportDir}
 	if s.Role == RoleGateway {
 		api.ExportDir = "" // people download exports from the control plane

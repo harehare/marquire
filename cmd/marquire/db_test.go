@@ -85,7 +85,7 @@ func TestDbCommandsOnADatabaseThatIsNotThere(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"rm", "ghost"}, {"compact", "ghost"}, {"detach", "ghost"}, {"merge", "ghost"}, {"reset", "ghost"},
-		{"protect", "ghost"}, {"unprotect", "ghost"}, {"wake", "ghost"}, {"insights", "ghost"}, {"searches", "ghost"}, {"search-log", "ghost", "on"}, {"branch", "ghost", "b"},
+		{"protect", "ghost"}, {"unprotect", "ghost"}, {"wake", "ghost"}, {"insights", "ghost"}, {"searches", "ghost"}, {"search-log", "ghost", "on"}, {"semantic-search", "ghost", "on"}, {"branch", "ghost", "b"},
 		{"diff", "ghost", "ghost"},
 	} {
 		if _, _, err := db(t, args...); err == nil {
@@ -118,6 +118,7 @@ func TestDbCommandsCheckTheirArguments(t *testing.T) {
 		{[]string{"insights"}, "usage: marquire db insights"},
 		{[]string{"searches"}, "usage: marquire db searches"},
 		{[]string{"search-log", "docs", "maybe"}, "usage: marquire db search-log"},
+		{[]string{"semantic-search", "docs"}, "usage: marquire db semantic-search"},
 	} {
 		if _, _, err := db(t, c.args...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("db %s: %v, want %q", strings.Join(c.args, " "), err, c.want)
