@@ -104,7 +104,21 @@ type Gateway struct {
 	touched  activity
 	writers  writers
 	inflight inflight
+	buffers  buffers
 }
+
+// buffers lends the proxy what it copies answers through, instead of 32 KiB of garbage for each.
+type buffers struct{ pool sync.Pool }
+
+func (b *buffers) Get() []byte {
+	if p, ok := b.pool.Get().(*[]byte); ok {
+		return *p
+	}
+
+	return make([]byte, 32<<10)
+}
+
+func (b *buffers) Put(p []byte) { b.pool.Put(&p) }
 
 // touchEvery is how often, at most, a database's activity is written to the store.
 const touchEvery = 2 * time.Second
@@ -282,6 +296,11 @@ var (
 	refuseStoreUnavailable = &refusal{"store_unavailable", http.StatusServiceUnavailable, problem.ServiceUnavailable, "Service Unavailable", "the service cannot reach its database right now; retry shortly", 2 * time.Second}
 )
 
+func refuseQuota(limit int64) *refusal {
+	return &refusal{"quota_exceeded", http.StatusForbidden, problem.QuotaExceeded, "Quota Exceeded",
+		fmt.Sprintf("the plan allows at most %d queries per month; the allowance renews at the start of next month (UTC)", limit), 0}
+}
+
 // readOnly is c with nothing but the reading it could already do, so the instance gets the
 // reader's key.
 func readOnly(c *Caller) *Caller {
@@ -450,6 +469,21 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		}
 	}
 
+	// Before the database is woken: a request that will be refused must not start it or keep it
+	// running, and one that waits for the start has its place among those in flight.
+	if spent, limit := g.spent(r.Context(), caller.OrgID); spent {
+		refuse(refuseQuota(limit))
+		return
+	}
+
+	if ok, limit := g.beginOrg(r.Context(), caller.OrgID); !ok {
+		refuse(&refusal{"org_shed", http.StatusTooManyRequests, problem.TooManyRequests, "Too Many Requests",
+			fmt.Sprintf("the plan allows at most %d requests in flight; retry shortly", limit), time.Second})
+
+		return
+	}
+	defer g.endOrg(caller.OrgID)
+
 	t, no := g.route(r, *caller, id)
 	if no != nil {
 		refuse(no)
@@ -468,14 +502,6 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		return
 	}
 
-	if ok, limit := g.beginOrg(r.Context(), caller.OrgID); !ok {
-		refuse(&refusal{"org_shed", http.StatusTooManyRequests, problem.TooManyRequests, "Too Many Requests",
-			fmt.Sprintf("the plan allows at most %d requests in flight; retry shortly", limit), time.Second})
-
-		return
-	}
-	defer g.endOrg(caller.OrgID)
-
 	if !g.begin(id) {
 		refuse(&refusal{"shed", http.StatusTooManyRequests, problem.TooManyRequests, "Too Many Requests", "the database has too many queries in flight; retry shortly", time.Second})
 		return
@@ -484,8 +510,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 
 	ok, limit, over := g.admit(r.Context(), caller.OrgID)
 	if !ok {
-		refuse(&refusal{"quota_exceeded", http.StatusForbidden, problem.QuotaExceeded, "Quota Exceeded",
-			fmt.Sprintf("the plan allows at most %d queries per month; the allowance renews at the start of next month (UTC)", limit), 0})
+		refuse(refuseQuota(limit))
 
 		return
 	}
@@ -715,7 +740,8 @@ func (g *Gateway) proxyTo(rt route, t target, repeatable bool, onError func()) h
 	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
 
 	proxy := &httputil.ReverseProxy{
-		Transport: g.proxy.Transport,
+		Transport:  g.proxy.Transport,
+		BufferPool: &g.buffers,
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Set("Server-Timing", serverTiming(time.Since(began)))
 

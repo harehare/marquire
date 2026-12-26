@@ -66,17 +66,9 @@ const FlushEvery = 30 * time.Second
 // it if so. over says it is past the allowance but within what the plan lets pass it. If the
 // store cannot be asked it admits: a metering failure must not become an outage.
 func (g *Gateway) admit(ctx context.Context, orgID ids.OrgID) (ok bool, limit int64, over bool) {
-	now := g.Now()
-	g.meter.mu.Lock()
-	st := g.meter.months[orgID]
-	fresh := st != nil && st.month == monthOf(now) && now.Sub(st.loadedAt) < reloadEvery
-	g.meter.mu.Unlock()
-
-	if !fresh {
-		st = g.loadMonth(ctx, orgID, now)
-		if st == nil {
-			return true, 0, false
-		}
+	st := g.month(ctx, orgID)
+	if st == nil {
+		return true, 0, false
 	}
 	g.meter.mu.Lock()
 	defer g.meter.mu.Unlock()
@@ -87,6 +79,33 @@ func (g *Gateway) admit(ctx context.Context, orgID ids.OrgID) (ok bool, limit in
 	st.count++
 
 	return true, st.limit, st.count > st.limit
+}
+
+// spent reports whether the allowance is used up, without counting anything.
+func (g *Gateway) spent(ctx context.Context, orgID ids.OrgID) (spent bool, limit int64) {
+	st := g.month(ctx, orgID)
+	if st == nil {
+		return false, 0
+	}
+	g.meter.mu.Lock()
+	defer g.meter.mu.Unlock()
+
+	return st.count >= st.hard, st.limit
+}
+
+// month returns the organization's count for this month, or nil if the store cannot be asked.
+func (g *Gateway) month(ctx context.Context, orgID ids.OrgID) *monthState {
+	now := g.Now()
+	g.meter.mu.Lock()
+	st := g.meter.months[orgID]
+	fresh := st != nil && st.month == monthOf(now) && now.Sub(st.loadedAt) < reloadEvery
+	g.meter.mu.Unlock()
+
+	if fresh {
+		return st
+	}
+
+	return g.loadMonth(ctx, orgID, now)
 }
 
 func (g *Gateway) loadMonth(ctx context.Context, orgID ids.OrgID, now time.Time) *monthState {
