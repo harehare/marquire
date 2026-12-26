@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -43,5 +44,27 @@ func TestResetClears(t *testing.T) {
 
 	if ok, _ := l.Allow("k"); !ok {
 		t.Fatal("blocked after reset")
+	}
+}
+
+func TestManyKeysAreSweptOnceInAWhile(t *testing.T) {
+	now := time.Unix(1000, 0)
+	l := New(3, time.Hour, func() time.Time { return now })
+
+	for i := range 20_000 {
+		l.Fail(strconv.Itoa(i))
+	}
+	swept := l.swept
+	now = now.Add(time.Minute)
+	l.Fail("again")
+
+	if l.swept != swept {
+		t.Fatal("swept again a minute later")
+	}
+	now = now.Add(time.Hour)
+	l.Fail("later")
+
+	if len(l.m) != 1 {
+		t.Fatalf("%d keys kept after the window", len(l.m))
 	}
 }

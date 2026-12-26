@@ -416,9 +416,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(rep.Message) > 2000 {
-		rep.Message = rep.Message[:2000]
-	}
+	rep.Message = store.Text(rep.Message, 2000)
 	id := r.PathValue("id")
 
 	ir := store.InstanceReport{Epoch: rep.Epoch, ObservedGeneration: rep.ObservedGeneration, ObservedKeyEpoch: rep.ObservedKeyEpoch, Phase: rep.Phase, Addr: rep.Addr, Message: rep.Message}
@@ -461,9 +459,7 @@ func (s *Server) reportOp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(rep.Message) > 2000 {
-		rep.Message = rep.Message[:2000]
-	}
+	rep.Message = store.Text(rep.Message, 2000)
 	s.reply(w, s.Store.ReportOp(r.Context(), r.PathValue("id"), rep.Agent, rep.State, rep.Bytes, rep.Message, s.Now()))
 }
 

@@ -18,8 +18,9 @@ type Limiter struct {
 	Window time.Duration
 	Now    func() time.Time
 
-	mu sync.Mutex
-	m  map[string]*entry
+	mu    sync.Mutex
+	m     map[string]*entry
+	swept time.Time
 }
 
 func New(max int, window time.Duration, now func() time.Time) *Limiter {
@@ -48,9 +49,12 @@ func (l *Limiter) Fail(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if len(l.m) > 10_000 {
+	// At most a few times a window: a caller with many addresses to fail from must not make every
+	// failure walk the whole map.
+	if now := l.Now(); len(l.m) > 10_000 && now.Sub(l.swept) >= l.Window/4 {
+		l.swept = now
 		for k, e := range l.m {
-			if l.Now().Sub(e.start) >= l.Window {
+			if now.Sub(e.start) >= l.Window {
 				delete(l.m, k)
 			}
 		}

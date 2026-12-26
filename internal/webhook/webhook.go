@@ -185,6 +185,17 @@ func ValidateURL(raw string, allowPrivate bool) error {
 var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
 var benchmark = netip.MustParsePrefix("198.18.0.0/15")
 var zeroNet = netip.MustParsePrefix("0.0.0.0/8")
+var protocolNet = netip.MustParsePrefix("192.0.0.0/24")
+var reserved = netip.MustParsePrefix("240.0.0.0/4") // and broadcast
+
+// IPv6 addresses that lead to an IPv4 one: a translator or relay on the way unpacks it.
+var (
+	nat64      = netip.MustParsePrefix("64:ff9b::/96")
+	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
+	sixToFour  = netip.MustParsePrefix("2002::/16")
+	teredo     = netip.MustParsePrefix("2001::/32")
+	siteLocal  = netip.MustParsePrefix("fec0::/10")
+)
 
 // publicAddr reports whether ip is a globally routable unicast address.
 func publicAddr(ip netip.Addr) bool {
@@ -193,8 +204,16 @@ func publicAddr(ip netip.Addr) bool {
 	case !ip.IsValid(), ip.IsLoopback(), ip.IsPrivate(), ip.IsUnspecified(), ip.IsMulticast(),
 		ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(), ip.IsInterfaceLocalMulticast():
 		return false
-	case ip.Is4() && (carrierNAT.Contains(ip) || benchmark.Contains(ip) || zeroNet.Contains(ip)):
+	case ip.Is4() && (carrierNAT.Contains(ip) || benchmark.Contains(ip) || zeroNet.Contains(ip) || protocolNet.Contains(ip) || reserved.Contains(ip)):
 		return false
+	case nat64Local.Contains(ip), teredo.Contains(ip), siteLocal.Contains(ip):
+		return false
+	case nat64.Contains(ip): // how an IPv6-only host reaches any IPv4 endpoint, so not refused outright
+		b := ip.As16()
+		return publicAddr(netip.AddrFrom4([4]byte(b[12:16])))
+	case sixToFour.Contains(ip):
+		b := ip.As16()
+		return publicAddr(netip.AddrFrom4([4]byte(b[2:6])))
 	}
 
 	return true
@@ -367,13 +386,13 @@ func (w *Worker) post(ctx context.Context, d store.Delivery) (int, string) {
 
 	res, err := w.Client.Do(req)
 	if err != nil {
-		return 0, clip(scrub(err.Error(), h.URL))
+		return 0, store.Text(scrub(err.Error(), h.URL), maxError)
 	}
 	defer res.Body.Close()
 
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
 	if res.StatusCode >= 300 {
-		return res.StatusCode, "the endpoint answered " + res.Status
+		return res.StatusCode, store.Text("the endpoint answered "+res.Status, maxError) // the endpoint words its status
 	}
 
 	return res.StatusCode, ""
@@ -388,10 +407,4 @@ func scrub(msg, rawURL string) string {
 	return msg
 }
 
-func clip(s string) string {
-	if len(s) > 200 {
-		return s[:200]
-	}
-
-	return s
-}
+const maxError = 200
