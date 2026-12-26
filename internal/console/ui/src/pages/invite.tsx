@@ -1,8 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api } from "../api/client";
-import type { InvitationPreview, OrgSummary } from "../api/types";
+import { useInvitation } from "../api/hooks";
+import type { OrgSummary } from "../api/types";
 import { useMe, useSession } from "../auth/session";
 import { Loading, Note, PageHead, useTitle } from "../components/ui";
 import { fmt } from "../lib/format";
@@ -10,11 +10,6 @@ import { useAction } from "../lib/hooks";
 import { returnTo } from "../lib/return-to";
 import { aRole, ROLE_HELP } from "../lib/roles";
 import { orgPath } from "../routes";
-
-export const useInvitation = (token: string) => useQuery({
-  queryKey: ["invitation", token], enabled: !!token, retry: false, staleTime: Infinity,
-  queryFn: () => api<InvitationPreview>("POST", "/invitations/preview", { token }),
-});
 
 // Where the link in an invitation mail leads: /invite#TOKEN.
 export function InvitePage() {

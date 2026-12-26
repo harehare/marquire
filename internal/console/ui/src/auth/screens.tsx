@@ -7,7 +7,7 @@ import { useFlash } from "../components/flash";
 import { Note, useTitle } from "../components/ui";
 import { returnTo } from "../lib/return-to";
 import { aRole } from "../lib/roles";
-import { useInvitation } from "../pages/invite";
+import { useInvitation } from "../api/hooks";
 import { useSession } from "./session";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {

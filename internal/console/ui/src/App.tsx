@@ -6,19 +6,22 @@ import { AuthScreen, ResetScreen, SsoMfaScreen } from "./auth/screens";
 import { meQuery, useMe, useSession } from "./auth/session";
 import { Shell } from "./components/shell";
 import { LoadError, Loading, useTitle } from "./components/ui";
-import { AccountPage } from "./pages/account";
-import { AuthorizePage } from "./pages/authorize";
-import { AdminPage } from "./pages/admin";
-import { DatabasePage } from "./pages/database";
 import { DatabasesPage } from "./pages/databases";
-import { InvitePage } from "./pages/invite";
-import { MfaGate } from "./pages/mfa-gate";
-import { OrganizationPage } from "./pages/organization";
 import { SettingsLayout, TokensPage } from "./pages/settings";
-import { StatusPage } from "./pages/status";
-import { UsagePage } from "./pages/usage";
+import { screen } from "./lib/screen";
 import { returnTo } from "./lib/return-to";
 import { LEGACY, ORG_PATHS, orgPath } from "./routes";
+
+// Loaded when first opened: most visits are to the databases.
+const AccountPage = screen(() => import("./pages/account").then((m) => m.AccountPage));
+const AdminPage = screen(() => import("./pages/admin").then((m) => m.AdminPage));
+const AuthorizePage = screen(() => import("./pages/authorize").then((m) => m.AuthorizePage));
+const DatabasePage = screen(() => import("./pages/database").then((m) => m.DatabasePage));
+const InvitePage = screen(() => import("./pages/invite").then((m) => m.InvitePage));
+const MfaGate = screen(() => import("./pages/mfa-gate").then((m) => m.MfaGate));
+const OrganizationPage = screen(() => import("./pages/organization").then((m) => m.OrganizationPage));
+const StatusPage = screen(() => import("./pages/status").then((m) => m.StatusPage));
+const UsagePage = screen(() => import("./pages/usage").then((m) => m.UsagePage));
 
 // Signed-out visitors get the log-in screen at whatever address they asked for; once signed in,
 // the screen they asked for appears.

@@ -11,13 +11,14 @@ import type { DATABASE_TABS } from "./tabs";
 
 type Tab = (typeof DATABASE_TABS)[number][0];
 
+// One runbook has no Rollback section, for the first query to find.
 const SAMPLE_DOCS: [string, string][] = [
-  ["guides/getting-started.md", "---\ntitle: Getting started\ntags: [guide]\n---\n\n# Getting started\n\nUpload Markdown, then query it.\n\n## Install\n\n```sh\nmake build\n```\n\nSee [the reference](../reference/api.md).\n"],
-  ["reference/api.md", "---\ntitle: API\ntags: [reference]\n---\n\n# API\n\n## Query\n\n```json\n{\"query\": \"SELECT path FROM documents\"}\n```\n\n## Errors\n\n| Status | Meaning |\n|---|---|\n| 403 | quota exceeded |\n"],
-  ["notes/ideas.md", "---\ntitle: Ideas\ntags: [note]\n---\n\n# Ideas\n\n- search across headings\n- count code blocks by language\n\n```js\nconsole.log(\"hello\");\n```\n"],
+  ["runbooks/deploy.md", "---\ntitle: Deploy\ntags: [runbook]\n---\n\n# Deploy\n\nShip the service with one command.\n\n## Checks\n\n- health is green\n\n## Rollback\n\n```sh\n./deploy.sh --rollback\n```\n"],
+  ["runbooks/cache.md", "---\ntitle: Cache flush\ntags: [runbook]\n---\n\n# Cache flush\n\nRun this once you have [deployed](deploy.md).\n\n## Steps\n\n```sh\n./cache.sh flush\n```\n"],
+  ["guides/onboarding.md", "---\ntitle: Onboarding\ntags: [guide]\n---\n\n# Onboarding\n\n## First day\n\nRead [the deploy runbook](../runbooks/deploy.md).\n\n| Who | What |\n|---|---|\n| on-call | answers alerts |\n\n```json\n{\"team\": \"platform\"}\n```\n"],
 ];
 const SAMPLE_QUERIES: [string, string][] = [
-  ["All documents", "SELECT path, title FROM documents ORDER BY path"],
+  ["Runbooks without a rollback", "SELECT path FROM documents WHERE path LIKE '%runbooks/%' AND id NOT IN (SELECT document_id FROM blocks WHERE block_type = 'heading' AND content = 'Rollback')"],
   ["Headings", "SELECT d.path, b.depth, b.content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.block_type = 'heading' ORDER BY d.path, b.pre LIMIT 100"],
   ["Code blocks by language", "SELECT lang, COUNT(*) AS blocks FROM blocks WHERE block_type = 'code' GROUP BY lang ORDER BY blocks DESC"],
 ];
