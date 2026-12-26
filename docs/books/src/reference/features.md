@@ -1,0 +1,23 @@
+# Features
+
+- **Accounts and organizations**: sign-up with email verification, password reset, invitations by email, roles, TOTP multi-factor authentication, login rate limits, sign-in with GitHub or Google, an OpenID Connect provider of your own per organization (optionally required of members), a list of signed-in devices that you can sign out one by one
+- **Scoped API tokens**: Reader, Writer, Admin and Monitor scopes, optionally limited to chosen databases
+- **Databases as a service**: create, list and delete through an asynchronous, idempotent API (`202` plus an operation you can poll)
+- **Scale to zero**: an idle database stops after `--idle-after` and wakes on the next query (marked by an `X-Marquire-Cold-Start: true` header)
+- **Query gateway**: `POST /v1/databases/{id}/sql` is relayed to the database with per-organization isolation, concurrency limits and a circuit breaker
+- **Web console**: a dashboard of databases, usage and recent activity; per-database overview, SQL editor with completion and highlighting, document list with tag filter and preview, connection snippets and backups; tokens, MFA (QR code) and organization settings
+- **Usage and quotas**: monthly query counts, data returned, database size, per-plan limits; owners and admins get an email at 80% and 100% of the monthly query limit
+- **GitHub Actions without stored secrets**: trust a repository for some databases and its workflows sign in with the identity GitHub vouches for: `marquire ci add owner/repo -db myproject` ([guide](../guides/tokens.md#github-actions-without-a-stored-secret))
+- **Review before merging**: a database can require that another member approves a branch before it is merged, and take no direct write ([guide](../guides/branches.md#review-before-merging))
+- **Merge and reset a branch**: publish a branch's documents on the database it was made from, by document path (a conflict merges nothing and names the paths), undo that merge, and take the branch back to the source: `marquire db merge`, `db revert`, `db reset`, the API, the SDKs and the console ([guide](../guides/branches.md#merge-a-branch-and-reset-it))
+- **Protected databases**: refuse every direct write and deletion, so a database only changes by merging a branch that was looked at first ([guide](../guides/branches.md#protect-a-database))
+- **Query insights**: what each database was asked, grouped by the shape of the statement (values removed): runs, errors, total and slowest time, in the console, `marquire db insights`, the API and the SDKs; also exported to OpenTelemetry ([guide](../guides/insights.md))
+- **Search by meaning**: optional, per database, with an embeddings API you choose, such as a local Ollama ([guide](../guides/knowledge-base.md#search))
+- **Search log**: see what people and assistants search for and what finds nothing, for the databases where you turn it on ([guide](../guides/insights.md#what-people-search-for))
+- **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/load-test.md))
+- **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs
+- **API reference**: served by the service itself at `/api` (and the OpenAPI document at `/v1/openapi.yaml`), with no sign-in
+- **Operations**: Prometheus metrics, a tamper-evident audit log, a synthetic probe, runbooks, and mTLS between the control plane and agents
+- **Status and administration**: a public status page (`/status`) and an operator console (organizations, plan changes, failed operations) for people who run the service
+- **Webhooks**: signed, retried event deliveries (operation finished or failed, member joined) with SSRF protection; `marquire webhook`, `@marquire/client` and the Go client manage them
+- **MCP server**: the service's own `/mcp` endpoint (sign in with OAuth, or use an API token) lets Claude Code and other MCP clients search and read your databases (read-only unless you ask for writing)

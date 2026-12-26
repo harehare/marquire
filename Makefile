@@ -1,4 +1,4 @@
-.PHONY: generate console console-dev console-test build test test-pg run dev mailbox pg-up pg-down lint-js lint-js-fix
+.PHONY: generate console console-dev console-test build test test-pg run dev mailbox pg-up pg-down lint-js lint-js-fix site
 
 generate:
 	go generate ./...
@@ -39,6 +39,14 @@ lint-js: $(OXLINT)
 
 lint-js-fix: $(OXLINT)
 	$(OXLINT) --fix $(JS)
+
+tools/site/node_modules: tools/site/package-lock.json
+	npm ci --prefix tools/site --no-audit --no-fund
+	@touch $@
+
+# The landing page's stylesheet, which is in git. Needs Node. Run it after changing docs/index.html.
+site: tools/site/node_modules
+	tools/site/node_modules/.bin/tailwindcss -c tools/site/tailwind.config.cjs -i tools/site/input.css -o docs/assets/site.css --minify
 
 test:
 	go test -race ./...

@@ -16,6 +16,7 @@
   - [MCP Server](guides/mcp.md)
   - [Webhooks](guides/webhooks.md)
 - [Reference](reference/index.md)
+  - [Features](reference/features.md)
   - [Configuration](reference/configuration.md)
   - [Plan Limits](reference/limits.md)
   - [Operating](reference/operating.md)

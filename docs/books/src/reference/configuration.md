@@ -8,7 +8,7 @@ Every setting is a flag or an environment variable.
 | `--addr` / `MARQUIRE_ADDR` | `127.0.0.1:0` | Listen address. `:0` picks a free port |
 | `--db` / `MARQUIRE_DB_URL` | `sqlite:<data>/marquire.db` | `sqlite:<path>` or `postgres://...`. PostgreSQL gets at most 20 connections from each process; `?pool_max_conns=N` in the URL changes that |
 | `--mail` / `MARQUIRE_MAIL_URL` | `file:<data>/mailbox` | `file:<dir>`, `smtp://user:pass@host:587?from=a@b`, `https://<token>@host/path?from=a@b` or `discard:` |
-| `--provisioner` / `MARQUIRE_PROVISIONER_URL` | `agent:` if mq-db is found, else `fake:<data>/plane` | The layer that actually creates databases |
+| `--provisioner` / `MARQUIRE_PROVISIONER_URL` | `agent:`; `fake:<data>/plane` for a local run without mq-db | The layer that actually creates databases |
 | `--mqdb-bin` / `MARQUIRE_MQDB_BIN` | `mq-db` on `PATH` | The mq-db the agent runs. Its version is the default for new databases |
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |
 | `--audit-days` / `MARQUIRE_AUDIT_DAYS` | `0` (keep all) | Remove audit log entries older than this many days, once a day. `marquire audit verify` still checks the rest ([operating](operating.md#audit-log-retention)) |
@@ -31,7 +31,7 @@ Every setting is a flag or an environment variable.
 | `--embed-model` / `MARQUIRE_EMBED_MODEL` | none | The model to use. Needed with `--embed-url` |
 | `MARQUIRE_EMBED_API_KEY`, `MARQUIRE_EMBED_DIMENSIONS` | none | The API's key, and a vector size for models that can shorten theirs |
 | `--tls-domain` / `MARQUIRE_TLS_DOMAIN` | none | Also serve this name on 443 and 80, with a certificate from Let's Encrypt. For one server without a proxy (`deploy/vps`) |
-| `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent. A service with a public address that has none logs a warning at every start: backups on the same disk as the databases are lost with it |
+| `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent. Needed to replicate databases: a database with `config.replicated` has a base copy and its log sent there every `MARQUIRE_ARCHIVE_EVERY` (1 minute). A service with a public address that has none logs a warning at every start: backups on the same disk as the databases are lost with it |
 | `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#sign-in-with-github-or-google) |
 | `MARQUIRE_OAUTH_GOOGLE_CLIENT_ID`, `MARQUIRE_OAUTH_GOOGLE_CLIENT_SECRET` | off | Enable "Continue with Google" |
 | `MARQUIRE_TOKEN_PEPPER` | generated in `<data>/pepper` | Key for token hashes and the seal around stored secrets |

@@ -1,4 +1,4 @@
-// Records docs/assets/demo.gif, the console tour in the README.
+// Records docs/assets/demo.gif, the console tour in the README and on the landing page.
 //
 //   make build && node scripts/demo/record.cjs
 //
@@ -25,17 +25,49 @@ function serve(data) {
   return { proc, addr };
 }
 
-async function signUp(base, data) {
-  const post = async (p, body, token) => {
-    const res = await fetch(base + "/v1" + p, { method: "POST", body: JSON.stringify(body),
-      headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) } });
+// What the tour asks about: one runbook has no Rollback section.
+const DOCS = {
+  "runbooks/deploy.md": "---\ntags: [runbook]\n---\n\n# Deploy\n\nShip the service with one command.\n\n## Checks\n\n- health is green\n\n## Rollback\n\n```sh\n./deploy.sh --rollback\n```\n",
+  "runbooks/database.md": "---\ntags: [runbook]\n---\n\n# Database failover\n\nPromote the replica.\n\n## Rollback\n\nPoint the service back at the old primary.\n",
+  "runbooks/cache.md": "---\ntags: [runbook]\n---\n\n# Cache flush\n\nRun this after a schema change, once you have [deployed](deploy.md).\n\n## Steps\n\n```sh\n./cache.sh flush\n```\n",
+  "guides/onboarding.md": "---\ntags: [guide]\n---\n\n# Onboarding\n\n## First day\n\nRead the runbooks.\n",
+};
+const QUERY = [
+  "SELECT path FROM documents",
+  "WHERE path LIKE 'runbooks/%' AND id NOT IN (",
+  "  SELECT document_id FROM blocks",
+  "  WHERE block_type = 'heading' AND content = 'Rollback')",
+];
+
+// Signs up and fills a database, so that the recording starts at the first question.
+async function prepare(base, data) {
+  let token;
+  const call = async (method, p, body) => {
+    const res = await fetch(base + "/v1" + p, { method, body: body && JSON.stringify(body),
+      headers: { "content-type": "application/json", "idempotency-key": "demo-" + method + p.replace(/\W/g, "-"),
+        ...(token ? { authorization: "Bearer " + token } : {}) } });
     if (!res.ok) throw new Error(`${p}: ${res.status} ${await res.text()}`);
-    return res.text();
+    const text = await res.text();
+    return text && JSON.parse(text);
+  };
+  const until = async (what, check) => {
+    for (let i = 0; i < 600; i++) {
+      const got = await check();
+      if (got) return got;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    throw new Error("gave up waiting for " + what);
   };
   const account = { email: "demo@example.com", password: "a long enough demo pass" };
-  const token = JSON.parse(await post("/signup", account)).token.secret;
+  token = (await call("POST", "/signup", { ...account, org_name: "acme" })).token.secret;
   const mail = String(execFileSync(bin, ["mailbox", "--data", data]));
-  await post("/verify-email", { token: mail.match(/\b[a-z0-9]{26}\b/)[0] }, token);
+  await call("POST", "/verify-email", { token: mail.match(/\b[a-z0-9]{26}\b/)[0] });
+  await call("POST", "/databases", { name: "handbook" });
+  const active = async () => (await call("GET", "/databases")).items.find((d) => d.state === "active");
+  const { id } = await until("the database", active);
+  for (const [p, content] of Object.entries(DOCS)) await call("PUT", `/databases/${id}/documents`, { path: p, content });
+  // The size is measured now and then; a dash in its place looks broken.
+  await until("the size", async () => (await call("GET", "/usage?database_id=" + id)).databases?.[0]?.size_bytes);
   return account;
 }
 
@@ -61,51 +93,40 @@ async function tour(page) {
   };
   const scroll = async (dy) => { for (let i = 0; i < 20; i++) { await page.mouse.wheel(0, dy / 20); await wait(30); } };
 
-  await wait(1500);
-  const name = page.getByRole("textbox", { name: "database name" });
-  await click(name);
-  await name.pressSequentially("notes", { delay: 90 });
-  await click(page.getByRole("button", { name: "Create database" }));
-  await page.getByText("This database is empty").waitFor({ timeout: 20000 });
-  await wait(1500);
-  await click(page.getByRole("button", { name: "Add sample documents" }));
-  await page.getByText("Added 3 sample documents.").waitFor({ timeout: 20000 });
-  await wait(1000);
-  await scroll(620);
-  await wait(1800);
-  await scroll(-620);
+  // A question, asked in SQL.
+  await wait(1200);
+  const editor = page.getByRole("textbox", { name: "Query" });
+  await click(editor);
 
-  // A query, saved for next time.
-  await click(page.getByRole("button", { name: "Headings" }));
+  for (const [i, line] of QUERY.entries()) {
+    if (i) await page.keyboard.press("Enter");
+    await editor.pressSequentially(line, { delay: 25 });
+    await page.keyboard.press("Escape"); // or the next Enter takes a suggestion
+  }
   await wait(600);
   await click(page.getByRole("button", { name: "Run", exact: true }));
   await page.locator(".card.result table").waitFor();
-  await wait(1800);
-  await click(page.getByRole("button", { name: "Save…" }));
-  await page.getByLabel("Name", { exact: true }).pressSequentially("All headings", { delay: 60 });
-  await wait(900);
-  await click(page.getByRole("button", { name: "Save", exact: true }));
-  await page.locator(".saved-head").waitFor();
-  await wait(1300);
-
-  // A document, and the one it links to.
-  await click(page.getByRole("tab", { name: "Documents" }));
-  await click(page.getByRole("button", { name: "guides/getting-started.md", exact: true }));
-  await wait(1600);
-  await click(page.getByRole("button", { name: "the reference" }));
+  await scroll(260);
   await wait(2200);
+
+  // The runbook it found, and the one it links to.
+  await click(page.getByRole("tab", { name: "Documents" }));
+  await click(page.getByRole("button", { name: "runbooks/cache.md", exact: true }));
+  await wait(1800);
+  await click(page.getByRole("button", { name: "deployed" }));
+  await wait(2000);
 
   // A search, opened at the match.
   await click(page.getByRole("tab", { name: "Search" }));
   const words = page.locator("#panel-search input[type=search]").first();
   await click(words);
-  await words.pressSequentially("quota", { delay: 90 });
+  await words.pressSequentially("rollback", { delay: 90 });
   await page.keyboard.press("Enter");
   const hit = page.locator("#panel-search .hits .link").first();
   await hit.waitFor();
   await wait(900);
   await click(hit);
-  await wait(2600);
+  await wait(2400);
 }
 
 async function main() {
@@ -115,7 +136,7 @@ async function main() {
   let browser;
   try {
     const base = "http://" + (await addr);
-    const account = await signUp(base, data);
+    const account = await prepare(base, data);
     browser = await chromium.launch(); // not channel "chrome": its window frame leaves a grey strip in the video
     // Sign in off camera, so the recording starts on the console.
     const login = await browser.newPage();
@@ -124,6 +145,9 @@ async function main() {
     await login.fill("input[type=password]", account.password);
     await login.keyboard.press("Enter");
     await login.getByRole("heading", { name: "Databases" }).waitFor();
+    await login.getByRole("link", { name: "handbook" }).first().click();
+    await login.getByRole("tab", { name: "Query" }).waitFor();
+    const start = new URL(login.url()).pathname + "#query";
     const token = await login.evaluate(() => sessionStorage.getItem("marquire.token"));
     await login.close();
 
@@ -132,8 +156,8 @@ async function main() {
     await context.addInitScript(drawPointer);
     const page = await context.newPage();
     const started = Date.now();
-    await page.goto(base + "/databases");
-    await page.getByRole("heading", { name: "Databases" }).waitFor();
+    await page.goto(base + start);
+    await page.getByRole("textbox", { name: "Query" }).waitFor();
     const lead = (Date.now() - started) / 1000; // the blank page before the console appears
     await tour(page);
     const video = page.video();

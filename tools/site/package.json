@@ -1,0 +1,8 @@
+{
+  "name": "marquire-site",
+  "private": true,
+  "description": "Tools for make site. Nothing here is part of Marquire.",
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}
