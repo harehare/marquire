@@ -83,14 +83,12 @@ func confineAndExec(encoded string, args []string) error {
 		rules = append(rules, landlock.RWDirs(s.Paths.Write...).WithRefer())
 	}
 
-	if err := landlock.V4.RestrictPaths(rules...); err != nil {
-		return fmt.Errorf("restrict files: %w", err)
-	}
-
-	// Only connecting is restricted: mq-db has to listen.
-	connect := landlock.MustConfig(landlock.AccessNetSet(ll.AccessNetConnectTCP))
-	if err := connect.RestrictNet(); err != nil {
-		return fmt.Errorf("restrict the network: %w", err)
+	// Files and the network in one ruleset. Each ruleset refuses moves between directories unless it
+	// grants them itself, so a second one for the network alone would undo WithRefer above.
+	config := landlock.V4
+	config.HandledAccessNet = ll.AccessNetConnectTCP // only connecting: mq-db has to listen
+	if err := config.Restrict(rules...); err != nil {
+		return fmt.Errorf("restrict files and the network: %w", err)
 	}
 
 	if err := limitOpenFiles(maxOpenFiles); err != nil {

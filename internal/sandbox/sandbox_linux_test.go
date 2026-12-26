@@ -30,6 +30,12 @@ func TestMain(m *testing.M) {
 	_, err = os.ReadFile(os.Getenv("OTHER") + "/f")
 	report("read-other", err)
 	report("write-other", os.WriteFile(os.Getenv("OTHER")+"/g", nil, 0o600))
+	// mq-db builds a replacement in a directory of its own and moves it into place.
+	stage := os.Getenv("OWN") + "/stage"
+	_ = os.Mkdir(stage, 0o700)
+	_ = os.WriteFile(stage+"/new", nil, 0o600)
+	report("move-to-other", os.Rename(stage+"/new", os.Getenv("OTHER")+"/new"))
+	report("move-within-own", os.Rename(stage+"/new", os.Getenv("OWN")+"/g"))
 	_, err = os.ReadFile(os.Getenv("KEY"))
 	report("read-granted-file", err)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -104,7 +110,7 @@ func TestConfinement(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 
-	want := "read-own ok\nwrite-own ok\nread-other denied\nwrite-other denied\nread-granted-file ok\nlisten ok\nconnect denied\nudp denied\nunix-socket denied\nsignal-self ok\nsignal-parent denied\n"
+	want := "read-own ok\nwrite-own ok\nread-other denied\nwrite-other denied\nmove-to-other denied\nmove-within-own ok\nread-granted-file ok\nlisten ok\nconnect denied\nudp denied\nunix-socket denied\nsignal-self ok\nsignal-parent denied\n"
 	// The limit is the smaller of ours and the host's, and cannot be raised again.
 	var host syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &host); err != nil {
