@@ -1,7 +1,7 @@
 #!/bin/sh
 # Prepares a new Ubuntu server, once. Run as root from this directory:
 #
-#   sh setup.sh <mq-db version, such as 0.5.0>
+#   sh setup.sh <mq-db version, such as 0.5.1>
 set -eu
 version=${1:?usage: sh setup.sh <mq-db version>}
 here=$(cd "$(dirname "$0")" && pwd)

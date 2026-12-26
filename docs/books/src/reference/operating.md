@@ -4,7 +4,7 @@
 
 ```sh
 scp -r deploy/vps root@SERVER:/root/marquire-setup
-ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.0'   # once
+ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.1'   # once
 # edit /etc/marquire.env on the server, then:
 deploy/vps/deploy.sh root@SERVER
 ```

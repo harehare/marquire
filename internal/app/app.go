@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -541,6 +542,8 @@ func (a *App) RunAgent(ctx context.Context, baseURL string) error {
 		return err
 	}
 
+	WarnOldMqdb(a.log, bins)
+
 	remote, err := OpenBackupURL(a.settings.BackupURL)
 	if err != nil {
 		return err
@@ -592,6 +595,17 @@ func CheckMqdbVersion(version string) error {
 	}
 
 	return nil
+}
+
+// WarnOldMqdb says so when an mq-db reports a release before MinMqdbVersion. What it lacks fails
+// later, one feature at a time, with messages that do not name the cause.
+func WarnOldMqdb(log *slog.Logger, bins map[string]string) {
+	oldest, _ := parseVersion(MinMqdbVersion)
+	for version, bin := range bins {
+		if v, ok := parseVersion(version); ok && slices.Compare(v[:], oldest[:]) < 0 {
+			log.Warn("this mq-db is older than Marquire is written for: databases or some features may fail", "mqdb", bin, "version", version, "want", MinMqdbVersion+" or later")
+		}
+	}
 }
 
 // parseVersion reads "1.2.3", "v1.2.3" or "1.2.3-rc1" as three numbers.

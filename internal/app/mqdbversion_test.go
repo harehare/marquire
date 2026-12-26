@@ -1,6 +1,8 @@
 package app_test
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,5 +27,16 @@ func TestBinariesAcceptsAnOlderMqdb(t *testing.T) {
 
 	if m, err := app.Binaries(bin); err != nil || m["0.4.2"] != bin {
 		t.Fatalf("%v %v", m, err)
+	}
+}
+
+func TestAnOlderMqdbIsWarnedAbout(t *testing.T) {
+	for v, want := range map[string]bool{"0.4.2": true, "0.5.0": false, "0.10.0": false, "1.0.0": false} {
+		var out bytes.Buffer
+		app.WarnOldMqdb(slog.New(slog.NewTextHandler(&out, nil)), map[string]string{v: "mq-db"})
+
+		if got := out.Len() > 0; got != want {
+			t.Errorf("%s: warned = %v, want %v", v, got, want)
+		}
 	}
 }

@@ -15,14 +15,14 @@ One control plane is supported, with any number of [gateways](#gateways-apart-fr
 - An Ubuntu server with ports 80 and 443 open, and enough disk for databases and backups. A replicated database takes two to three times its size.
 - A DNS name pointing at the server (for example `marquire.example.com`).
 - An SMTP account for verification mail. Without working mail nobody can verify an address, and changes return `403 email-not-verified`.
-- A released `mq-db` 0.5.0 or later: `setup.sh` downloads it. `marquire` does not check this, and databases fail to start with an `mq-db` that lacks what it needs.
+- A released `mq-db` 0.5.0 or later: `setup.sh` downloads it. `marquire` only warns about an older one in its log, and databases fail to start with an `mq-db` that lacks what it needs.
 
 ## Steps
 
 1. **Prepare the server, once.** See [deploy/vps](../deploy/vps/README.md):
    ```sh
    scp -r deploy/vps root@SERVER:/root/marquire-setup
-   ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.0'
+   ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.1'
    ```
 2. **Configure** `/etc/marquire.env`: `MARQUIRE_TLS_DOMAIN`, `MARQUIRE_MAIL_URL` (URL-encode special characters in the password) and, to keep copies off the server, `MARQUIRE_BACKUP_URL`.
 3. **Deploy**, from your own machine:

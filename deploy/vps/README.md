@@ -11,7 +11,7 @@ else. Memory notes are at the end. Written for Ubuntu.
 
    ```sh
    scp -r deploy/vps root@SERVER:/root/marquire-setup
-   ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.0'
+   ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.1'
    ```
 
 4. Edit `/etc/marquire.env` on the server.
