@@ -7,7 +7,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,19 +15,17 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
-	"github.com/harehare/marquire/internal/cgroup"
-	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 )
 
-// backupDir is where one backup lives on this host. A backup is a directory in mq-db's own
-// layout (a base copy and the archived log), made and read only by mq-db.
+// backupDir is where one backup lives on this host. A backup is a directory in the
+// engine's own layout (for mq-db a base copy and the archived log), made and read only by it.
 func (a *Agent) backupDir(databaseID, backupID string) string {
 	return filepath.Join(a.Dir, "backups", databaseID, backupID)
 }
 
 // doneFile says the backup in dir was finished, and how big it is. It sits next to the directory,
-// not in it, so mq-db never sees it.
+// not in it, so the engine never sees it.
 func doneFile(dir string) string { return dir + ".done" }
 
 func readDone(dir string) (int64, bool) {
@@ -64,7 +61,7 @@ func (a *Agent) runOps(ctx context.Context, ops []agentapi.Op) {
 			}
 			var rep agentapi.OpReport
 			if err := a.Super.Call(ctx, "agent op", func() { rep = a.execute(ctx, op) }); err != nil {
-				rep = agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+				rep = failed("%v", err)
 			}
 
 			rep.Agent = a.ID
@@ -84,13 +81,6 @@ func (a *Agent) runOps(ctx context.Context, ops []agentapi.Op) {
 }
 
 func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
-	failed := func(format string, args ...any) agentapi.OpReport {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: fmt.Sprintf(format, args...)}
-	}
-	rejected := func(format string, args ...any) agentapi.OpReport {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: fmt.Sprintf(format, args...)}
-	}
-
 	if op.Kind == store.InstanceDeleteBackup {
 		dir := a.backupDir(op.DatabaseID, op.BackupID)
 		a.remoteMu.Lock()
@@ -116,7 +106,7 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 		return a.export(ctx, op)
 	}
 
-	bin, ok := a.Binaries[op.MqdbVersion]
+	e, ok := a.engine(op.MqdbVersion)
 	if !ok {
 		return failed("mq-db %s is not installed on agent %s", op.MqdbVersion, a.ID)
 	}
@@ -139,59 +129,51 @@ func (a *Agent) execute(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 	}
 
 	switch op.Kind {
-	case store.InstanceBranch:
-		return a.branch(ctx, bin, op)
+	case store.InstanceBranch, store.InstanceMerge, store.InstanceRevert, store.InstanceReset, store.InstanceResetFork:
+		return a.branchOp(ctx, e, op)
 	case store.InstanceDetach:
-		return a.detach(ctx, bin, op)
-	case store.InstanceMerge:
-		return a.merge(ctx, bin, op)
-	case store.InstanceRevert:
-		return a.revert(ctx, bin, op)
-	case store.InstanceReset:
-		return a.reset(ctx, bin, op, false)
-	case store.InstanceResetFork:
-		return a.reset(ctx, bin, op, true)
+		return a.detach(ctx, e, op)
 	case store.InstanceBackup:
-		return a.backup(ctx, bin, op)
+		return a.backup(ctx, e, op)
 	case store.InstanceRestore:
-		return a.restore(ctx, bin, op)
+		return a.restore(ctx, e, op)
 	case store.InstanceCompact:
-		return a.compact(ctx, bin, op)
+		return a.compact(ctx, e, op)
 	case store.InstanceMeasure:
-		return a.measure(ctx, bin, op)
+		return a.measure(ctx, e, op)
 	}
 
 	return rejected("unknown op kind %q", op.Kind)
 }
 
-func (a *Agent) backup(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
+func (a *Agent) backup(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
 	dir := a.backupDir(op.DatabaseID, op.BackupID)
 	if n, ok := readDone(dir); ok {
 		a.syncSoon()
 		return agentapi.OpReport{State: store.InstanceOpSucceeded, Bytes: n}
 	}
 
-	storePath := filepath.Join(a.instDir(op.DatabaseID), "store.mq-db")
+	storePath := a.storePath(e, op.DatabaseID)
 	if _, err := os.Stat(storePath); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database"}
+		return rejected("this host has no store for the database")
 	}
 	// A leftover from an interrupted try is not a backup.
 	if err := os.RemoveAll(dir); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
 
-	if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{filepath.Dir(dir)}}, bin, a.instDir(op.DatabaseID), "backup", "--db", storePath, "--to", dir); err != nil {
+	if err := e.backup(ctx, storePath, dir); err != nil {
 		_ = os.RemoveAll(dir)
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "mq-db backup: " + out}
+		return failure(err)
 	}
 
 	n := dirSize(dir)
 	if err := writeFileAtomic(doneFile(dir), []byte(strconv.FormatInt(n, 10))); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
 	a.syncSoon()
 
@@ -200,15 +182,15 @@ func (a *Agent) backup(ctx context.Context, bin string, op agentapi.Op) agentapi
 
 // restore builds the new database's store from a backup held on this host. The instance does not
 // exist yet; once the store is there, starting the instance just opens it.
-func (a *Agent) restore(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
+func (a *Agent) restore(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
 	src := a.backupDir(op.SourceDatabaseID, op.BackupID)
 	if ok, err := a.ensureLocal(ctx, op.SourceDatabaseID, op.BackupID); err != nil {
 		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "fetch the backup: " + err.Error()}
 	} else if !ok {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no such backup"}
+		return rejected("this host has no such backup")
 	}
 	dst := a.instDir(op.DatabaseID)
-	storePath := filepath.Join(dst, "store.mq-db")
+	storePath := a.storePath(e, op.DatabaseID)
 	marker := filepath.Join(dst, "restored-from")
 
 	from := op.SourceDatabaseID + "/" + op.BackupID
@@ -217,78 +199,30 @@ func (a *Agent) restore(ctx context.Context, bin string, op agentapi.Op) agentap
 			return agentapi.OpReport{State: store.InstanceOpSucceeded, Bytes: fileSize(storePath)} // done before; only the report was lost
 		}
 
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "the new database already has a store"}
+		return rejected("the new database already has a store")
 	}
 
 	if err := os.MkdirAll(dst, 0o700); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
 
 	if err := writeFileAtomic(marker, []byte(from)); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
-	_ = os.Remove(storePath + ".restoring") // an interrupted try
 
-	args := []string{"restore", "--from", src, "--output", storePath}
-	if op.ToTime != "" {
-		args = append(args, "--to-time", op.ToTime)
-	}
 	a.archiveMu.Lock() // the log must not grow while it is read
-	out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{src}}, bin, dst, args...)
+	err := e.restore(ctx, src, storePath, op.ToTime)
 	a.archiveMu.Unlock()
 
 	if err != nil {
-		if strings.Contains(out, "no base backup was taken before that point") {
-			return agentapi.OpReport{State: store.InstanceOpRejected, Message: "that time is before the backup was taken"}
-		}
-
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "mq-db restore: " + out}
+		return failure(err)
 	}
 
-	if err := a.enableWAL(ctx, bin, dst); err != nil {
+	if err := e.startLog(ctx, storePath); err != nil {
 		a.Log.Warn("restored store has no write-ahead log", "database", op.DatabaseID, "error", err)
 	}
 
 	return agentapi.OpReport{State: store.InstanceOpSucceeded, Bytes: fileSize(storePath)}
-}
-
-// enableWAL turns on the write-ahead log of a store nobody has open, so later backups can be
-// restored to a point in time.
-func (a *Agent) enableWAL(ctx context.Context, bin, dir string) error {
-	out, err := a.mqdb(ctx, sandbox.Paths{}, bin, dir, "wal", "enable", "--db", filepath.Join(dir, "store.mq-db"))
-	if err != nil {
-		return fmt.Errorf("%s", out)
-	}
-
-	return nil
-}
-
-// mqdb runs one mq-db command in dir and returns its output, trimmed to the tail on failure.
-// It runs in dir, which it may write, along with whatever grant names.
-func (a *Agent) mqdb(ctx context.Context, grant sandbox.Paths, bin, dir string, args ...string) (string, error) {
-	grant.Write = append(grant.Write, dir)
-	cmd, group, err := a.command(ctx, grant, cgroup.Limits{}, bin, args...)
-	if err != nil {
-		return err.Error(), err
-	}
-	defer group.Release()
-	cmd.Dir, cmd.Env = dir, minimalEnv(dir)
-	out, err := cmd.CombinedOutput()
-
-	s := strings.TrimSpace(string(out))
-	if len(s) > 1500 {
-		s = s[len(s)-1500:]
-	}
-
-	if err != nil {
-		if s == "" {
-			s = err.Error()
-		}
-
-		return s, err
-	}
-
-	return s, nil
 }
 
 func dirSize(dir string) int64 {
@@ -348,10 +282,13 @@ func (a *Agent) archiveAll(ctx context.Context) {
 	versions := a.dbs.versions()
 
 	for id, version := range versions {
-		bin, ok := a.Binaries[version]
+		e, ok := a.engine(version)
+		if !ok || a.dbs.get(id).compacting {
+			continue
+		}
 
-		storePath := filepath.Join(a.instDir(id), "store.mq-db")
-		if !ok || !exists(storePath) || a.dbs.get(id).compacting {
+		storePath := a.storePath(e, id)
+		if !exists(storePath) {
 			continue
 		}
 
@@ -364,12 +301,12 @@ func (a *Agent) archiveAll(ctx context.Context) {
 			if isReplica(filepath.Base(strings.TrimSuffix(done, ".done"))) {
 				continue // replicate keeps these
 			}
-			a.archive(ctx, bin, storePath, strings.TrimSuffix(done, ".done"))
+			a.archive(ctx, e, storePath, strings.TrimSuffix(done, ".done"))
 		}
 	}
 }
 
-func (a *Agent) archive(ctx context.Context, bin, storePath, dir string) {
+func (a *Agent) archive(ctx context.Context, e engine, storePath, dir string) {
 	a.archiveMu.Lock()
 	defer a.archiveMu.Unlock()
 
@@ -380,12 +317,12 @@ func (a *Agent) archive(ctx context.Context, bin, storePath, dir string) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{dir}}, bin, filepath.Dir(storePath), "wal", "archive", "--db", storePath, "--to", dir)
+	err := e.archive(ctx, storePath, dir)
 	switch {
 	case err == nil:
 		a.archiveFailures.clear(dir)
-	case a.archiveFailures.news(dir, out):
-		a.Log.Warn("cannot archive the write-ahead log", "backup", dir, "error", out)
+	case a.archiveFailures.news(dir, err.Error()):
+		a.Log.Warn("cannot archive the write-ahead log", "backup", dir, "error", err)
 	}
 }
 
@@ -401,14 +338,14 @@ type Uploader interface {
 func (a *Agent) export(ctx context.Context, op agentapi.Op) agentapi.OpReport {
 	up, ok := a.Control.(Uploader)
 	if !ok {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this agent cannot upload"}
+		return rejected("this agent cannot upload")
 	}
 
 	dir := a.backupDir(op.DatabaseID, op.BackupID)
 	if ok, err := a.ensureLocal(ctx, op.DatabaseID, op.BackupID); err != nil {
 		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "fetch the backup: " + err.Error()}
 	} else if !ok {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no such backup"}
+		return rejected("this host has no such backup")
 	}
 	// A backup being deleted or archived into must not change under the reader.
 	a.archiveMu.Lock()

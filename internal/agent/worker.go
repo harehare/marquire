@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
-	"github.com/harehare/marquire/internal/cgroup"
-	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 	"github.com/harehare/marquire/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
@@ -108,7 +106,7 @@ func (w *worker) loop(ctx context.Context) {
 			p := w.proc
 			w.proc = nil
 			w.a.Tel.M.AgentProcessRestarts.Add(ctx, 1)
-			msg := fmt.Sprintf("mq-db exited: %v; %s", p.exitErr(), p.tail.String())
+			msg := fmt.Sprintf("%s exited: %v; %s", p.engine.name(), p.exitErr(), p.tail.String())
 			w.log().Warn("process exited", "message", msg)
 			w.report(ctx, w.cur, store.PhaseFailed, "", msg)
 
@@ -236,7 +234,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		return nil, false
 	}
 
-	bin, ok := w.a.Binaries[in.MqdbVersion]
+	e, ok := w.a.engine(in.MqdbVersion)
 	if !ok {
 		w.report(ctx, in, store.PhaseFailed, "", fmt.Sprintf("mq-db %s is not installed on agent %s", in.MqdbVersion, w.a.ID))
 		return later(30 * time.Second), false
@@ -245,9 +243,9 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 	if w.a.storeEpoch(w.id) != in.Epoch {
 		w.stop() // whatever runs is on an older store
 	}
-	prepare := func() error { return w.a.initStore(ctx, bin, w.a.instDir(w.id)) }
+	prepare := func() error { return w.a.initStore(ctx, e, w.id) }
 	if in.Epoch > 0 || in.Copied { // it has data somewhere: an empty store would hide its loss
-		prepare = func() error { return w.a.rebuild(ctx, bin, in) }
+		prepare = func() error { return w.a.rebuild(ctx, e, in) }
 	}
 
 	if err := prepare(); err != nil {
@@ -284,11 +282,11 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		return nil, false
 	}
 
-	spec := specKey(in)
+	spec := specKey(e, in)
 	if w.proc != nil && w.proc.spec == spec {
 		if keysFingerprint(in) != w.proc.fp {
 			// Only the keys changed: reload them in place, so rotating a key interrupts no query.
-			if err := w.proc.reloadKeys(w.a.instDir(w.id), in, w.a.KeyReloadTimeout); err != nil {
+			if err := w.proc.reloadKeys(w.a.storePath(e, w.id), in, w.a.KeyReloadTimeout); err != nil {
 				w.log().Warn("cannot reload keys in place; restarting", "error", err)
 				w.stop()
 			} else {
@@ -313,7 +311,7 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 	var last error
 
 	for attempt := 1; attempt <= 3 && ctx.Err() == nil; attempt++ {
-		p, err := start(ctx, w.a, bin, in)
+		p, err := start(ctx, w.a, e, in)
 		if err == nil {
 			w.proc = p
 			w.epoch = in.KeyEpoch
@@ -325,38 +323,32 @@ func (w *worker) converge(ctx context.Context, in agentapi.Instance) (retry <-ch
 		last = err
 		w.log().Warn("start failed", "attempt", attempt, "error", err)
 	}
-	w.report(ctx, in, store.PhaseFailed, "", "cannot start mq-db: "+fmt.Sprint(last))
+	w.report(ctx, in, store.PhaseFailed, "", fmt.Sprintf("cannot start %s: %v", e.name(), last))
 	d := w.backoff
 	w.backoff = min(w.backoff*2, 30*time.Second)
 
 	return later(d), false
 }
 
-// specKey identifies what the running process was started with; a change means a restart.
-func specKey(in agentapi.Instance) string {
+// specKey identifies what the running process was started with; a change means a restart. The rest
+// of the config is the control plane's or the gateway's business (when to stop it, who may write).
+func specKey(e engine, in agentapi.Instance) string {
 	b, _ := json.Marshal(struct {
 		V string
 		C any
-	}{in.MqdbVersion, processConfig(in.Config)})
+	}{in.MqdbVersion, e.processConfig(in.Config)})
 
 	return string(b)
-}
-
-// processConfig is what of c the process is started with. The rest is the control plane's or the
-// gateway's business (when to stop it, who may write, what to note), so changing that does not
-// restart mq-db. A setting that becomes one of its arguments belongs here.
-func processConfig(c store.DatabaseConfig) store.DatabaseConfig {
-	return store.DatabaseConfig{TimeoutS: c.TimeoutS, RateLimitRPS: c.RateLimitRPS}
 }
 
 // size reads how big the running database is, as something to add to a report; nil if no
 // process runs or it cannot say.
 func (w *worker) size() func(*agentapi.Report) {
-	if w.proc == nil {
+	if w.proc == nil || len(w.proc.keys) == 0 {
 		return nil
 	}
 
-	b, d, err := w.proc.measure()
+	b, d, err := w.proc.engine.measure(w.proc.at, w.proc.keys[0])
 	if err != nil {
 		w.log().Info("cannot measure", "error", err)
 		return nil
@@ -383,41 +375,19 @@ func (w *worker) stop() {
 	_ = os.Remove(filepath.Join(w.a.instDir(w.id), "pid"))
 }
 
-// initStore creates the instance's store if it does not exist yet: an empty one, from an empty
-// directory, with its write-ahead log on so backups can be restored to a point in time.
-func (a *Agent) initStore(ctx context.Context, bin, dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// initStore creates the instance's store if it does not exist yet.
+func (a *Agent) initStore(ctx context.Context, e engine, id string) error {
+	if err := os.MkdirAll(a.instDir(id), 0o700); err != nil {
 		return err
 	}
 
-	storePath := filepath.Join(dir, "store.mq-db")
-	if _, err := os.Stat(storePath); err == nil {
+	storePath := a.storePath(e, id)
+	if exists(storePath) {
 		return nil
-	}
-
-	empty := filepath.Join(dir, "empty")
-	if err := os.MkdirAll(empty, 0o700); err != nil {
-		return err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd, group, err := a.command(ctx, sandbox.Paths{Write: []string{dir}}, cgroup.Limits{}, bin, "index", "-o", storePath, "empty")
-	if err != nil {
-		return err
-	}
-	defer group.Release()
-	cmd.Dir = dir
 
-	cmd.Env = minimalEnv(dir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		_ = os.Remove(storePath)
-		return fmt.Errorf("%w: %s", err, out)
-	}
-
-	if err := a.enableWAL(ctx, bin, dir); err != nil {
-		a.Log.Warn("new store has no write-ahead log", "dir", dir, "error", err)
-	}
-
-	return nil
+	return e.create(ctx, storePath)
 }

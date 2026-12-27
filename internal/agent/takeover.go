@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
-	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -86,9 +85,9 @@ func (a *Agent) forget(ctx context.Context, databaseID string) {
 
 // rebuild makes sure this host's store is the one of the database's current epoch, making it
 // from the replica if not. It never makes an empty one.
-func (a *Agent) rebuild(ctx context.Context, bin string, in agentapi.Instance) error {
+func (a *Agent) rebuild(ctx context.Context, e engine, in agentapi.Instance) error {
 	dir := a.instDir(in.ID)
-	storePath := filepath.Join(dir, "store.mq-db")
+	storePath := a.storePath(e, in.ID)
 
 	if a.storeEpoch(in.ID) == in.Epoch && exists(storePath) {
 		return nil
@@ -125,12 +124,12 @@ func (a *Agent) rebuild(ctx context.Context, bin string, in agentapi.Instance) e
 		return err
 	}
 
-	if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{a.backupDir(in.ID, name)}}, bin, dir, "restore", "--from", a.backupDir(in.ID, name), "--output", storePath); err != nil {
+	if err := e.restore(ctx, a.backupDir(in.ID, name), storePath, ""); err != nil {
 		_ = os.Remove(storePath)
-		return fmt.Errorf("mq-db restore: %s", out)
+		return err
 	}
 
-	if err := a.enableWAL(ctx, bin, dir); err != nil {
+	if err := e.startLog(ctx, storePath); err != nil {
 		return fmt.Errorf("cannot start a log for the rebuilt store: %w", err)
 	}
 	// The rebuilt store has its own log, which cannot continue the fetched copy's: a new base is

@@ -3,7 +3,6 @@
 package agent
 
 import (
-	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -76,7 +75,7 @@ func (d DataPath) check() error {
 	return nil
 }
 
-// dataClient calls this agent's own mq-db processes.
+// dataClient calls this agent's own servers.
 func (a *Agent) dataClient(timeout time.Duration) *http.Client {
 	return &http.Client{Transport: a.dataTransport, Timeout: timeout}
 }
@@ -98,12 +97,12 @@ func newDataTransport(d DataPath) http.RoundTripper {
 	return t
 }
 
-// endpoints turns the address mq-db says it listens on into the one the agent dials and the one
+// endpoints turns the address a server says it listens on into the one the agent dials and the one
 // it reports to the control plane.
 func (d DataPath) endpoints(listening string) (local, reported string, err error) {
 	host, port, err := net.SplitHostPort(listening)
 	if err != nil {
-		return "", "", fmt.Errorf("mq-db reports an unusable address %q: %w", listening, err)
+		return "", "", fmt.Errorf("the database reports an unusable address %q: %w", listening, err)
 	}
 
 	if isUnspecified(host) {
@@ -117,27 +116,7 @@ func (d DataPath) endpoints(listening string) (local, reported string, err error
 	return "https://" + net.JoinHostPort(host, port), "https://" + net.JoinHostPort(d.advertise(), port), nil
 }
 
-// ready asks mq-db's readiness probe, which needs no key and turns 503 once it is shutting down.
-func (a *Agent) ready(ctx context.Context, url string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/health/ready", nil)
-	if err != nil {
-		return err
-	}
-
-	res, err := a.dataClient(2 * time.Second).Do(req)
-	if err != nil {
-		return err
-	}
-	res.Body.Close()
-
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("the readiness probe answered %d", res.StatusCode)
-	}
-
-	return nil
-}
-
-// absData resolves the certificate paths: mq-db runs in other directories.
+// absData resolves the certificate paths: servers run in other directories.
 func absData(d DataPath) DataPath {
 	for _, p := range []*string{&d.CertFile, &d.KeyFile} {
 		if *p == "" {

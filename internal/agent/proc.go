@@ -6,11 +6,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,13 +23,13 @@ import (
 	"github.com/harehare/marquire/internal/sandbox"
 )
 
-// proc is one running mq-db.
+// proc is one running database server.
 type proc struct {
+	engine  engine
 	group   *cgroup.Group // nil when nothing is limited
 	cmd     *exec.Cmd
-	url     string // where the agent reaches it, such as http://127.0.0.1:1234
+	at      endpoint
 	addr    string // what the control plane is told
-	client  func(time.Duration) *http.Client
 	spec    string
 	fp      string   // keysFingerprint of the keys it accepts
 	keys    []string // the full keys it accepts, as of the last start or reload
@@ -100,50 +98,15 @@ func (r *ring) String() string {
 	return s
 }
 
-// command prepares one run of mq-db that may reach only what grant names, and use only what the
-// agent's limits allow. Call release when it is done, whether or not it started.
-func (a *Agent) command(ctx context.Context, grant sandbox.Paths, limits cgroup.Limits, bin string, args ...string) (*exec.Cmd, *cgroup.Group, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	if a.Sandbox {
-		var err error
-		if cmd, err = sandbox.Command(ctx, grant, bin, args...); err != nil {
-			return nil, nil, err
-		}
-	}
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-
-	g, err := a.Cgroup.Attach(cmd, args[0], limits)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return cmd, g, nil
-}
-
-// minimalEnv is all a child gets: not the agent's environment, which holds the agent token.
-// TMPDIR is the database's own directory: mq-db keeps its lock files in the temporary directory,
-// and the sandbox lets it write nowhere else.
-func minimalEnv(home string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + home}
-}
-
-// listening is the first line mq-db prints on stdout once it is bound: the address it actually got.
-type listening struct {
-	Event string `json:"event"`
-	Addr  string `json:"addr"`
-}
-
-// listenAddress is the address mq-db is told to listen on. A name is looked up here: a sandboxed
-// mq-db cannot ask a name server, which takes UDP.
+// listenAddress is the address a server is told to listen on. A name is looked up here: a sandboxed
+// one cannot ask a name server, which takes UDP.
 func (a *Agent) listenAddress(ctx context.Context) string {
 	host := a.Data.host()
 	if !a.Sandbox || net.ParseIP(host) != nil {
 		return host
 	}
 
-	// On failure mq-db gets the name, and reports what it cannot do with it.
+	// On failure the server gets the name, and reports what it cannot do with it.
 	if addrs, err := net.DefaultResolver.LookupHost(ctx, host); err == nil {
 		return addrs[0]
 	}
@@ -151,28 +114,13 @@ func (a *Agent) listenAddress(ctx context.Context) string {
 	return host
 }
 
-func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*proc, error) {
+func start(ctx context.Context, a *Agent, e engine, in agentapi.Instance) (*proc, error) {
 	dir := a.instDir(in.ID)
-	// Port 0: mq-db picks a free port and reports it, so two instances cannot race for one.
-	// --writable: a managed database is one its owner can put data into.
-	grace := max(int(a.StopTimeout/time.Second)-1, 1)
-	args := []string{"serve", "--db", filepath.Join(dir, "store.mq-db"), "--host", a.listenAddress(ctx), "--port", "0",
-		"--writable", "--shutdown-timeout", strconv.Itoa(grace)}
-	// Keys are only in a file of hashes, never in argv or the environment.
-	keys, err := writeKeysFile(dir, in)
+	o := serveOptions{host: a.listenAddress(ctx), grace: max(a.StopTimeout-time.Second, time.Second), certFile: a.Data.CertFile, keyFile: a.Data.KeyFile}
+
+	args, err := e.serve(a.storePath(e, in.ID), in, o)
 	if err != nil {
 		return nil, err
-	}
-
-	args = append(args, "--keys-file", keys)
-	if a.Data.secure() {
-		args = append(args, "--tls-cert", a.Data.CertFile, "--tls-key", a.Data.KeyFile)
-	}
-
-	args = append(args, queryLimits(in)...)
-
-	if in.Config.RateLimitRPS != nil {
-		args = append(args, "--rate-limit", strconv.Itoa(*in.Config.RateLimitRPS))
 	}
 	out := &ring{secrets: secrets(in)}
 	grant := sandbox.Paths{Write: []string{dir}}
@@ -180,14 +128,14 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		grant.MaxFileBytes = in.Limits.MaxFileBytes
 	}
 	// A branch reads the pages it shares from its base's file, and writes none of them.
-	if base := a.cowBase(in.ID); base != "" {
-		grant.Read = append(grant.Read, filepath.Join(a.instDir(base), "store.mq-db"))
+	if base := a.basePath(e, in.ID); base != "" {
+		grant.Read = append(grant.Read, base)
 	}
 	if a.Data.secure() {
 		grant.Read = append(grant.Read, a.Data.CertFile, a.Data.KeyFile)
 	}
 	// The context does not stop it: terminate does, in order.
-	cmd, group, err := a.command(context.Background(), grant, limitsOf(in), bin, args...)
+	cmd, group, err := e.command(context.Background(), grant, limitsOf(in), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +165,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		return nil, err
 	}
 	started = true
-	p := &proc{group: group, cmd: cmd, client: a.dataClient, spec: specKey(in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
+	p := &proc{engine: e, group: group, cmd: cmd, at: endpoint{client: a.dataClient}, spec: specKey(e, in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
 	addrs := make(chan string, 1)
 
 	go func() {
@@ -225,16 +173,15 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 		r := bufio.NewReader(stdout)
 		line, _ := r.ReadString('\n')
 
-		var l listening
-		if json.Unmarshal([]byte(line), &l) == nil && l.Event == "listening" {
-			addrs <- l.Addr
+		if addr, ok := e.listening(line); ok {
+			addrs <- addr
 		} else {
 			_, _ = out.Write([]byte(line))
 		}
 		_, _ = io.Copy(out, r)
 	}()
 	go func() { p.err = cmd.Wait(); group.Release(); close(p.done) }()
-	_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintf("%d %s\n", cmd.Process.Pid, bin)), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintf("%d %s\n", cmd.Process.Pid, e.program())), 0o600)
 
 	deadline := time.Now().Add(a.StartTimeout)
 	var notReady error
@@ -247,15 +194,15 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 			p.terminate(a.StopTimeout)
 			return nil, ctx.Err()
 		case listening := <-addrs:
-			if p.url, p.addr, err = a.Data.endpoints(listening); err != nil {
+			if p.at.url, p.addr, err = a.Data.endpoints(listening); err != nil {
 				p.terminate(a.StopTimeout)
 				return nil, err
 			}
 		case <-time.After(100 * time.Millisecond):
 		}
 
-		if p.url != "" {
-			if notReady = a.ready(ctx, p.url); notReady == nil {
+		if p.at.url != "" {
+			if notReady = e.ready(ctx, p.at); notReady == nil {
 				return p, nil
 			}
 		}
@@ -268,7 +215,7 @@ func start(ctx context.Context, a *Agent, bin string, in agentapi.Instance) (*pr
 	}
 }
 
-// adopt stops mq-db processes a previous agent left behind (it crashed or was killed), so a
+// adopt stops database servers a previous agent left behind (it crashed or was killed), so a
 // restarted agent never runs two copies against one store.
 func (a *Agent) adopt() {
 	files, _ := filepath.Glob(filepath.Join(a.Dir, "*", "pid"))
@@ -281,7 +228,7 @@ func (a *Agent) adopt() {
 		fields := strings.Fields(string(b))
 		if len(fields) == 2 {
 			if pid, err := strconv.Atoi(fields[0]); err == nil && pid > 1 && sameProgram(pid, fields[1]) {
-				a.Log.Warn("stopping a leftover mq-db", "pid", pid, "file", f)
+				a.Log.Warn("stopping a leftover database server", "pid", pid, "file", f)
 
 				_ = syscall.Kill(pid, syscall.SIGTERM)
 				for i := 0; i < 50 && syscall.Kill(pid, 0) == nil; i++ {
@@ -305,51 +252,6 @@ func sameProgram(pid int, bin string) bool {
 	}
 
 	return filepath.Base(strings.TrimSpace(string(out))) == filepath.Base(bin)
-}
-
-// Bounds of what mq-db takes on at once, per core and per byte of memory it is given.
-const (
-	queriesPerCPU         = 8
-	minConcurrentQueries  = 4
-	memoryPerIntermediate = 256 // bytes of the memory limit for each row a join may build
-)
-
-// queryTimeout is how long one request may run, in seconds: the database's own setting, within
-// what the plan allows. Zero is no limit.
-func queryTimeout(in agentapi.Instance) int {
-	most := 0
-	if in.Limits != nil {
-		most = in.Limits.QueryTimeoutS
-	}
-
-	if own := in.Config.TimeoutS; own != nil && (most == 0 || *own < most) {
-		return *own
-	}
-
-	return most
-}
-
-// queryLimits are the arguments that keep one query from taking the whole database, or running
-// for ever.
-func queryLimits(in agentapi.Instance) []string {
-	var args []string
-	if s := queryTimeout(in); s > 0 {
-		args = append(args, "--timeout", strconv.Itoa(s))
-	}
-
-	if l := in.Limits; l != nil {
-		cpus := l.CPUs
-		if cpus <= 0 {
-			cpus = 1
-		}
-		args = append(args, "--max-concurrent-queries", strconv.Itoa(max(minConcurrentQueries, int(cpus*queriesPerCPU))))
-
-		if l.MemoryBytes > 0 {
-			args = append(args, "--max-intermediate-rows", strconv.FormatInt(l.MemoryBytes/memoryPerIntermediate, 10))
-		}
-	}
-
-	return args
 }
 
 // limitsOf is what the control plane says this database may use.

@@ -1,3 +1,5 @@
+//go:build unix
+
 package agent
 
 import (
@@ -18,7 +20,7 @@ func TestSpecKeyIgnoresWhatTheProcessDoesNotUse(t *testing.T) {
 	same.Config.SearchLog = &yes
 	same.Config.Protected, same.Config.RequireReview, same.Config.ReviewByAdmins = &yes, &yes, &yes
 
-	if specKey(base) != specKey(same) {
+	if specKey(mqdb{}, base) != specKey(mqdb{}, same) {
 		t.Fatal("a setting the process is not started with restarted it")
 	}
 
@@ -26,14 +28,14 @@ func TestSpecKeyIgnoresWhatTheProcessDoesNotUse(t *testing.T) {
 	other := base
 	other.Config.TimeoutS = &slower
 
-	if specKey(base) == specKey(other) {
+	if specKey(mqdb{}, base) == specKey(mqdb{}, other) {
 		t.Fatal("a change of the timeout did not restart it")
 	}
 
 	newer := base
 	newer.MqdbVersion = "0.5.1"
 
-	if specKey(base) == specKey(newer) {
+	if specKey(mqdb{}, base) == specKey(mqdb{}, newer) {
 		t.Fatal("a new mq-db version did not restart it")
 	}
 }

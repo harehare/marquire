@@ -3,9 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
-	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/harehare/marquire/internal/agentapi"
@@ -44,41 +41,11 @@ func keysFingerprint(in agentapi.Instance) string {
 	return datakey.Hash(string(b))
 }
 
-// writeKeysFile lists the accepted keys by hash, so the file reveals none of them: the instance's
-// own key with every scope, and the keys derived from it. It lives beside the store, outside the
-// directory mq-db runs in.
-func writeKeysFile(dir string, in agentapi.Instance) (string, error) {
-	type entry struct {
-		ID     string   `json:"id"`
-		SHA256 string   `json:"sha256"`
-		Scopes []string `json:"scopes"`
-	}
-	var keys []entry
-
-	for _, k := range accepted(in) {
-		for _, t := range append([]datakey.Tier{datakey.Admin}, datakey.Tiers...) {
-			keys = append(keys, entry{string(t) + k.suffix, datakey.Hash(datakey.Derive(k.key, t)), t.Scopes()})
-		}
-	}
-
-	b, err := json.Marshal(map[string]any{"keys": keys})
-	if err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, "keys.json")
-
-	return path, writeFileAtomic(path, b)
-}
-
-// reloadKeys makes a running mq-db accept exactly the keys of in, without restarting it: it
-// rewrites the keys file, sends SIGHUP and then checks, with each key's monitor key, that the
-// added keys work and the removed ones do not. An error means the caller should restart it.
-func (p *proc) reloadKeys(dir string, in agentapi.Instance, wait time.Duration) error {
-	if _, err := writeKeysFile(dir, in); err != nil {
-		return err
-	}
-
-	if err := p.cmd.Process.Signal(sighup); err != nil {
+// reloadKeys makes a running server accept exactly the keys of in, without restarting it, and
+// checks that the added keys work and the removed ones do not. An error means the caller should
+// restart it.
+func (p *proc) reloadKeys(storePath string, in agentapi.Instance, wait time.Duration) error {
+	if err := p.engine.replaceKeys(storePath, in, p.cmd.Process); err != nil {
 		return err
 	}
 
@@ -86,16 +53,16 @@ func (p *proc) reloadKeys(dir string, in agentapi.Instance, wait time.Duration) 
 	for _, k := range accepted(in) {
 		now[k.key] = true
 	}
-	want := map[string]bool{} // monitor key -> must work
+	want := map[string]bool{} // key -> must work
 
 	for _, k := range p.keys {
 		if !now[k] {
-			want[datakey.Derive(k, datakey.Monitor)] = false
+			want[k] = false
 		}
 	}
 
 	for k := range now {
-		want[datakey.Derive(k, datakey.Monitor)] = true
+		want[k] = true
 	}
 	deadline := time.Now().Add(wait)
 
@@ -130,22 +97,8 @@ func keyList(in agentapi.Instance) []string {
 }
 
 func (p *proc) keysApplied(want map[string]bool) bool {
-	c := p.client(2 * time.Second)
-
 	for key, ok := range want {
-		req, err := http.NewRequest("GET", p.url+"/version", nil)
-		if err != nil {
-			return false
-		}
-		req.Header.Set("Authorization", "Bearer "+key)
-
-		res, err := c.Do(req)
-		if err != nil {
-			return false
-		}
-		res.Body.Close()
-
-		if (res.StatusCode == 200) != ok {
+		if got, err := p.engine.accepts(p.at, key); err != nil || got != ok {
 			return false
 		}
 	}
@@ -154,7 +107,6 @@ func (p *proc) keysApplied(want map[string]bool) bool {
 }
 
 var (
-	sighup           = syscall.SIGHUP
-	errExited        = errors.New("mq-db exited while reloading keys")
-	errReloadTimeout = errors.New("mq-db did not apply the new keys in time")
+	errExited        = errors.New("the server exited while reloading keys")
+	errReloadTimeout = errors.New("the server did not apply the new keys in time")
 )

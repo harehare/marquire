@@ -25,6 +25,10 @@ import (
 	"github.com/harehare/marquire/internal/telemetry"
 )
 
+// measureEvery is how often a running instance's size is read. It is the only thing the agent
+// asks a server for besides starting it.
+const measureEvery = time.Minute
+
 // Control is the agent's view of the control plane (satisfied by *agentapi.Client).
 type Control interface {
 	Work(ctx context.Context, agent, etag string, wait time.Duration) (agentapi.List, string, bool, error)

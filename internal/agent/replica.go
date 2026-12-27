@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/harehare/marquire/internal/sandbox"
 )
 
 const (
@@ -177,12 +175,12 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 		return fmt.Errorf("this agent has no backup destination (--backup-url), so nothing is copied")
 	}
 
-	bin, ok := a.Binaries[version]
+	e, ok := a.engine(version)
 	if !ok {
 		return fmt.Errorf("mq-db %s is not installed", version)
 	}
 
-	storePath := filepath.Join(a.instDir(databaseID), "store.mq-db")
+	storePath := a.storePath(e, databaseID)
 	if !exists(storePath) {
 		return nil // not made yet
 	}
@@ -219,9 +217,9 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 			return err
 		}
 
-		if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{filepath.Dir(dir)}}, bin, a.instDir(databaseID), "backup", "--db", storePath, "--to", dir); err != nil {
+		if err := e.backup(ctx, storePath, dir); err != nil {
 			_ = os.RemoveAll(dir)
-			return fmt.Errorf("mq-db backup: %s", out)
+			return err
 		}
 
 		if err := writeFileAtomic(doneFile(dir), []byte(strconv.FormatInt(dirSize(dir), 10))); err != nil {
@@ -230,11 +228,11 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 		current = dir
 	} else {
 		a.archiveMu.Lock()
-		out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{current}}, bin, a.instDir(databaseID), "wal", "archive", "--db", storePath, "--to", current)
+		err := e.archive(ctx, storePath, current)
 		a.archiveMu.Unlock()
 
 		if err != nil {
-			return fmt.Errorf("mq-db wal archive: %s", out)
+			return err
 		}
 	}
 

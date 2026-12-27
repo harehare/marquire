@@ -1,3 +1,5 @@
+//go:build unix
+
 package agent
 
 import (
@@ -7,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/harehare/marquire/internal/agentapi"
-	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -27,23 +28,23 @@ func (a *Agent) cowBase(id string) string {
 }
 
 // branch makes the instance a copy-on-write branch of another instance whose store is on this
-// host. mq-db makes it at once, whatever the size: the branch file holds only what it writes, and
+// host. It is made at once, whatever the size: the branch file holds only what it writes, and
 // reads the rest from the base's file, which must therefore stay where it is and be left alone
 // (the control plane keeps it from being compacted, upgraded or deleted meanwhile). The branch has
 // no write-ahead log, so nothing here archives, replicates or backs it up.
-func (a *Agent) branch(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
+func (a *Agent) branch(ctx context.Context, e engine, b brancher, op agentapi.Op) agentapi.OpReport {
 	base := op.SourceDatabaseID
-	basePath := filepath.Join(a.instDir(base), "store.mq-db")
+	basePath := a.storePath(e, base)
 
 	if !exists(basePath) {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database to branch from"}
+		return rejected("this host has no store for the database to branch from")
 	}
 
 	if a.cowBase(base) != "" {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "a branch cannot be branched"}
+		return rejected("a branch cannot be branched")
 	}
 	dir := a.instDir(op.DatabaseID)
-	storePath := filepath.Join(dir, "store.mq-db")
+	storePath := a.storePath(e, op.DatabaseID)
 	marker := filepath.Join(dir, cowBaseFile)
 
 	if exists(storePath) {
@@ -51,36 +52,28 @@ func (a *Agent) branch(ctx context.Context, bin string, op agentapi.Op) agentapi
 			return agentapi.OpReport{State: store.InstanceOpSucceeded, Bytes: fileSize(storePath)} // done before; only the report was lost
 		}
 
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "the new database already has a store"}
+		return rejected("the new database already has a store")
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
 	// Made beside the store and moved into place, so an interrupted try leaves no half store.
 	tmp := storePath + ".branching"
 	_ = os.Remove(tmp)
 
-	// The base's store is only read, but mq-db locks and writes the list of its branches beside it.
-	// The grant is the directory, not those files: the base's own mq-db may write there, and could
-	// put a link to another database in place of a file that is granted by name.
-	if out, err := a.mqdb(ctx, sandbox.Paths{Write: []string{a.instDir(base)}}, bin, dir, "branch", "--db", basePath, "--to", tmp); err != nil {
+	if err := b.branch(ctx, basePath, tmp); err != nil {
 		_ = os.Remove(tmp)
-
-		if strings.Contains(out, "unrecognized subcommand") || strings.Contains(out, "unexpected argument") {
-			return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this mq-db has no branch command: " + out}
-		}
-
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "mq-db branch: " + out}
+		return failure(err)
 	}
 
 	if err := writeFileAtomic(marker, []byte(base)); err != nil {
 		_ = os.Remove(tmp)
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
 
 	if err := os.Rename(tmp, storePath); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: err.Error()}
+		return failed("%v", err)
 	}
 
 	return agentapi.OpReport{State: store.InstanceOpSucceeded, Bytes: fileSize(storePath)}

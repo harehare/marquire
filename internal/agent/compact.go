@@ -13,7 +13,6 @@ import (
 	"syscall"
 
 	"github.com/harehare/marquire/internal/agentapi"
-	"github.com/harehare/marquire/internal/sandbox"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -30,17 +29,13 @@ import (
 // The new base backup, which point-in-time restore uses from then on, is an ordinary backup op
 // the control plane asks for next. A finished vacuum leaves a marker named after the op, so a
 // retry does not vacuum again.
-func (a *Agent) compact(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
-	failed := func(format string, args ...any) agentapi.OpReport {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: fmt.Sprintf(format, args...)}
-	}
-
+func (a *Agent) compact(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
 	id := op.DatabaseID
-	storePath := filepath.Join(a.instDir(id), "store.mq-db")
+	storePath := a.storePath(e, id)
 	marker := filepath.Join(a.instDir(id), "compacted-"+op.BackupID)
 
 	if !exists(storePath) {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database"}
+		return rejected("this host has no store for the database")
 	}
 
 	if a.storeEpoch(id) != a.dbs.get(id).epoch {
@@ -48,7 +43,7 @@ func (a *Agent) compact(ctx context.Context, bin string, op agentapi.Op) agentap
 	}
 
 	if a.holdsProcess(id) {
-		return failed("mq-db is still running for the database; it has to stop first")
+		return failed("%s is still running for the database; it has to stop first", e.name())
 	}
 
 	db := a.dbs.get(id)
@@ -56,11 +51,11 @@ func (a *Agent) compact(ctx context.Context, bin string, op agentapi.Op) agentap
 
 	note, err := os.ReadFile(marker)
 	if err != nil {
-		if err := a.catchUp(ctx, bin, id, version, storePath, replicated); err != nil {
+		if err := a.catchUp(ctx, e, id, version, storePath, replicated); err != nil {
 			return failed("%v", err)
 		}
 
-		before, err := a.vacuum(ctx, bin, id, storePath)
+		before, err := a.vacuum(ctx, e, id, storePath)
 		if err != nil {
 			return failed("%v", err)
 		}
@@ -83,11 +78,11 @@ func (a *Agent) compact(ctx context.Context, bin string, op agentapi.Op) agentap
 }
 
 // catchUp copies what has been written so far into every backup and the replica.
-func (a *Agent) catchUp(ctx context.Context, bin, id, version, storePath string, replicated bool) error {
+func (a *Agent) catchUp(ctx context.Context, e engine, id, version, storePath string, replicated bool) error {
 	dones, _ := filepath.Glob(filepath.Join(a.Dir, "backups", id, "*.done"))
 	for _, done := range dones {
 		if d := strings.TrimSuffix(done, ".done"); !isReplica(filepath.Base(d)) {
-			a.archive(ctx, bin, storePath, d)
+			a.archive(ctx, e, storePath, d)
 		}
 	}
 
@@ -100,9 +95,8 @@ func (a *Agent) catchUp(ctx context.Context, bin, id, version, storePath string,
 	return nil
 }
 
-// vacuum runs mq-db vacuum with archiving paused and returns the store's size before. A failed
-// vacuum leaves the store as it was (mq-db replaces the file at the end).
-func (a *Agent) vacuum(ctx context.Context, bin, id, storePath string) (before int64, err error) {
+// vacuum compacts the store with archiving paused and returns its size before.
+func (a *Agent) vacuum(ctx context.Context, e engine, id, storePath string) (before int64, err error) {
 	a.dbs.setCompacting(id, true)
 	defer a.dbs.setCompacting(id, false)
 
@@ -111,20 +105,11 @@ func (a *Agent) vacuum(ctx context.Context, bin, id, storePath string) (before i
 
 	before = fileSize(storePath)
 
-	// A branch still reads its pages from its base: that is what vacuum copies into the branch.
-	var grant sandbox.Paths
-	if base := a.cowBase(id); base != "" {
-		grant.Read = []string{filepath.Join(a.instDir(base), "store.mq-db")}
-	}
-
-	if out, err := a.mqdb(ctx, grant, bin, a.instDir(id), "vacuum", "--db", storePath); err != nil {
-		return before, fmt.Errorf("mq-db vacuum: %s", out)
-	}
-
-	return before, nil
+	// A branch still reads its pages from its base: that is what compacting copies into the branch.
+	return before, e.compact(ctx, storePath, a.basePath(e, id))
 }
 
-// holdsProcess says whether an mq-db this agent started for the database may still be running.
+// holdsProcess says whether a server this agent started for the database may still be running.
 func (a *Agent) holdsProcess(id string) bool {
 	b, err := os.ReadFile(filepath.Join(a.instDir(id), "pid"))
 	if err != nil {
@@ -146,33 +131,33 @@ func (a *Agent) holdsProcess(id string) bool {
 // figure that matters, since it is what the compaction itself would do. The database itself is
 // not touched. A database that is running is refused (a copy of a file being written may not
 // open), as is one without room for the copy, so a measurement never fills the disk.
-func (a *Agent) measure(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
+func (a *Agent) measure(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
 	id := op.DatabaseID
-	storePath := filepath.Join(a.instDir(id), "store.mq-db")
+	storePath := a.storePath(e, id)
 
 	if !exists(storePath) {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database"}
+		return rejected("this host has no store for the database")
 	}
 
 	if a.holdsProcess(id) {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "the database is running"}
+		return failed("the database is running")
 	}
 	size := fileSize(storePath)
 
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(a.instDir(id), &fs); err == nil && uint64(fs.Bavail)*uint64(fs.Bsize) < 2*uint64(size) {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "not enough free disk to measure a copy"}
+		return failed("not enough free disk to measure a copy")
 	}
 
-	tmp := filepath.Join(a.instDir(id), "measure.mq-db")
+	tmp := filepath.Join(a.instDir(id), "measure-"+e.storeFile())
 	defer os.Remove(tmp)
 
 	if err := copyFile(storePath, tmp); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "copy: " + err.Error()}
+		return failed("copy: %v", err)
 	}
 
-	if out, err := a.mqdb(ctx, sandbox.Paths{}, bin, a.instDir(id), "vacuum", "--db", tmp); err != nil {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "mq-db vacuum of the copy: " + out}
+	if err := e.compact(ctx, tmp, ""); err != nil {
+		return failed("measuring a copy: %v", err)
 	}
 
 	reclaimed := max(size-fileSize(tmp), 0)
@@ -204,31 +189,27 @@ func copyFile(from, to string) error {
 // page of its own and no base; the branch has no log, so one is started, and the control plane
 // takes the base backup next. The base is only read, and may be running. The steps leave marks so
 // a retry does not repeat them: the vacuum's marker first, then the log, then the branch mark goes.
-func (a *Agent) detach(ctx context.Context, bin string, op agentapi.Op) agentapi.OpReport {
-	failed := func(format string, args ...any) agentapi.OpReport {
-		return agentapi.OpReport{State: store.InstanceOpFailed, Message: fmt.Sprintf(format, args...)}
-	}
-
+func (a *Agent) detach(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
 	id := op.DatabaseID
 	dir := a.instDir(id)
-	storePath := filepath.Join(dir, "store.mq-db")
+	storePath := a.storePath(e, id)
 	marker := filepath.Join(dir, "detached-"+op.BackupID)
 
 	if !exists(storePath) {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "this host has no store for the database"}
+		return rejected("this host has no store for the database")
 	}
 
 	if a.cowBase(id) == "" && !exists(marker) {
-		return agentapi.OpReport{State: store.InstanceOpRejected, Message: "the database is not a branch that shares pages"}
+		return rejected("the database is not a branch that shares pages")
 	}
 
 	if a.holdsProcess(id) {
-		return failed("mq-db is still running for the database; it has to stop first")
+		return failed("%s is still running for the database; it has to stop first", e.name())
 	}
 	note, err := os.ReadFile(marker)
 
 	if err != nil {
-		before, err := a.vacuum(ctx, bin, id, storePath)
+		before, err := a.vacuum(ctx, e, id, storePath)
 		if err != nil {
 			return failed("%v", err)
 		}
@@ -239,8 +220,8 @@ func (a *Agent) detach(ctx context.Context, bin string, op agentapi.Op) agentapi
 		}
 	}
 	// Standalone now. A log is what point-in-time restore and backups need.
-	if !exists(storePath + ".wal") {
-		if err := a.enableWAL(ctx, bin, dir); err != nil {
+	if !e.hasLog(storePath) {
+		if err := e.startLog(ctx, storePath); err != nil {
 			return failed("cannot start a log for the standalone store: %v", err)
 		}
 	}
