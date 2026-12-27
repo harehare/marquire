@@ -196,7 +196,7 @@ func serve(args []string) error {
 	fs.StringVar(&s.EmbedURL, "embed-url", s.EmbedURL, "an OpenAI-compatible API for semantic search, such as http://localhost:11434/v1")
 	fs.StringVar(&s.EmbedModel, "embed-model", s.EmbedModel, "the model it makes vectors with")
 	fs.BoolVar(&s.WebhookAllowPrivate, "webhook-allow-private", s.WebhookAllowPrivate, "development only: let webhooks use http and local or private addresses")
-	fs.StringVar(&s.PlansFile, "plans-file", s.PlansFile, "JSON file that defines plans, or changes free and pro (docs/deployment.md)")
+	fs.StringVar(&s.PlansFile, "plans-file", s.PlansFile, "JSON file that defines plans, or changes free and pro (docs/books/src/operations/deployment.md)")
 	fs.StringVar(&s.MinFreeDisk, "min-free-disk", s.MinFreeDisk, "take no writes for the databases of a host with less free space than this (default 1GiB; 0: never)")
 	fs.StringVar(&s.DeleteGrace, "delete-grace", s.DeleteGrace, "how long a deleted database can be brought back (default 168h; 0: remove at once)")
 	fs.StringVar(&s.DBMemory, "db-memory", s.DBMemory, "most memory one database may use, such as 512MiB (default 1GiB); above it the process is killed and restarted. Linux with cgroup v2")
@@ -701,7 +701,7 @@ func moveDatabase(st store.Store, id, to string) error {
 	return fmt.Errorf("not done after 10 minutes; see the message above (-cancel calls it off if it has not happened)")
 }
 
-// pepperCmd finishes a pepper rotation. See docs/runbooks/rotate-pepper.md.
+// pepperCmd finishes a pepper rotation. See docs/books/src/operations/runbooks/rotate-pepper.md.
 func pepperCmd(args []string) error {
 	if len(args) == 0 || args[0] != "rewrap" {
 		return fmt.Errorf("usage: marquire pepper rewrap [-data DIR] [-db URL]   (with MARQUIRE_TOKEN_PEPPER set to the new pepper and MARQUIRE_TOKEN_PEPPER_PREVIOUS to the old one)")
@@ -723,7 +723,7 @@ func pepperCmd(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "sealed_values": res.Seen, "rewritten": res.Rewritten})
 }
 
-// loadtestCmd applies load to a running service. See docs/runbooks/load-test.md.
+// loadtestCmd applies load to a running service. See docs/books/src/operations/runbooks/load-test.md.
 func loadtestCmd(args []string) error {
 	fs := flag.NewFlagSet("loadtest", flag.ExitOnError)
 	url := fs.String("url", "", "service URL, e.g. https://marquire.example.com (required)")

@@ -13,13 +13,13 @@ Every setting is a flag or an environment variable.
 | `--idle-after` / `MARQUIRE_IDLE_AFTER` | `5m` | Scale a database to zero after this long without queries |
 | `--audit-days` / `MARQUIRE_AUDIT_DAYS` | `0` (keep all) | Remove audit log entries older than this many days, once a day. `marquire audit verify` still checks the rest ([operating](operating.md#audit-log-retention)) |
 | `--auto-upgrade` / `MARQUIRE_AUTO_UPGRADE=1` | off | Move databases to the mq-db version new ones get (`MARQUIRE_MQDB_VERSION`, or the agent's), without anyone having to change them. See [upgrading mq-db](operating.md#upgrading-mq-db) |
-| `--role` / `MARQUIRE_ROLE` | `all` | Which part of the service to be: `all`, `gateway` (queries and documents) or `control` (the rest). See [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#gateways-apart-from-the-control-plane) |
+| `--role` / `MARQUIRE_ROLE` | `all` | Which part of the service to be: `all`, `gateway` (queries and documents) or `control` (the rest). See [deployment](../operations/deployment.md#gateways-apart-from-the-control-plane) |
 | `--no-agent` / `MARQUIRE_NO_AGENT=1` | agent runs in-process | Leave the work to a `marquire agent` on another host |
 | `--agent-cert-any-name` / `MARQUIRE_AGENT_CERT_ANY_NAME=1` | off | With mutual TLS, accept an agent certificate whose name is not the agent's `-id`. Any agent can then speak for another |
 | `--data-ca` / `MARQUIRE_DATA_CA` | system CAs | CA that issued the certificates of databases on other hosts |
 | `MARQUIRE_AGENT_TOKEN` | generated in `<data>/agent-token` | Agent authentication. Give the same value to a remote agent |
-| `--plans-file` / `MARQUIRE_PLANS_FILE` | none | JSON file that adds plans, or changes `free` and `pro` ([deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#plans-and-limits)) |
-| `--db-memory` / `MARQUIRE_DB_MEMORY` | `1GiB` | Most memory a database may use where its plan sets none, such as `512MiB`. Above it the process is killed and restarted. Needs Linux with cgroup v2 and `Delegate=yes` (see [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#limits-on-each-database)) |
+| `--plans-file` / `MARQUIRE_PLANS_FILE` | none | JSON file that adds plans, or changes `free` and `pro` ([deployment](../operations/deployment.md#plans-and-limits)) |
+| `--db-memory` / `MARQUIRE_DB_MEMORY` | `1GiB` | Most memory a database may use where its plan sets none, such as `512MiB`. Above it the process is killed and restarted. Needs Linux with cgroup v2 and `Delegate=yes` (see [deployment](../operations/deployment.md#limits-on-each-database)) |
 | `--db-cpus` / `MARQUIRE_DB_CPUS` | `1` | Most CPU cores a database may use where its plan sets none |
 | `--min-free-disk` / `MARQUIRE_MIN_FREE_DISK` | `1GiB` | Take no writes for the databases of a host with less free space than this; reading and deleting go on. `0` turns it off |
 | `--workers` / `MARQUIRE_WORKERS` | `2` | Concurrent operations. A negative value turns job execution off |
@@ -32,10 +32,10 @@ Every setting is a flag or an environment variable.
 | `MARQUIRE_EMBED_API_KEY`, `MARQUIRE_EMBED_DIMENSIONS` | none | The API's key, and a vector size for models that can shorten theirs |
 | `--tls-domain` / `MARQUIRE_TLS_DOMAIN` | none | Also serve this name on 443 and 80, with a certificate from Let's Encrypt. For one server without a proxy (`deploy/vps`) |
 | `--backup-url` / `MARQUIRE_BACKUP_URL` | none | Also copy backups here: `file:<dir>`, `s3://bucket/prefix` or `rclone:remote:path`. Set it on the host that runs the agent. Needed to replicate databases: a database with `config.replicated` has a base copy and its log sent there every `MARQUIRE_ARCHIVE_EVERY` (1 minute). A service with a public address that has none logs a warning at every start: backups on the same disk as the databases are lost with it |
-| `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md#sign-in-with-github-or-google) |
+| `MARQUIRE_OAUTH_GITHUB_CLIENT_ID`, `MARQUIRE_OAUTH_GITHUB_CLIENT_SECRET` | off | Enable "Continue with GitHub". Set both, or neither. See [deployment](../operations/deployment.md#sign-in-with-github-or-google) |
 | `MARQUIRE_OAUTH_GOOGLE_CLIENT_ID`, `MARQUIRE_OAUTH_GOOGLE_CLIENT_SECRET` | off | Enable "Continue with Google" |
 | `MARQUIRE_TOKEN_PEPPER` | generated in `<data>/pepper` | Key for token hashes and the seal around stored secrets |
-| `MARQUIRE_TOKEN_PEPPER_PREVIOUS` | none | Peppers being retired, comma-separated; see [rotating the pepper](https://github.com/harehare/marquire/blob/main/docs/runbooks/rotate-pepper.md) |
+| `MARQUIRE_TOKEN_PEPPER_PREVIOUS` | none | Peppers being retired, comma-separated; see [rotating the pepper](../operations/runbooks/rotate-pepper.md) |
 
 The database and the mailer are chosen by URL scheme. A new implementation is a package that calls `Register`.
 

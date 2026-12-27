@@ -4,7 +4,7 @@ How to see each feature work on your own machine.
 
 | Feature | How to see it |
 | --- | --- |
-| Sign-up and email verification | [Quick start](books/src/start/quick-start.md). Read mail with `./bin/marquire mailbox` |
+| Sign-up and email verification | [Quick start](../start/quick-start.md). Read mail with `./bin/marquire mailbox` |
 | Login rate limit | Send 6 wrong passwords to `POST /v1/login`: `429` with `Retry-After` |
 | Organizations, members, roles | `POST /v1/orgs` and `POST /v1/orgs/{id}/members` (the member must have signed up) |
 | Plan limits (free: 3 databases, 5 backups per database, 20 tokens, 3 members) | Create a 4th database: `403 quota-exceeded`. `GET /v1/me` shows usage |
@@ -17,6 +17,6 @@ How to see each feature work on your own machine.
 | Metrics | `curl -H "Authorization: Bearer $(cat marquire-data/metrics-token)" <addr>/metrics` |
 | Audit log integrity | `./bin/marquire audit verify`. `audit anchor --anchors FILE` records the head, and `verify --anchors FILE` also detects truncation |
 | Synthetic monitoring | `./bin/marquire probe --url http://<addr> --token-file <file>` prints create, query and delete timings as JSON |
-| Agent mTLS | `marquire pki init/issue`, then `serve --tls-cert --tls-key --agent-client-ca` and `agent -tls-ca -client-cert -client-key` ([runbook](runbooks/mtls.md)) |
+| Agent mTLS | `marquire pki init/issue`, then `serve --tls-cert --tls-key --agent-client-ca` and `agent -tls-ca -client-cert -client-key` ([runbook](../operations/runbooks/mtls.md)) |
 | Store outage, overload, failures | `go test ./internal/gateway ./internal/jobs`: failure injection, clock control, workers dying mid-job |
-| Runbooks | [`docs/runbooks/`](runbooks/) |
+| Runbooks | [Runbooks](../operations/runbooks/index.md) |

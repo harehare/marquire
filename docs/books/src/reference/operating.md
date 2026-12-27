@@ -11,9 +11,9 @@ deploy/vps/deploy.sh root@SERVER
 
 Read these before inviting users:
 
-- [Deployment](https://github.com/harehare/marquire/blob/main/docs/deployment.md): every step, backups and the launch checklist
-- [Architecture](https://github.com/harehare/marquire/blob/main/docs/architecture.md)
-- [Runbooks](https://github.com/harehare/marquire/tree/main/docs/runbooks)
+- [Deployment](../operations/deployment.md): every step, backups and the launch checklist
+- [Architecture](../development/architecture.md)
+- [Runbooks](../operations/runbooks/index.md)
 
 ## Upgrading mq-db
 
@@ -68,15 +68,15 @@ Run the control plane with `--no-agent` and `marquire agent` on each database ho
 - Give each agent a certificate for the data path (`--data-host`, `--data-cert`, `--data-key`), and give the control plane its CA (`--data-ca`). Without it a database listens only on its own host, and the gateway cannot query it.
 - When upgrading, upgrade the control plane first, then the agents.
 
-The [mTLS runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/mtls.md) has the commands.
+The [mTLS runbook](../operations/runbooks/mtls.md) has the commands.
 
 ## Queries while the control plane is down
 
-`marquire serve` is one process, so while it restarts nothing can be queried. Run `--role gateway` and `--role control` as separate processes, with agents of their own, and queries, document writes and the start of a stopped database go on without the control plane. The [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md#gateways-apart-from-the-control-plane) has the commands and what each part needs.
+`marquire serve` is one process, so while it restarts nothing can be queried. Run `--role gateway` and `--role control` as separate processes, with agents of their own, and queries, document writes and the start of a stopped database go on without the control plane. The [deployment guide](../operations/deployment.md#gateways-apart-from-the-control-plane) has the commands and what each part needs.
 
 ## When something fails
 
-Marquire restarts its own background work after a panic, and counts each one in `marquire_supervisor_failures_total` ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/panics.md)). The process itself needs systemd to start it again; the [deployment guide](https://github.com/harehare/marquire/blob/main/docs/deployment.md) has a unit file for an agent. It does not notice a process that hangs, so monitor `/healthz` from outside.
+Marquire restarts its own background work after a panic, and counts each one in `marquire_supervisor_failures_total` ([runbook](../operations/runbooks/panics.md)). The process itself needs systemd to start it again; the [deployment guide](../operations/deployment.md) has a unit file for an agent. It does not notice a process that hangs, so monitor `/healthz` from outside.
 
 ## Allowed addresses
 
@@ -121,4 +121,4 @@ The audit log is kept for good unless `MARQUIRE_AUDIT_DAYS` says for how many da
 
 - The log is a hash chain. A prune leaves the number and hash of the last entry it removed, and an `audit.prune` entry that says the same, so `marquire audit verify` checks what is left, and tells a prune from entries that someone cut off. It reports `pruned_through`.
 - Anchors from before that point are passed over. Keep taking new ones: only an anchor shows that the end was not cut off or the whole chain not rewritten.
-- The service needs the right to `DELETE` from `audit_log`. If you revoked it, as the [runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/audit-log-integrity.md) advises, leave retention off or grant it back.
+- The service needs the right to `DELETE` from `audit_log`. If you revoked it, as the [runbook](../operations/runbooks/audit-log-integrity.md) advises, leave retention off or grant it back.

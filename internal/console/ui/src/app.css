@@ -1,4 +1,4 @@
-/* Flat, square, one accent: the same tokens as the mq-db site (docs/design-system.md).
+/* Flat, square, one accent: the same tokens as the mq-db site (docs/books/src/development/design-system.md).
    Spacing is a 4px scale; every gap below is one of --s1..--s8. */
 :root{color-scheme:light dark;
 --base:light-dark(#fff,#0D1220);

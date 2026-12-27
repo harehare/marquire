@@ -63,7 +63,7 @@ Then, in a second terminal in the same directory:
 
 The web console is at the same address. Without mq-db, a local run uses a fake provisioner: you can explore the API, but the databases are not real. State goes in `./marquire-data`.
 
-More: [command line](docs/books/src/start/cli.md), [`curl`](docs/books/src/start/quick-start.md#the-same-with-curl), [every feature, tried locally](docs/try-locally.md).
+More: [command line](docs/books/src/start/cli.md), [`curl`](docs/books/src/start/quick-start.md#the-same-with-curl), [every feature, tried locally](docs/books/src/development/try-locally.md).
 
 ## Clients
 
@@ -80,16 +80,16 @@ console.log(await c.sql(db.id, "SELECT path FROM documents"));
 
 ## Deploy
 
-[deploy/vps](deploy/vps/) runs Marquire on one small server under systemd, serving HTTPS itself. The steps and a launch checklist are in [docs/deployment.md](docs/deployment.md). `Dockerfile` builds an image with `marquire` and `mq-db`; keep `/data` on a volume. Every setting is in [configuration](docs/books/src/reference/configuration.md).
+[deploy/vps](deploy/vps/) runs Marquire on one small server under systemd, serving HTTPS itself. The steps and a launch checklist are in [Deployment](docs/books/src/operations/deployment.md). `Dockerfile` builds an image with `marquire` and `mq-db`; keep `/data` on a volume. Every setting is in [configuration](docs/books/src/reference/configuration.md).
 
 ## Documentation
 
 - [Landing page](docs/index.html) and [user guide](docs/books/src/SUMMARY.md) (build with `mdbook build -d ../book docs/books`)
-- [Deployment](docs/deployment.md): running Marquire for real users
-- [Architecture](docs/architecture.md)
-- [Console design system](docs/design-system.md)
+- [Deployment](docs/books/src/operations/deployment.md): running Marquire for real users
+- [Architecture](docs/books/src/development/architecture.md)
+- [Console design system](docs/books/src/development/design-system.md)
 - [HTTP API](api/openapi.yaml) (OpenAPI 3)
-- [Runbooks](docs/runbooks/)
+- [Runbooks](docs/books/src/operations/runbooks/index.md)
 
 ## Development
 

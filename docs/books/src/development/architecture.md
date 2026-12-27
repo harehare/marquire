@@ -38,7 +38,7 @@ All layers can live in one process (`marquire serve`) or the agent can run elsew
 
 ## 3. API conventions
 
-- Resource-oriented REST under `/v1`, specified in [api/openapi.yaml](../api/openapi.yaml). Handlers are generated from it.
+- Resource-oriented REST under `/v1`, specified in [api/openapi.yaml](https://github.com/harehare/marquire/blob/main/api/openapi.yaml). Handlers are generated from it.
 - Long-running work returns `202` with an operation to poll at `GET /v1/operations/{id}`.
 - `Idempotency-Key` is required on creating POSTs. The same key with a different request body gives 422.
 - Optimistic locking with `ETag` and `If-Match`, where it applies. A mismatch gives 412.
@@ -64,6 +64,8 @@ Operations are rows in the control plane's store. Workers claim them with `FOR U
 
 Agents pull. They long-poll for a work list, claim instances (a new one is offered to the agent with the most free disk for each database it holds), start `mq-db serve` on a free port, and report their state, size and any requested one-off operations (backup, restore, delete). Mutual TLS plus a shared token protects the agent API; the certificate name is the agent's name, and an agent is sent the keys of the databases it has claimed, no others. An agent on another host serves mq-db over TLS, which the gateway verifies.
 
+What is particular to mq-db (its arguments, output and files) is behind the `engine` interface in `internal/agent/engine.go`; the rest of the agent decides what to run and when. Branches are the optional `brancher`. The agent protocol, the API and the gateway still speak of mq-db only.
+
 ## 7. Security model
 
 - Tokens are `mqr_<prefix>_<secret>`. Only a hash (HMAC-SHA-256 with the pepper) is stored, and the pepper can be rotated. Effective scopes are the token's scopes intersected with the role, checked on every request.
@@ -79,7 +81,7 @@ Agents pull. They long-poll for a work list, claim instances (a new one is offer
 
 ## 8. Observability and SLOs
 
-OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted JSON logs, a synthetic probe, and [runbooks](runbooks/) for every alert.
+OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted JSON logs, a synthetic probe, and [runbooks](../operations/runbooks/index.md) for every alert.
 
 | SLI | Target |
 | --- | --- |
@@ -97,7 +99,7 @@ OpenTelemetry metrics (`/metrics`, behind a token) and traces (OTLP), redacted J
 - The agent retries with backoff, moves to the next address of `-cp`, and running databases keep running while the control plane is away.
 - A panic ends one piece of background work, not the process: it is restarted, and a job or delivery that keeps panicking is given up.
 - Backups and point-in-time restore run through the agent. Today they live on the agent host's disk.
-- A database can be replicated: its host keeps a base copy and the log since at the backup destination, an operator can move it to another host with nothing lost (`marquire operator move`), and if the host is lost can rebuild it on another with `marquire operator takeover` ([runbook](runbooks/lost-host.md)).
+- A database can be replicated: its host keeps a base copy and the log since at the backup destination, an operator can move it to another host with nothing lost (`marquire operator move`), and if the host is lost can rebuild it on another with `marquire operator takeover` ([runbook](../operations/runbooks/lost-host.md)).
 
 ## 10. Options we did not take
 

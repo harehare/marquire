@@ -14,7 +14,7 @@
 - **Query insights**: what each database was asked, grouped by the shape of the statement (values removed): runs, errors, total and slowest time, in the console, `marquire db insights`, the API and the SDKs; also exported to OpenTelemetry ([guide](../guides/insights.md))
 - **Search by meaning**: optional, per database, with an embeddings API you choose, such as a local Ollama ([guide](../guides/knowledge-base.md#search))
 - **Search log**: see what people and assistants search for and what finds nothing, for the databases where you turn it on ([guide](../guides/insights.md#what-people-search-for))
-- **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](https://github.com/harehare/marquire/blob/main/docs/runbooks/load-test.md))
+- **Load testing**: `marquire loadtest` reports throughput and latency percentiles, closed or open loop ([runbook](../operations/runbooks/load-test.md))
 - **Account deletion**: from the console's account page, `POST /v1/me/delete`, or the SDKs
 - **API reference**: served by the service itself at `/api` (and the OpenAPI document at `/v1/openapi.yaml`), with no sign-in
 - **Operations**: Prometheus metrics, a tamper-evident audit log, a synthetic probe, runbooks, and mTLS between the control plane and agents

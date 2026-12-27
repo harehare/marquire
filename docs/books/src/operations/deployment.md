@@ -1,6 +1,6 @@
 # Deployment
 
-This page describes how to run Marquire for real users on one small server, without containers. The scripts are in [deploy/vps](../deploy/vps/).
+This page describes how to run Marquire for real users on one small server, without containers. The scripts are in [deploy/vps](https://github.com/harehare/marquire/tree/main/deploy/vps).
 
 > **Status.** The scripts have been written but **not yet run on a server**. Treat the first deployment as a staging run, and work through the [checklist](#checklist) before inviting users.
 
@@ -19,7 +19,7 @@ One control plane is supported, with any number of [gateways](#gateways-apart-fr
 
 ## Steps
 
-1. **Prepare the server, once.** See [deploy/vps](../deploy/vps/README.md):
+1. **Prepare the server, once.** See [deploy/vps](https://github.com/harehare/marquire/blob/main/deploy/vps/README.md):
    ```sh
    scp -r deploy/vps root@SERVER:/root/marquire-setup
    ssh root@SERVER 'sh /root/marquire-setup/setup.sh 0.5.1'
@@ -41,7 +41,7 @@ systemd-run --pipe --wait -p User=marquire -p EnvironmentFile=/etc/marquire.env 
 
 ## Configuration reference
 
-All settings are in the [README](../README.md#configuration). The ones that matter in production:
+All settings are in the [README](https://github.com/harehare/marquire/blob/main/README.md#configuration). The ones that matter in production:
 
 | Setting | Why |
 | --- | --- |
@@ -56,7 +56,7 @@ All settings are in the [README](../README.md#configuration). The ones that matt
 
 An organization's limits come from its plan, and an operator can change them for one organization.
 
-- **Plans** are `free` and `pro` built in. `MARQUIRE_PLANS_FILE` (`--plans-file`) points to a JSON file that adds plans or changes those two; [deploy/vps/plans.example.json](../deploy/vps/plans.example.json) is an example. A field a plan leaves out is the built-in plan's of that name, or else the free plan's. Sizes are numbers of bytes or text such as `"512MiB"` and `"10GB"`. The file is read at startup. An organization whose plan is no longer in it gets the free limits.
+- **Plans** are `free` and `pro` built in. `MARQUIRE_PLANS_FILE` (`--plans-file`) points to a JSON file that adds plans or changes those two; [deploy/vps/plans.example.json](https://github.com/harehare/marquire/blob/main/deploy/vps/plans.example.json) is an example. A field a plan leaves out is the built-in plan's of that name, or else the free plan's. Sizes are numbers of bytes or text such as `"512MiB"` and `"10GB"`. The file is read at startup. An organization whose plan is no longer in it gets the free limits.
 - **One organization**: the **Administration** page has a **Limits** button for each. An empty field keeps the plan's value. Each change is in the organization's activity log (`org.limits_change`).
 - The limits are: databases, backups per database, API tokens, members, queries a month, storage, how long a request may run (`query_timeout_s`), how many requests may be in flight and arrive each second (`max_concurrent_queries`, `max_requests_per_second`), and what each database may use of memory and CPU (below). A plan of your own that leaves a field out takes the free plan's, so set these three in one meant for heavy use.
 
@@ -68,7 +68,7 @@ The agent also starts `mq-db` with the plan's query timeout, with a number of qu
 
 The gateway takes no writes for the databases of a host with less than `MARQUIRE_MIN_FREE_DISK` (1 GiB) free.
 
-This needs Linux with cgroup v2 and a cgroup the service may write to. The unit in [deploy/vps](../deploy/vps/) has `Delegate=yes` (and no `ProtectControlGroups=`, which makes cgroups read-only); do the same in the unit of a `marquire agent`. Where the host cannot, the service starts and logs a warning, unless you set `--db-memory` or `--db-cpus` yourself, which then makes it an error. `MARQUIRE_CGROUP=off` turns the limits off.
+This needs Linux with cgroup v2 and a cgroup the service may write to. The unit in [deploy/vps](https://github.com/harehare/marquire/tree/main/deploy/vps) has `Delegate=yes` (and no `ProtectControlGroups=`, which makes cgroups read-only); do the same in the unit of a `marquire agent`. Where the host cannot, the service starts and logs a warning, unless you set `--db-memory` or `--db-cpus` yourself, which then makes it an error. `MARQUIRE_CGROUP=off` turns the limits off.
 
 ## Sign in with GitHub or Google
 
