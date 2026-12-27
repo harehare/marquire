@@ -156,6 +156,12 @@ export interface BackupPolicy { enabled: boolean; interval_seconds: number; /** 
 export interface IpAllowlist { cidrs: string[]; your_ip: string }
 export interface DocumentInfo { path: string; title: string | null; tags: string | null }
 /**
+ * One state a document was in. `kind` is what made it; `found` is what it was when its first change
+ * was recorded.
+ */
+export interface DocumentVersion { version: string; time: string; kind: "write" | "restore" | "delete" | "found"; size: number }
+export interface DeletedDocument { path: string; delete_time: string }
+/**
  * A block that matched a full-text search. `section` is where in the document it is: the slugs of the
  * headings above it, such as "deploy/rollback", or empty above the first heading.
  */
@@ -915,6 +921,34 @@ export class Marquire {
       if (e instanceof MarquireError && e.code === "document-not-found") return undefined;
       throw e;
     }
+  }
+
+  /** The versions kept of a document, newest first. They are kept while `config.document_history` is on. */
+  async documentVersions(dbId: string, path: string): Promise<DocumentVersion[]> {
+    return (await this.data<{ items: DocumentVersion[] }>("GET", `/v1/databases/${dbId}/documents/history?path=${encodeURIComponent(path)}`)).items;
+  }
+
+  /** The Markdown a document had, as it was sent, or undefined if that version is not kept. */
+  async readDocumentVersion(dbId: string, path: string, version: string): Promise<string | undefined> {
+    try {
+      return (await this.data<{ content: string }>("GET", `/v1/databases/${dbId}/documents/content?path=${encodeURIComponent(path)}&version=${encodeURIComponent(version)}`)).content;
+    } catch (e) {
+      if (e instanceof MarquireError && e.code === "document-not-found") return undefined;
+      throw e;
+    }
+  }
+
+  /** The deleted documents that can be restored, the last one first. */
+  async deletedDocuments(dbId: string): Promise<DeletedDocument[]> {
+    return (await this.data<{ items: DeletedDocument[] }>("GET", `/v1/databases/${dbId}/documents/deleted`)).items;
+  }
+
+  /**
+   * Puts a version back, as a write that can be undone the same way. A deleted document needs no
+   * version: it comes back as it last was.
+   */
+  async restoreDocument(dbId: string, path: string, version?: string): Promise<void> {
+    await this.data("POST", `/v1/databases/${dbId}/documents/restore`, { path, ...(version ? { version } : {}) });
   }
 
   /**

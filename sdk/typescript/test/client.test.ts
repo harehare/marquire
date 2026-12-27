@@ -176,6 +176,19 @@ test("import a folder of documents", { skip: mqdb ? false : "set MARQUIRE_MQDB_B
   assert.deepEqual(all.databases.map((d) => [d.name, d.items[0].path]), [[db.name, "guide/intro.md"]]);
   assert.deepEqual([all.skipped, all.failed], [[], []]);
   assert.ok((await c.searchAll("welcome")).databases.some((d) => d.database_id === db.id));
+
+  await c.updateDatabase(db.id, { config: { document_history: true } });
+  await c.putDocument(db.id, "h/a b.md", "# One\n\n*first*\n");
+  await c.putDocument(db.id, "h/a b.md", "# Two\n");
+  const versions = await c.documentVersions(db.id, "h/a b.md");
+  assert.deepEqual(versions.map((v) => v.kind), ["write", "write"]);
+  assert.equal(await c.readDocumentVersion(db.id, "h/a b.md", versions[1].version), "# One\n\n*first*\n");
+  assert.equal(await c.readDocumentVersion(db.id, "h/a b.md", "nope"), undefined);
+  await c.restoreDocument(db.id, "h/a b.md", versions[1].version);
+  await c.deleteDocument(db.id, "h/a b.md");
+  assert.deepEqual((await c.deletedDocuments(db.id)).map((d) => d.path), ["h/a b.md"]);
+  await c.restoreDocument(db.id, "h/a b.md");
+  assert.match((await c.readDocument(db.id, "h/a b.md")) ?? "", /One/);
   await c.deleteDatabase(db.id);
 });
 

@@ -113,7 +113,7 @@ func TestMCPServer(t *testing.T) {
 
 		return strings.Join(n, ",")
 	}
-	if got := names(p.call("tools/list", nil)); got != "list_databases,list_documents,search,read_document,list_branches,diff_branch,query_sql" {
+	if got := names(p.call("tools/list", nil)); got != "list_databases,list_documents,search,read_document,document_history,list_branches,diff_branch,query_sql" {
 		t.Fatalf("tools = %s", got)
 	}
 
@@ -170,7 +170,7 @@ func TestMCPServer(t *testing.T) {
 		t.Fatal("a missing document should be an error")
 	}
 
-	for _, w := range []string{"put_document", "delete_document"} {
+	for _, w := range []string{"put_document", "delete_document", "restore_document"} {
 		if txt, isErr := p.tool(w, map[string]any{"database": "notes", "path": "x.md", "content": "x"}); !isErr || !strings.Contains(txt, "?write=true") {
 			t.Fatalf("%s must be refused without write=true: %s", w, txt)
 		}
@@ -218,5 +218,63 @@ func TestMCPServer(t *testing.T) {
 
 	if txt, _ := w.tool("search", map[string]any{"query": "giraffe"}); strings.Contains(txt, "c/three.md") {
 		t.Fatalf("not deleted: %s", txt)
+	}
+
+	// With history on, an assistant can undo what it did.
+	if txt, isErr := w.tool("document_history", nil); isErr || !strings.Contains(txt, "document history is on") {
+		t.Fatalf("without history: %s %v", txt, isErr)
+	}
+	on := true
+
+	d, err := c.FindDatabase(ctx, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.UpdateDatabase(ctx, d.ID, client.DatabasePatch{Config: &client.DatabaseConfig{DocumentHistory: &on}}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, content := range []string{"# Good\n\nThe *walrus*.\n", "# Oops\n"} {
+		if txt, isErr := w.tool("put_document", map[string]any{"path": "h.md", "content": content}); isErr {
+			t.Fatal(txt)
+		}
+	}
+
+	txt, _ := w.tool("document_history", map[string]any{"path": "h.md"})
+
+	var vs []client.DocumentVersion
+	if err := json.Unmarshal([]byte(txt), &vs); err != nil || len(vs) != 2 {
+		t.Fatalf("%s %v", txt, err)
+	}
+
+	// Reading them takes no write=true, putting one back does.
+	good := map[string]any{"database": "notes", "path": "h.md", "version": vs[1].Version}
+	if txt, isErr := p.tool("read_document", good); isErr || txt != "# Good\n\nThe *walrus*.\n" {
+		t.Fatalf("%q %v", txt, isErr)
+	}
+
+	if txt, isErr := p.tool("restore_document", good); !isErr || !strings.Contains(txt, "?write=true") {
+		t.Fatalf("restored without write=true: %s", txt)
+	}
+
+	if txt, isErr := w.tool("restore_document", good); isErr {
+		t.Fatal(txt)
+	}
+
+	if _, isErr := w.tool("delete_document", map[string]any{"path": "h.md"}); isErr {
+		t.Fatal("delete failed")
+	}
+
+	if txt, _ := w.tool("document_history", nil); !strings.Contains(txt, "h.md") {
+		t.Fatalf("deleted: %s", txt)
+	}
+
+	if txt, isErr := w.tool("restore_document", map[string]any{"path": "h.md"}); isErr {
+		t.Fatal(txt)
+	}
+
+	if txt, isErr := w.tool("read_document", map[string]any{"path": "h.md"}); isErr || !strings.Contains(txt, "walrus") {
+		t.Fatalf("%s %v", txt, isErr)
 	}
 }

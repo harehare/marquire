@@ -7,7 +7,7 @@ import (
 
 // A client may skip asking about a tool that says it only reads, so none that writes may say so.
 func TestOnlyToolsThatReadSayTheyDo(t *testing.T) {
-	writers := []string{"create_branch", "put_document", "delete_document", "query_sql"}
+	writers := []string{"create_branch", "put_document", "delete_document", "restore_document", "query_sql"}
 
 	for _, write := range []bool{false, true} {
 		for _, tool := range New(nil, Options{Write: write}).tools() {

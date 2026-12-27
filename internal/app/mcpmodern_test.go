@@ -60,7 +60,7 @@ func TestMCPWithoutHandshake(t *testing.T) {
 	}
 
 	status, out = send(msg("tools/list", meta), head("tools/list", ""))
-	if r := result(out); status != 200 || r["resultType"] != "complete" || r["ttlMs"] == nil || len(r["tools"].([]any)) != 7 {
+	if r := result(out); status != 200 || r["resultType"] != "complete" || r["ttlMs"] == nil || len(r["tools"].([]any)) != 8 {
 		t.Fatalf("tools: %d %v", status, out)
 	}
 

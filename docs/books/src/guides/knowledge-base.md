@@ -132,7 +132,7 @@ marquire history myproject -deleted                   # what was deleted
 marquire restore-doc myproject guides/old.md
 ```
 
-In the console it is **History** on an open document, and **Deleted documents** below the list. It is off unless you turn it on.
+The clients have it as `documentVersions`, `readDocumentVersion`, `deletedDocuments` and `restoreDocument` (`document_versions` and so on in Python), and [MCP](mcp.md#tools) as `document_history` and `restore_document`. In the console it is **History** on an open document, and **Deleted documents** below the list. It is off unless you turn it on.
 
 - **What is kept:** the newest 20 versions of a document, each for 30 days after it was replaced. Sending a document again without a change makes no version, so a CI job that uploads everything does not push the others out.
 - **A version is the Markdown as it was sent**, links and emphasis included. The exception is a document from before you turned this on: at its first change it is kept as rebuilt from its blocks, without them.

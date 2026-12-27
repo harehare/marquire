@@ -342,6 +342,24 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(self.c.search("d", "it's 5%", limit=5000), [hit])
         self.assertEqual(Fake.calls[0][2], {"query": "it's 5%", "limit": 1000})
 
+    def test_document_history(self):
+        docs = "/v1/databases/d/documents"
+        version = {"version": "v1", "time": "2026-01-01T00:00:00Z", "kind": "write", "size": 3}
+        missing = {"type": "urn:marquire:problem:document-not-found", "status": 404, "title": "Not Found"}
+        Fake.script = {
+            ("GET", docs + "/history?path=a%2Fb.md"): [(200, {"path": "a/b.md", "items": [version]}, {})],
+            ("GET", docs + "/content?path=a%2Fb.md&version=v1"): [(200, {"path": "a/b.md", "content": "# B"}, {}), (404, missing, {})],
+            ("GET", docs + "/deleted"): [(200, {"items": [{"path": "x.md", "delete_time": "2026-01-01T00:00:00Z"}]}, {})],
+            ("POST", docs + "/restore"): [(200, {"path": "a/b.md"}, {}), (200, {"path": "x.md"}, {})],
+        }
+        self.assertEqual(self.c.document_versions("d", "a/b.md"), [version])
+        self.assertEqual(self.c.read_document_version("d", "a/b.md", "v1"), "# B")
+        self.assertIsNone(self.c.read_document_version("d", "a/b.md", "v1"))
+        self.assertEqual(self.c.deleted_documents("d")[0]["path"], "x.md")
+        self.c.restore_document("d", "a/b.md", "v1")
+        self.c.restore_document("d", "x.md")
+        self.assertEqual([c[2] for c in Fake.calls if c[0] == "POST"], [{"path": "a/b.md", "version": "v1"}, {"path": "x.md"}])
+
     def test_search_all(self):
         answer = {"databases": [], "skipped": [{"database_id": "d", "name": "docs", "reason": "not_running"}], "failed": []}
         Fake.script = {("POST", "/v1/search"): [(200, answer, {}), (200, answer, {})]}

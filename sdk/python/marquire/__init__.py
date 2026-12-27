@@ -426,6 +426,30 @@ class Marquire:
                 return None
             raise
 
+    def document_versions(self, db_id: str, path: str) -> list[dict]:
+        """The versions kept of a document, newest first: {"version", "time", "kind", "size"}. kind is "write",
+        "restore", "delete", or "found" for what it was when its first change was recorded. Versions are kept
+        while config document_history is on."""
+        return self._data("GET", f"/v1/databases/{db_id}/documents/history?" + urllib.parse.urlencode({"path": path}))["items"]
+
+    def read_document_version(self, db_id: str, path: str, version: str) -> Optional[str]:
+        """The Markdown a document had, as it was sent, or None if that version is not kept."""
+        try:
+            return self._data("GET", f"/v1/databases/{db_id}/documents/content?" + urllib.parse.urlencode({"path": path, "version": version}))["content"]
+        except MarquireError as e:
+            if e.code == "document-not-found":
+                return None
+            raise
+
+    def deleted_documents(self, db_id: str) -> list[dict]:
+        """The deleted documents that can be restored, the last one first: {"path", "delete_time"}."""
+        return self._data("GET", f"/v1/databases/{db_id}/documents/deleted")["items"]
+
+    def restore_document(self, db_id: str, path: str, version: str = "") -> None:
+        """Puts a version back, as a write that can be undone the same way. A deleted document needs no
+        version: it comes back as it last was."""
+        self._data("POST", f"/v1/databases/{db_id}/documents/restore", {"path": path, **({"version": version} if version else {})})
+
     def search(self, db_id: str, query: str, *, limit: int = 20) -> list[dict]:
         """Blocks that match a full-text query, best match first: {"path", "section", "block_type",
         "content"}. section is where in the document the block is: the slugs of the headings above it,

@@ -140,7 +140,7 @@ func (s *Server) hints(tool string) hints {
 	switch tool {
 	case "create_branch":
 		return hints{}
-	case "put_document", "delete_document":
+	case "put_document", "delete_document", "restore_document":
 		return hints{Destructive: true}
 	case "query_sql":
 		return hints{ReadOnly: !s.opt.Write, Destructive: s.opt.Write}
@@ -186,7 +186,8 @@ func (s *Server) tools() []tool {
 		{Name: "list_databases", Description: "List the databases you can use.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
 		{Name: "list_documents", Description: "List documents (path, title, tags), optionally under a path prefix.", InputSchema: obj(nil, on(map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")}))},
 		{Name: "search", Description: "Search document blocks by word and, where the database has it on, by meaning. Returns matching blocks with their document path and section, best match first. To read around a match, pass both to read_document." + all, InputSchema: search},
-		{Name: "read_document", Description: "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md"), "section": str("Read only this section and those below it: the section of a search result, e.g. deploy/rollback. Default: the whole document")}))},
+		{Name: "read_document", Description: "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost. With version it is the text as it was then.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md"), "section": str("Read only this section and those below it: the section of a search result, e.g. deploy/rollback. Default: the whole document"), "version": str("An earlier version, from document_history. Always the whole document")}))},
+		{Name: "document_history", Description: "List the earlier versions kept of a document, newest first; the first is what it is now. Without path, list the deleted documents that can be restored. Versions are kept only where the database has document history on.", InputSchema: obj(nil, on(map[string]any{"path": str("Document path")}))},
 		{Name: "list_branches", Description: "List the branches of a database: copies to try changes on, which expire.", InputSchema: obj(nil, map[string]any{})},
 		{Name: "diff_branch", Description: "Say which documents a branch adds, removes and changes compared with its database. With path, show what changed in that document.", InputSchema: obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id"), "path": str("Show this document's changes, line by line")})},
 	}
@@ -203,7 +204,8 @@ func (s *Server) tools() []tool {
 		ts = append(ts,
 			tool{Name: "create_branch", Description: "Make a branch of the database: it starts as the database is now, and writes to it do not reach the database. Use it to propose changes for a person to review and merge.", InputSchema: obj([]string{"name"}, map[string]any{"name": str("Name of the new branch, unique in the organization"), "ttl_hours": num("Hours until it is deleted. Default 168, at most 720")})},
 			tool{Name: "put_document", Description: "Create or replace a Markdown document.", InputSchema: obj([]string{"path", "content"}, on(map[string]any{"path": str("Document path ending in .md"), "content": str("Markdown text")}))},
-			tool{Name: "delete_document", Description: "Delete a document by path. This cannot be undone.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path")}))},
+			tool{Name: "delete_document", Description: "Delete a document by path. It can be put back with restore_document only if the database keeps document history.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path")}))},
+			tool{Name: "restore_document", Description: "Put back an earlier version of a document, or a deleted document, replacing what is there now. That can be undone the same way while document history is on.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path"), "version": str("Which version, from document_history. Leave it out for a deleted document: it comes back as it last was")}))},
 		)
 	}
 
@@ -265,6 +267,8 @@ func (s *Server) branch(ctx context.Context, source, name string) (string, error
 	return d.ID, nil
 }
 
+const keptOnlyIfOn = "They are kept only while document history is on, which an administrator of the database turns on in its settings, and for 30 days."
+
 func asJSON(v any) (string, error) {
 	b, err := json.MarshalIndent(v, "", "  ")
 	return string(b), err
@@ -272,10 +276,10 @@ func asJSON(v any) (string, error) {
 
 func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	var a struct {
-		Database, Prefix, After, Query, Path, Section, Content, Branch, Name string
-		Limit                                                                int
-		TTLHours                                                             int  `json:"ttl_hours"`
-		IncludeSleeping                                                      bool `json:"include_sleeping"`
+		Database, Prefix, After, Query, Path, Section, Content, Branch, Name, Version string
+		Limit                                                                         int
+		TTLHours                                                                      int  `json:"ttl_hours"`
+		IncludeSleeping                                                               bool `json:"include_sleeping"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -300,13 +304,13 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 		return asJSON(out)
 	}
 
-	write := map[string]bool{"put_document": true, "delete_document": true, "create_branch": true}
+	write := map[string]bool{"put_document": true, "delete_document": true, "restore_document": true, "create_branch": true}
 	if write[name] && !s.opt.Write {
 		return "", fmt.Errorf("%s is disabled: add ?write=true to the server URL", name)
 	}
 
 	switch name {
-	case "list_documents", "search", "read_document", "put_document", "delete_document", "query_sql", "list_branches", "diff_branch", "create_branch":
+	case "list_documents", "search", "read_document", "put_document", "delete_document", "query_sql", "list_branches", "diff_branch", "create_branch", "document_history", "restore_document":
 	default:
 		return "", fmt.Errorf("unknown tool %q", name)
 	}
@@ -408,7 +412,49 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 		}
 
 		return asJSON(h)
+	case "document_history":
+		if a.Path == "" {
+			gone, err := s.c.DeletedDocuments(ctx, id)
+			if err != nil {
+				return "", err
+			}
+
+			if len(gone) == 0 {
+				return "No deleted documents can be restored. " + keptOnlyIfOn, nil
+			}
+
+			return asJSON(gone)
+		}
+
+		vs, err := s.c.DocumentVersions(ctx, id, a.Path)
+		if err != nil {
+			return "", err
+		}
+
+		if len(vs) == 0 {
+			return fmt.Sprintf("No versions of %q are kept. %s", a.Path, keptOnlyIfOn), nil
+		}
+
+		return asJSON(vs)
+	case "restore_document":
+		if a.Path == "" {
+			return "", errors.New("path is required")
+		}
+
+		if err := s.c.RestoreDocument(ctx, id, a.Path, a.Version); err != nil {
+			return "", err
+		}
+
+		return "restored " + a.Path, nil
 	case "read_document":
+		if a.Version != "" {
+			if a.Section != "" {
+				return "", errors.New("give a section or a version, not both")
+			}
+
+			return s.c.ReadDocumentVersion(ctx, id, a.Path, a.Version)
+		}
+
 		if a.Section != "" {
 			t, found, err := s.c.ReadSection(ctx, id, a.Path, a.Section)
 			if err != nil {

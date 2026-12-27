@@ -65,8 +65,10 @@ Another client needs the same two things: the URL and the `Authorization` header
 | `list_documents` | Paths, titles and tags, optionally under a prefix | always |
 | `search` | Full-text search over the blocks of documents, best match first. Each match says its `section`: the headings above it, such as `deploy/rollback`. Without `database` it searches every database the token can use, five matches from each, and lists those it skipped because they were not running; `include_sleeping` starts and searches them too | always |
 | `read_document` | One document, as Markdown rebuilt from its blocks. Inline markup such as emphasis and links is lost. With `section`, as a search gives it, only that section and those below it | always |
+| `document_history` | The [versions kept](knowledge-base.md#earlier-versions) of a document, which `read_document` reads with `version`; without `path`, the deleted documents that can be restored | always |
 | `put_document` | Create or replace a Markdown document | `write=true` |
 | `delete_document` | Delete a document | `write=true` |
+| `restore_document` | Put an earlier version, or a deleted document, back. Turn on document history for a database you let an assistant write to, and its mistakes can be undone | `write=true` |
 | `query_sql` | Run SQL (`mq()` is available). Without `write=true` the database refuses a statement that changes anything, even if the token could | always |
 | `list_branches` | The [branches](branches.md) of a database | always |
 | `diff_branch` | The documents a branch adds, removes and changes; with `path`, what changed in that document | always |
