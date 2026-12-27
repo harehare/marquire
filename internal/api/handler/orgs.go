@@ -317,6 +317,7 @@ func (s *Server) UpdateMember(ctx context.Context, req gen.UpdateMemberRequestOb
 		return nil, errForbidden("only an owner can make an owner")
 	}
 	out := store.Member{UserID: req.UserId, Role: role}
+	was := role
 
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
 		m, err := s.lockMember(ctx, tx, p, req.UserId, role != store.RoleOwner)
@@ -330,7 +331,7 @@ func (s *Server) UpdateMember(ctx context.Context, req gen.UpdateMemberRequestOb
 		}
 		out.Email, out.CreatedAt = u.Email, m.CreatedAt
 
-		if m.Role == role {
+		if was = m.Role; was == role {
 			return nil
 		}
 
@@ -342,6 +343,10 @@ func (s *Server) UpdateMember(ctx context.Context, req gen.UpdateMemberRequestOb
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if was != role {
+		s.notifyOrgSecurity(ctx, p, req.UserId, "The role of "+out.Email+" was changed from "+string(was)+" to "+string(role)+".")
 	}
 
 	return gen.UpdateMember200JSONResponse(toMember(out)), nil

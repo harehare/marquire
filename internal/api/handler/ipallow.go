@@ -7,6 +7,7 @@ import (
 	"github.com/harehare/marquire/internal/ids"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/harehare/marquire/internal/api/gen"
@@ -174,7 +175,15 @@ func (s *Server) SetIpAllowlist(ctx context.Context, req gen.SetIpAllowlistReque
 		return nil, errInvalid("cidrs", "the list does not include your own address, "+ip+", so saving it would lock you out")
 	}
 
+	var was []string
+
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		org, err := tx.GetOrg(ctx, p.OrgID)
+		if err != nil {
+			return err
+		}
+		was = org.AllowedCIDRs
+
 		if err := tx.SetOrgAllowedCIDRs(ctx, p.OrgID, list); err != nil {
 			return err
 		}
@@ -185,5 +194,17 @@ func (s *Server) SetIpAllowlist(ctx context.Context, req gen.SetIpAllowlistReque
 		return nil, err
 	}
 
+	if !slices.Equal(was, list) {
+		s.notifyOrgSecurity(ctx, p, "", "The addresses the organization can be used from were changed.\n\nBefore: "+addressList(was)+"\nNow:    "+addressList(list))
+	}
+
 	return gen.SetIpAllowlist200JSONResponse{Cidrs: list, YourIp: ip}, nil
+}
+
+func addressList(cidrs []string) string {
+	if len(cidrs) == 0 {
+		return "any address"
+	}
+
+	return strings.Join(cidrs, ", ")
 }

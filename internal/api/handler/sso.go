@@ -13,6 +13,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,6 +173,14 @@ func (s *Server) SetOrgSso(ctx context.Context, req gen.SetOrgSsoRequestObject) 
 		return nil, err
 	}
 
+	if !exists || have.Issuer != issuer || have.ClientID != clientID || have.ClientSecret != sealed {
+		change := "The identity provider for single sign-on was set.\n\nIssuer:    " + strconv.Quote(issuer) + "\nClient ID: " + strconv.Quote(clientID)
+		if exists && have.Issuer != issuer {
+			change += "\nBefore:    " + strconv.Quote(have.Issuer) + "\n\nMembers have to link the new provider, and single sign-on is no longer required until it is turned on again."
+		}
+		s.notifyOrgSecurity(ctx, p, "", change)
+	}
+
 	org, err := s.cfg.Store.GetOrg(ctx, p.OrgID)
 	if err != nil {
 		return nil, err
@@ -216,6 +225,8 @@ func (s *Server) DeleteOrgSso(ctx context.Context, req gen.DeleteOrgSsoRequestOb
 		return nil, err
 	}
 
+	s.notifyOrgSecurity(ctx, p, "", "The identity provider for single sign-on was removed. Single sign-on is not required any more.")
+
 	return gen.DeleteOrgSso204Response{}, nil
 }
 
@@ -233,7 +244,19 @@ func (s *Server) SetSsoRequirement(ctx context.Context, req gen.SetSsoRequiremen
 		return nil, err
 	}
 
+	what := "not required"
+	if req.Body.Required {
+		what = "required"
+	}
+
+	was := req.Body.Required
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		org, err := tx.GetOrg(ctx, p.OrgID)
+		if err != nil {
+			return err
+		}
+		was = org.RequireSSO
+
 		if _, err := tx.GetOrgSSO(ctx, p.OrgID); errors.Is(err, store.ErrNotFound) {
 			return errConflict("set the organization's identity provider first")
 		} else if err != nil {
@@ -262,15 +285,14 @@ func (s *Server) SetSsoRequirement(ctx context.Context, req gen.SetSsoRequiremen
 			return err
 		}
 
-		what := "not required"
-		if req.Body.Required {
-			what = "required"
-		}
-
 		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditOrgRequireSSO, p.OrgID.Resource(), what)
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if was != req.Body.Required {
+		s.notifyOrgSecurity(ctx, p, "", "Single sign-on is now "+what+" of the members.")
 	}
 
 	return gen.SetSsoRequirement200JSONResponse{Required: req.Body.Required}, nil

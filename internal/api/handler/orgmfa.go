@@ -63,7 +63,14 @@ func (s *Server) SetMfaRequirement(ctx context.Context, req gen.SetMfaRequiremen
 		what = "required"
 	}
 
+	was := req.Body.Required
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
+		org, err := tx.GetOrg(ctx, p.OrgID)
+		if err != nil {
+			return err
+		}
+		was = org.RequireMFA
+
 		if err := tx.SetOrgRequireMFA(ctx, p.OrgID, req.Body.Required); err != nil {
 			return err
 		}
@@ -72,6 +79,10 @@ func (s *Server) SetMfaRequirement(ctx context.Context, req gen.SetMfaRequiremen
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if was != req.Body.Required {
+		s.notifyOrgSecurity(ctx, p, "", "Multi-factor authentication is now "+what+" of the members.")
 	}
 
 	return gen.SetMfaRequirement200JSONResponse{Required: req.Body.Required}, nil

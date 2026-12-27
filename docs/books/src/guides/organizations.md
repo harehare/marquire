@@ -35,6 +35,10 @@ A change works from the next request on. Nobody has to sign in again. API tokens
 
 Anyone can leave, with **Leave** in the list of members. Leaving or being removed ends your sessions, API tokens, allowed applications and CI trusts for that organization; rejoining does not bring them back. An organization keeps at least one owner, so the last one makes someone else an owner first. Someone who is in no organization any more gets a new one of their own at the next sign-in.
 
+## Mail when access changes
+
+Every owner is mailed when someone changes a member's role, the single sign-on provider, whether single sign-on or multi-factor authentication is required, or the [allowed addresses](../reference/operating.md). The mail says who did it, when and from which address, and what it was before where that matters. The member whose role changed gets it too. It is sent for changes made with an API token as well, and cannot be turned off. Only confirmed email addresses are mailed.
+
 ## Rename or delete an organization
 
 ```sh

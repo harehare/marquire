@@ -86,3 +86,69 @@ func (s *Server) notifyConnected(ctx context.Context, userID string, orgID ids.O
 			"If this was not you, disconnect it under Account, Connected applications, and change your password.",
 		}, "\n"))
 }
+
+// notifyOrgSecurity tells an organization's owners, and the member it is about if any, that who gets
+// into it was changed. It cannot be turned off: it is how they notice one they did not make.
+func (s *Server) notifyOrgSecurity(ctx context.Context, p *principal, about, change string) {
+	at := s.cfg.Now().UTC().Format(time.RFC1123)
+
+	s.inBackground(ctx, "organization notice", func(ctx context.Context) {
+		if err := s.mailOrgSecurity(ctx, p, about, change, at); err != nil {
+			s.cfg.Logger.ErrorContext(ctx, "organization notice", slog.Any("err", err))
+		}
+	})
+}
+
+func (s *Server) mailOrgSecurity(ctx context.Context, p *principal, about, change, at string) error {
+	org, err := s.cfg.Store.GetOrg(ctx, p.OrgID)
+	if err != nil {
+		return err
+	}
+
+	by, err := s.cfg.Store.GetUser(ctx, p.UserID)
+	if err != nil {
+		return err
+	}
+
+	who := by.Email
+	if p.Kind != store.TokenSession {
+		who += " (with an API token)"
+	}
+
+	body := strings.Join([]string{
+		change,
+		"",
+		"Organization: " + strconv.Quote(org.Name),
+		"Changed by:   " + who,
+		"Time:         " + at,
+		"Address:      " + clientIP(ctx),
+		"",
+		"If this was expected, there is nothing to do. If not, an owner should put it back under Settings, Organization, " +
+			"look in the audit log for what else was done, and have the person who made the change reset their password and revoke their API tokens.",
+	}, "\n")
+
+	for page := (store.Page{Size: 100}); ; {
+		members, next, err := s.cfg.Store.ListMembers(ctx, p.OrgID, page)
+		if err != nil {
+			return err
+		}
+
+		for _, m := range members {
+			if m.Role != store.RoleOwner && m.UserID != about {
+				continue
+			}
+
+			// An address nobody confirmed may be a stranger's.
+			if u, err := s.cfg.Store.GetUser(ctx, m.UserID); err != nil {
+				return err
+			} else if u.EmailVerifiedAt != nil {
+				s.notify(ctx, m.Email, "Access to the organization "+org.Name+" was changed", body)
+			}
+		}
+
+		if next == nil {
+			return nil
+		}
+		page.After = next
+	}
+}

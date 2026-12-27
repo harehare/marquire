@@ -13,12 +13,12 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-// Mail about reviews is best effort and sent after the answer: a slow mail server must not hold
+// Mail sent this way is best effort and sent after the answer: a slow mail server must not hold
 // up, or fail, what it is about. Webhooks carry the same news, and are retried.
-const reviewMailTimeout = 2 * time.Minute
+const backgroundMailTimeout = 2 * time.Minute
 
 func (s *Server) inBackground(ctx context.Context, what string, f func(context.Context)) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewMailTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundMailTimeout)
 
 	go func() {
 		defer cancel()
