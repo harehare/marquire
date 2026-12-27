@@ -20,8 +20,8 @@ import { SchemaList } from "./schema-list";
 const HISTORY_MAX = 20;
 const CHANGES_TABLES = /\b(create|drop|alter)\b/i;
 
-interface Ran { text: string; at?: number; ok?: boolean }
-type Out = { kind: "done"; result: QueryResult } | { kind: "unreachable"; message: string } | { kind: "cancelled" };
+interface Ran { text: string; at?: number; ok?: boolean; from?: string } // from: the saved query it is, if someone else's
+type Out = { kind: "done"; result: QueryResult; guarded: boolean } | { kind: "unreachable"; message: string } | { kind: "cancelled" };
 
 // The SQL editor and its results. History stays in this browser; saved queries are the service's.
 export function QueryPanel({ d, active, injected }: { d: Database; active: boolean; injected: { text: string; n: number } | null }) {
@@ -49,11 +49,16 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   const [dialog, setDialog] = useState<"new" | "change" | null>(null);
   const saved = useSavedQueries(d.id, active);
   const open = saved.data?.find((q) => q.id === openId);
+  // Someone else's text runs with this person's rights, so it only reads until they say otherwise.
+  // One that is not known to be theirs (still loading, or gone) counts as someone else's.
+  const foreign = openId !== null && !open?.mine;
+  const [writes, setWrites] = useState(false);
+  const guarded = foreign && !writes;
 
-  const load = (q: string, from: string | null = null) => { setText(q); setOpenId(from); editor.current?.focus(); };
+  const load = (q: string, from: string | null = null) => { setText(q); setOpenId(from); setWrites(false); editor.current?.focus(); };
   const address = (id: string | null) => void navigate({ search: id ? "?saved=" + id : "", hash: "query" }, { replace: true });
   const openSaved = (q: SavedQuery) => { load(q.query, q.id); address(q.id); };
-  const loadText = (q: string) => { load(q); address(null); };
+  const loadText = (q: string, from?: string) => { load(q, from); address(null); };
 
   useEffect(() => { mem.set(dk, text ? [{ text, id: openId }] : []); }, [dk, text, openId]);
 
@@ -70,7 +75,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
     const from = picked?.text ? picked.start : text.indexOf(q);
 
     if (!q || off || running) return;
-    const entry: Ran = { text: q, at: Date.now() };
+    const entry: Ran = { text: q, at: Date.now(), ...(foreign ? { from: openId } : {}) };
     const next = [entry, ...history.filter((e) => e.text !== q)].slice(0, HISTORY_MAX);
     const keep = (list: Ran[]) => { mem.set(hk, list); setHistory(list); };
     keep(next);
@@ -80,8 +85,8 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
     reveal();
 
     try {
-      const result = await runQuery(d.id, q, control.signal);
-      setOut({ kind: "done", result });
+      const result = await runQuery(d.id, q, control.signal, guarded);
+      setOut({ kind: "done", result, guarded });
       keep(next.map((e) => (e === entry ? { ...e, ok: result.ok } : e)));
       const at = result.ok ? null : errorOffset(failureText(result), q);
 
@@ -129,6 +134,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
             </div>
           )}
           <SqlEditor ref={editor} value={text} onChange={setText} tables={tables} onRun={() => void run()} />
+          {foreign && <label className="check gap-top"><input type="checkbox" checked={writes} onChange={(e) => setWrites(e.target.checked)} />Let this query change data<span className="muted">It is someone else's, so it only reads unless you allow more.</span></label>}
           <div className="toolbar gap-top">
             <button className="primary" type="button" disabled={off || running || !text.trim()} onClick={() => void run()}>{running ? "Running…" : "Run"}</button>
             {running && <button className="secondary" type="button" onClick={() => abort.current?.abort()}>Cancel</button>}
@@ -141,7 +147,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
           {!out && <div className="muted">{running ? "Running…" : "Results appear here."}</div>}
           {out?.kind === "cancelled" && <div className="notice">Stopped waiting for the answer. A statement that changes data may still have run.</div>}
           {out?.kind === "unreachable" && <div className="notice error" role="alert">Could not reach the service: {out.message}</div>}
-          {out?.kind === "done" && <Done r={out.result} name={open?.name.replace(/[^\p{L}\p{N}_-]+/gu, "-") || d.name} />}
+          {out?.kind === "done" && <Done r={out.result} guarded={out.guarded} name={open?.name.replace(/[^\p{L}\p{N}_-]+/gu, "-") || d.name} />}
         </div>
         </div>
         <div className="card side">
@@ -152,7 +158,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
               <div className="side-top"><h2 className="sub">History</h2><button className="link" type="button" onClick={() => { mem.set(hk, []); setHistory([]); }}>Clear</button></div>
               <ul className="plain">{history.map((e) => (
                 <li key={e.text} className="ran">
-                  <button className="link item" type="button" title={e.text} onClick={() => loadText(e.text)}>{e.text.replace(/\s+/g, " ").slice(0, 60)}</button>
+                  <button className="link item" type="button" title={e.text} onClick={() => loadText(e.text, e.from)}>{e.text.replace(/\s+/g, " ").slice(0, 60)}</button>
                   {e.at && <span className="muted when">{ago(new Date(e.at).toISOString())}{e.ok === false && <span className="failed"> · failed</span>}</span>}
                 </li>
               ))}</ul>
@@ -165,7 +171,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   );
 }
 
-function Done({ r, name }: { r: QueryResult; name: string }) {
+function Done({ r, name, guarded }: { r: QueryResult; name: string; guarded: boolean }) {
   const status = `${r.status} · ${r.ms} ms` + (r.dbMs === undefined ? "" : ` (database ${millis(r.dbMs)})`) + (r.cold ? " · cold start (the database was asleep and woke for this query)" : "");
 
   if (r.ok) return <ResultTable data={r.data} name={name} status={status} />;
@@ -173,6 +179,7 @@ function Done({ r, name }: { r: QueryResult; name: string }) {
     <>
       <div className="muted">{status}</div>
       <div className="notice error gap-top" role="alert">{failureText(r)}</div>
+      {guarded && r.status === 403 && <div className="muted gap-top">It ran as read-only. If you trust it, tick “Let this query change data” and run it again.</div>}
     </>
   );
 }

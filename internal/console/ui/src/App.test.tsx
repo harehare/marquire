@@ -265,6 +265,38 @@ describe("console", () => {
     expect(localStorage.getItem("marquire.saved.d1")).toBe("[]");
   });
 
+  it("runs someone else's saved query as read-only until told otherwise, from the history and after a reload too", async () => {
+    sessionStorage.setItem("marquire.token", "s3");
+    const q = (id: string, mine: boolean) => ({ id, name: id, query: `DELETE FROM ${id}`, visibility: "organization", mine, author: "bob@example.com", create_time: "2026-01-01T00:00:00Z", update_time: "2026-01-01T00:00:00Z" });
+    const api = { "GET /v1/databases/d1": dbs.items[0], "GET /v1/databases/d1/queries": { items: [q("theirs", false), q("own", true)] }, "POST /v1/databases/d1/sql": [] };
+    mockApi(api);
+    const ran = () => vi.mocked(fetch).mock.calls.filter(([u, i]) => u === "/v1/databases/d1/sql" && String(i?.body).includes("DELETE")).map(([, i]) => new Headers(i?.headers).get("X-Marquire-Read-Only"));
+    const run = async (n: number) => { await userEvent.click(screen.getByRole("button", { name: "Run" })); await waitFor(() => expect(ran()).toHaveLength(n)); await screen.findByRole("button", { name: "Run" }); return ran()[n - 1]; };
+    const allow = () => screen.queryByRole("checkbox", { name: /Let this query change data/ });
+
+    const view = mount("/databases/d1#query");
+    await userEvent.click(await screen.findByRole("button", { name: "theirs" }));
+    expect(await run(1)).toBe("true");
+    await userEvent.click(allow()!);
+    expect(await run(2)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "own" }));
+    expect(allow()).toBeNull();
+    expect(await run(3)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "DELETE FROM theirs" })); // in the history
+    expect(allow()).not.toBeChecked();
+    expect(await run(4)).toBe("true");
+    view.unmount();
+    vi.unstubAllGlobals();
+
+    // Reloaded, and the list of saved queries does not load: whose it is is not known.
+    mockApi({ ...api, "GET /v1/databases/d1/queries": undefined });
+    mount("/databases/d1#query");
+    await waitFor(async () => expect(await screen.findByRole("textbox", { name: "Query" })).toHaveValue("DELETE FROM theirs"));
+    expect(await run(1)).toBe("true");
+  });
+
   it("does not call a database empty before its size was measured", async () => {
     sessionStorage.setItem("marquire.token", "s3");
     const unmeasured = { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 0, queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }] };
