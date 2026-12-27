@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -12,8 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/harehare/marquire/internal/app"
+	"github.com/harehare/marquire/internal/browserauth"
 )
 
 type oauthRig struct {
@@ -155,6 +158,30 @@ func TestMCPSignInWithOAuth(t *testing.T) {
 	code, info := r.json("GET", "/v1/authorization-requests?request="+url.QueryEscape(sealed), session, nil)
 	if code != 200 || info["client_name"] != "Test client" || info["loopback"] != true || info["write_requested"] != false || info["client_domain"] != nil {
 		t.Fatalf("request: %d %v", code, info)
+	}
+
+	// In the console, some time after signing in, allowing it needs a confirmation; refusing it does not.
+	sid := login["token"].(map[string]any)["token"].(map[string]any)["id"].(string)
+	if err := a.Store.ConfirmSession(t.Context(), sid, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	for approve, want := range map[bool]int{true: 403, false: 200} {
+		b, _ := json.Marshal(map[string]any{"request": sealed, "approve": approve})
+		req, _ := http.NewRequest("POST", base+"/v1/authorization-requests/decision", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(browserauth.Header, sid)
+		req.AddCookie(&http.Cookie{Name: "marquire_session_" + sid, Value: session})
+
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+
+		if res.StatusCode != want {
+			t.Fatalf("approve %v from the console: %d, want %d", approve, res.StatusCode, want)
+		}
 	}
 
 	// Writing was not asked for, so it cannot be granted.

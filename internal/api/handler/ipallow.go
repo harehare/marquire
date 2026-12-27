@@ -102,7 +102,7 @@ func mayLookAndDelete(p *principal, method, path string) bool {
 }
 
 func setsUpMFA(p *principal, method, path string) bool {
-	return p.Kind == store.TokenSession && method == http.MethodPost && (path == "/mfa/totp/setup" || path == "/mfa/totp/confirm")
+	return p.Kind == store.TokenSession && method == http.MethodPost && (path == "/mfa/totp/setup" || path == "/mfa/totp/confirm" || path == "/sessions/confirm")
 }
 
 // allowedElsewhere are the few things someone signed in to an organization that refuses them may

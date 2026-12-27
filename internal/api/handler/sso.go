@@ -290,6 +290,10 @@ func (s *Server) LinkSso(ctx context.Context, req gen.LinkSsoRequestObject) (gen
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, pr); err != nil {
+		return nil, err
+	}
+
 	org := ids.OrgID(req.Id)
 	// Only a member can link it, and a person who is not one cannot tell a provider is there.
 	if _, err := s.cfg.Store.GetMembership(ctx, org, pr.UserID); err != nil {

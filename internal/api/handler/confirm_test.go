@@ -117,3 +117,53 @@ func TestSomeoneWithNothingToEnterSignsInAgain(t *testing.T) {
 		t.Fatalf("signed in again: %d %s", r.Status, r.Body)
 	}
 }
+
+func TestWhatLetsSomeoneBackInNeedsAConfirmation(t *testing.T) {
+	e, _ := newSSO(t)
+	u := e.verifiedUser("a@example.com")
+	do := e.console(e.signIn(t, u, "Firefox", "192.0.2.1:4000"))
+	invite := func() resp {
+		return do("POST", "/orgs/"+string(u.OrgID)+"/invitations", map[string]string{"email": "b@example.com", "role": "member"})
+	}
+	e.advance(11 * time.Minute)
+	problem(t, invite(), 403, "confirmation-required")
+	problem(t, do("POST", "/oauth/github/link", nil), 403, "confirmation-required")
+	// With a factor of its own a script could confirm itself.
+	problem(t, do("POST", "/mfa/totp/setup", nil), 403, "confirmation-required")
+
+	if r := do("POST", "/sessions/confirm", map[string]string{"password": testPassword}); r.Status != 204 {
+		t.Fatalf("confirm: %d %s", r.Status, r.Body)
+	}
+
+	if r := invite(); r.Status != 201 {
+		t.Fatalf("invite: %d %s", r.Status, r.Body)
+	}
+
+	for _, path := range []string{"/oauth/github/link", "/mfa/totp/setup"} {
+		if r := do("POST", path, nil); r.Status != 200 {
+			t.Errorf("%s: %d %s", path, r.Status, r.Body)
+		}
+	}
+}
+
+// An organization that requires multi-factor authentication shuts out everything but setting it up.
+func TestSettingUpARequiredFactorCanBeConfirmed(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	do := e.console(e.signIn(t, u, "Firefox", "192.0.2.1:4000"))
+
+	if err := e.store.SetOrgRequireMFA(t.Context(), u.OrgID, true); err != nil {
+		t.Fatal(err)
+	}
+	e.advance(11 * time.Minute)
+	problem(t, do("GET", "/databases", nil), 403, "org-mfa-required")
+	problem(t, do("POST", "/mfa/totp/setup", nil), 403, "confirmation-required")
+
+	if r := do("POST", "/sessions/confirm", map[string]string{"password": testPassword}); r.Status != 204 {
+		t.Fatalf("confirm: %d %s", r.Status, r.Body)
+	}
+
+	if r := do("POST", "/mfa/totp/setup", nil); r.Status != 200 {
+		t.Fatalf("setup: %d %s", r.Status, r.Body)
+	}
+}

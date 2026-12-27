@@ -87,6 +87,12 @@ func (s *Server) SetupTotp(ctx context.Context, _ gen.SetupTotpRequestObject) (g
 	if u.MFAEnabledAt != nil {
 		return nil, errConflict("multi-factor authentication is already enabled; disable it first")
 	}
+
+	// Else a script in the page could set up a factor it knows, and confirm itself with that.
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
+
 	secret := auth.NewTOTPSecret()
 
 	sealed, err := s.cfg.Sealer.Seal(secret)

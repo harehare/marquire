@@ -73,6 +73,10 @@ func (s *Server) CreateInvitation(ctx context.Context, req gen.CreateInvitationR
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
+
 	if ok, wait := s.lim.inviteOrg.Allow(string(p.OrgID)); !ok {
 		return nil, errTooMany(wait)
 	}

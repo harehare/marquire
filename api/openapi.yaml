@@ -1026,10 +1026,12 @@ paths:
     post:
       operationId: confirmSession
       tags: [sessions]
-      summary: Show that it is you, to make API tokens in the console
+      summary: Show that it is you, for what gives lasting access in the console
       description: |
-        In the console, making or rotating an API token and making a CI trust need a sign-in or a
-        confirmation in the last 10 minutes, and answer `403 confirmation-required` without one. Send
+        In the console, what outlives the session needs a sign-in or a confirmation in the last 10
+        minutes, and answers `403 confirmation-required` without one: making or rotating an API token,
+        making a CI trust, allowing an application, inviting someone, linking a sign-in provider and
+        setting up multi-factor authentication. Send
         `code` with multi-factor authentication on, else `password`. Someone who signs in with a provider
         only, and has neither, gets `403 sign-in-required`. A request with a bearer token is not asked.
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SessionConfirm'}}}}

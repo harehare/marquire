@@ -104,6 +104,10 @@ func (s *Server) DecideAuthorizationRequest(ctx context.Context, r gen.DecideAut
 		return gen.DecideAuthorizationRequest200JSONResponse{RedirectTo: redirectWith(s.issuer, req.RedirectURI, req.State, "error", "access_denied")}, nil
 	}
 
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
+
 	var databases []string
 	if r.Body.DatabaseIds != nil {
 		for _, id := range *r.Body.DatabaseIds {

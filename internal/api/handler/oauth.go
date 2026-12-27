@@ -157,6 +157,10 @@ func (s *Server) LinkOAuthProvider(ctx context.Context, req gen.LinkOAuthProvide
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, pr); err != nil {
+		return nil, err
+	}
+
 	loc, cookie, err := s.begin(p, intentLink, pr.UserID)
 	if err != nil {
 		return nil, err

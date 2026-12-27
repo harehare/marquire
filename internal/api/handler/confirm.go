@@ -11,16 +11,16 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-// confirmedFor is how long after a sign-in, or a confirmation, the console may make credentials.
+// confirmedFor is how long after a sign-in, or a confirmation, the console may open a lasting way in.
 const confirmedFor = 10 * time.Minute
 
 func errSignInAgain() *Error {
 	return newError(403, problem.SignInRequired, "Forbidden", "this needs a recent sign-in: log out, log in again and repeat it within 10 minutes")
 }
 
-// needConfirmed refuses to hand a credential that outlives the session to a console whose person
-// has not lately shown that it is them. A script that got into the page can act as them, but must
-// not leave with a token. Only the console is asked: whoever holds a bearer token has it already.
+// needConfirmed refuses to open a way in that outlives the session (a token, an application, another
+// sign-in or member) to a console whose person has not lately shown that it is them. A script that
+// got into the page can act as them, but must not be able to come back. Only the console is asked: whoever holds a bearer token has it already.
 func (s *Server) needConfirmed(ctx context.Context, p *principal) error {
 	if !browserauth.ByCookie(ctx) || (p.confirmedAt != nil && s.cfg.Now().Sub(*p.confirmedAt) < confirmedFor) {
 		return nil

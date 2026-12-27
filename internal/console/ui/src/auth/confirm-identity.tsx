@@ -34,7 +34,7 @@ export function ConfirmIdentity() {
     <Modal onClose={() => done(false)} labelledBy="confirm-identity" initialFocus={input}>
       <form onSubmit={(ev) => void submit(ev)}>
         <h3 id="confirm-identity">Confirm that it is you</h3>
-        <p className="muted">What you are making keeps working after you log out. You are not asked again for 10 minutes.</p>
+        <p className="muted">This gives access that lasts after you log out. You are not asked again for 10 minutes.</p>
         <label>{mfa ? "Authentication code" : "Password"}
           <input ref={input} required type={mfa ? "text" : "password"} autoComplete={mfa ? "one-time-code" : "current-password"} value={value} onChange={(e) => setValue(e.target.value)} />
         </label>
