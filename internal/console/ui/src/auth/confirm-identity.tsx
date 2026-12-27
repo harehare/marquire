@@ -26,6 +26,7 @@ export function ConfirmIdentity() {
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     setBusy(true); setError(null);
+
     try { await api("POST", "/sessions/confirm", mfa ? { code: value.trim() } : { password: value }); done(true); }
     catch (e) { setError(describeError(e)); }
     setBusy(false);
