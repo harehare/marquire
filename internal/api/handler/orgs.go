@@ -369,8 +369,17 @@ func (s *Server) RemoveMember(ctx context.Context, req gen.RemoveMemberRequestOb
 		return nil, err
 	}
 
+	var gone store.User
+	var was store.Role
+
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
-		if _, err := s.lockMember(ctx, tx, p, req.UserId, true); err != nil {
+		m, err := s.lockMember(ctx, tx, p, req.UserId, true)
+		if err != nil {
+			return err
+		}
+		was = m.Role
+
+		if gone, err = tx.GetUser(ctx, req.UserId); err != nil {
 			return err
 		}
 
@@ -382,6 +391,11 @@ func (s *Server) RemoveMember(ctx context.Context, req gen.RemoveMemberRequestOb
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	// Leaving is their own doing.
+	if req.UserId != p.UserID {
+		s.notifyOrgSecurity(ctx, p, req.UserId, gone.Email+" ("+string(was)+") was removed from the organization.")
 	}
 
 	return gen.RemoveMember204Response{}, nil

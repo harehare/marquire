@@ -37,7 +37,7 @@ Anyone can leave, with **Leave** in the list of members. Leaving or being remove
 
 ## Mail when access changes
 
-Every owner is mailed when someone changes a member's role, the single sign-on provider, whether single sign-on or multi-factor authentication is required, or the [allowed addresses](../reference/operating.md). The mail says who did it, when and from which address, and what it was before where that matters. The member whose role changed gets it too. It is sent for changes made with an API token as well, and cannot be turned off. Only confirmed email addresses are mailed.
+Every owner is mailed when someone removes a member or changes a member's role, the single sign-on provider, whether single sign-on or multi-factor authentication is required, or the [allowed addresses](../reference/operating.md). The mail says who did it, when and from which address, and what it was before where that matters. The member it is about gets it too. Leaving by oneself mails nobody. It is sent for changes made with an API token as well, and cannot be turned off. Only confirmed email addresses are mailed.
 
 ## Rename or delete an organization
 

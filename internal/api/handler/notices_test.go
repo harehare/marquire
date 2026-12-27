@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/mail"
 	"github.com/harehare/marquire/internal/store"
 )
@@ -94,6 +95,16 @@ func TestOwnersAreMailedWhenWhoGetsInIsChanged(t *testing.T) {
 	same("PUT", "/ip-allowlist", map[string]any{"cidrs": []string{"192.0.2.0/24"}})
 	same("PUT", "/mfa-requirement", map[string]any{"required": false})
 
+	// Whoever requires a second factor has one.
+	var setup gen.TotpSetup
+	o.do("POST", "/mfa/totp/setup", tok, nil).decode(t, &setup)
+
+	if r := o.do("POST", "/mfa/totp/confirm", tok, map[string]string{"code": o.totp(setup.Secret)}); r.Status != 200 {
+		t.Fatalf("mfa on: %d %s", r.Status, r.Body)
+	}
+	change("PUT", "/mfa-requirement", map[string]any{"required": true}, "authentication is now required")
+	change("PUT", "/mfa-requirement", map[string]any{"required": false}, "authentication is now not required")
+
 	// Nothing that changed nothing was mailed late.
 	time.Sleep(50 * time.Millisecond)
 	o.accessMail(t, n)
@@ -120,6 +131,38 @@ func TestTheMemberIsMailedAboutTheirRole(t *testing.T) {
 		t.Fatalf("not told: %+v", got)
 	}
 	role("member")
+	time.Sleep(50 * time.Millisecond)
+	o.accessMail(t, 2)
+}
+
+func TestSomeoneRemovedIsMailedAndSoAreTheOwners(t *testing.T) {
+	o := newOrgSSO(t)
+	second := o.member(t, "second@example.com", store.RoleOwner)
+	leaver := o.member(t, "leaver@example.com", store.RoleMember)
+	remove := func(tok, id string) {
+		t.Helper()
+
+		if r := o.do("DELETE", "/orgs/"+string(o.org)+"/members/"+id, tok, nil); r.Status != 204 {
+			t.Fatalf("remove: %d %s", r.Status, r.Body)
+		}
+	}
+
+	remove(o.owner.Token, second.ID)
+	to := map[string]bool{}
+
+	for _, m := range o.accessMail(t, 2) {
+		to[m.To] = true
+
+		if !strings.Contains(m.Body, "second@example.com (owner) was removed") || !strings.Contains(m.Body, "owner@example.com") {
+			t.Errorf("body: %q", m.Body)
+		}
+	}
+
+	if !to[second.Email] || !to[o.owner.Email] {
+		t.Errorf("mailed %v", to)
+	}
+
+	remove(o.session(t, leaver, o.org), leaver.ID)
 	time.Sleep(50 * time.Millisecond)
 	o.accessMail(t, 2)
 }

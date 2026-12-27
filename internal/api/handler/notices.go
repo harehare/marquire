@@ -127,6 +127,11 @@ func (s *Server) mailOrgSecurity(ctx context.Context, p *principal, about, chang
 			"look in the audit log for what else was done, and have the person who made the change reset their password and revoke their API tokens.",
 	}, "\n")
 
+	to := []string{}
+	if about != "" {
+		to = append(to, about) // who may be in the organization no more
+	}
+
 	for page := (store.Page{Size: 100}); ; {
 		members, next, err := s.cfg.Store.ListMembers(ctx, p.OrgID, page)
 		if err != nil {
@@ -134,21 +139,28 @@ func (s *Server) mailOrgSecurity(ctx context.Context, p *principal, about, chang
 		}
 
 		for _, m := range members {
-			if m.Role != store.RoleOwner && m.UserID != about {
-				continue
-			}
-
-			// An address nobody confirmed may be a stranger's.
-			if u, err := s.cfg.Store.GetUser(ctx, m.UserID); err != nil {
-				return err
-			} else if u.EmailVerifiedAt != nil {
-				s.notify(ctx, m.Email, "Access to the organization "+org.Name+" was changed", body)
+			if m.Role == store.RoleOwner && m.UserID != about {
+				to = append(to, m.UserID)
 			}
 		}
 
 		if next == nil {
-			return nil
+			break
 		}
 		page.After = next
 	}
+
+	for _, id := range to {
+		u, err := s.cfg.Store.GetUser(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		// An address nobody confirmed may be a stranger's.
+		if u.EmailVerifiedAt != nil {
+			s.notify(ctx, u.Email, "Access to the organization "+org.Name+" was changed", body)
+		}
+	}
+
+	return nil
 }
