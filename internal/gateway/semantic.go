@@ -322,10 +322,17 @@ func (g *Gateway) ask(ctx context.Context, t target, sql string) (status int, co
 
 // similar finds the blocks closest in meaning to words.
 func (g *Gateway) similar(ctx context.Context, t target, words string, n int) ([]SearchHit, error) {
-	ectx, cancel := context.WithTimeout(ctx, embedQueryWithin)
-	defer cancel()
+	embed := func() ([][]float32, error) {
+		ectx, cancel := context.WithTimeout(ctx, embedQueryWithin)
+		defer cancel()
 
-	vs, err := g.Embed.Embed(ectx, []string{words})
+		return g.Embed.Embed(ectx, []string{words})
+	}
+	if v := visitOf(ctx); v != nil {
+		embed = v.embed
+	}
+
+	vs, err := embed()
 	if err != nil {
 		return nil, err
 	}

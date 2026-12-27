@@ -132,9 +132,12 @@ marquire agent -cp https://gateway-1.internal,https://gateway-2.internal,https:/
 - **Route by path** in the proxy in front, so that clients keep one address. Each part answers `421` to what is the other's. With nginx:
 
   ```nginx
-  location ~ ^/v1/databases/[^/]+/(sql|sql/batch|sql/transaction|search|documents|import)$ { proxy_pass http://gateways; }
+  location ~ ^/v1/databases/[^/]+/(sql|sql/batch|sql/transaction|search|documents|documents/content|import)$ { proxy_pass http://gateways; }
+  location = /v1/search { proxy_pass http://gateways; }
   location / { proxy_pass http://control; }
   ```
+
+  `/v1/search` was added after the others: a proxy set up before then sends it to the control plane, and searching every database answers `421`.
 
 - Upgrade the control plane first, then the gateways, then the agents.
 

@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { useLocation, useSearchParams } from "react-router";
 import { findBlocks, MAX_HITS, type Hit } from "../../api/docs";
 import type { Database } from "../../api/types";
 import { useMe } from "../../auth/session";
@@ -33,8 +34,11 @@ function HitsMarkdown({ hits, name, query }: { hits: Hit[]; name: string; query:
 export function SearchPanel({ d }: { d: Database }) {
   const me = useMe();
   const off = d.state !== "active" || !me.user.email_verified;
-  const [typed, setTyped] = useState("");
-  const [query, setQuery] = useState("");
+  // From the search of every database, which asks for it to be run; a link only fills it in.
+  const asked = useSearchParams()[0].get("q")?.trim() ?? "";
+  const { state } = useLocation() as { state: { run?: boolean } | null };
+  const [typed, setTyped] = useState(asked);
+  const [query, setQuery] = useState(state?.run ? asked : "");
   const [markdown, setMarkdown] = useState(false);
   const [previewing, setPreviewing] = useState<Hit | null>(null);
   const hits = useQuery({ queryKey: ["sql", d.id, "find", query], queryFn: async () => ({ words: query, items: await findBlocks(d.id, query) }), enabled: !off && !!query, staleTime: Infinity,

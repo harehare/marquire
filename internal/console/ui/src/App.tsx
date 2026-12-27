@@ -21,6 +21,7 @@ const DatabasePage = screen(() => import("./pages/database").then((m) => m.Datab
 const InvitePage = screen(() => import("./pages/invite").then((m) => m.InvitePage));
 const MfaGate = screen(() => import("./pages/mfa-gate").then((m) => m.MfaGate));
 const OrganizationPage = screen(() => import("./pages/organization").then((m) => m.OrganizationPage));
+const SearchPage = screen(() => import("./pages/search").then((m) => m.SearchPage));
 const StatusPage = screen(() => import("./pages/status").then((m) => m.StatusPage));
 const UsagePage = screen(() => import("./pages/usage").then((m) => m.UsagePage));
 
@@ -112,6 +113,7 @@ export function App() {
               <Route index element={<Navigate to="databases" replace />} />
               <Route path="databases" element={<DatabasesPage />} />
               <Route path="databases/:id" element={<DatabasePage />} />
+              <Route path="search" element={<SearchPage />} />
               <Route path="usage" element={<UsagePage />} />
               <Route path="settings" element={<SettingsLayout />}>
                 <Route path="organization" element={<OrganizationPage />} />

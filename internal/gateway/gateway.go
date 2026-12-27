@@ -244,7 +244,7 @@ var (
 	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive, full: fullRefuses}
 )
 
-// Handler serves POST /v1/databases/{id}/sql, /search and /import, GET, PUT and DELETE .../documents, and GET .../documents/content.
+// Handler serves POST /v1/databases/{id}/sql, /search and /import, GET, PUT and DELETE .../documents, GET .../documents/content, and POST /v1/search.
 func (g *Gateway) Handler() http.Handler {
 	g.init()
 	mux := http.NewServeMux()
@@ -252,6 +252,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/databases/{id}/sql/batch", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLBatch) })
 	mux.HandleFunc("POST /v1/databases/{id}/sql/transaction", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSQLTransaction) })
 	mux.HandleFunc("POST /v1/databases/{id}/search", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeSearch) })
+	mux.HandleFunc("POST /v1/search", g.searchAll)
 	mux.HandleFunc("GET /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeListDocs) })
 	mux.HandleFunc("GET /v1/databases/{id}/documents/content", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeReadDoc) })
 	mux.HandleFunc("PUT /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routePutDoc) })
@@ -268,6 +269,8 @@ func (g *Gateway) Handler() http.Handler {
 			return "/databases/{id}/sql/batch"
 		case strings.HasSuffix(r.URL.Path, "/sql/transaction"):
 			return "/databases/{id}/sql/transaction"
+		case r.URL.Path == "/v1/search":
+			return "/search"
 		case strings.HasSuffix(r.URL.Path, "/search"):
 			return "/databases/{id}/search"
 		case strings.HasSuffix(r.URL.Path, "/import"):
@@ -613,6 +616,9 @@ func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids
 	return stale, db, nil
 }
 
+// errAsleep: the database is not running, and the request is not to start it (see visit).
+var errAsleep = errors.New("the database is not running")
+
 // route finds the running instance, starting it if need be, and the key to present to it.
 func (g *Gateway) route(r *http.Request, caller Caller, id ids.DatabaseID) (target, *refusal) {
 	start := time.Now()
@@ -628,6 +634,8 @@ func (g *Gateway) route(r *http.Request, caller Caller, id ids.DatabaseID) (targ
 	}
 
 	switch {
+	case errors.Is(err, errAsleep):
+		return target{}, &refusal{result: "asleep"}
 	case errors.Is(err, context.Canceled):
 		return target{}, &refusal{result: "canceled"}
 	case errors.Is(err, context.DeadlineExceeded):
@@ -887,6 +895,11 @@ func (g *Gateway) wake(ctx context.Context, id ids.DatabaseID) (in store.Instanc
 	if in.Run == store.RunRunning && in.Phase == store.PhaseRunning {
 		g.mem.putInst(in, g.Now())
 		return in, false, nil
+	}
+
+	if v := visitOf(ctx); v != nil && !v.wake {
+		v.asleep = true
+		return in, false, errAsleep
 	}
 
 	if in.Run == store.RunAbsent {

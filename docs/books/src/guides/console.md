@@ -28,6 +28,12 @@ An open document has its own address (`?doc=guides/start.md#documents`), so it c
 
 The document is put together from the blocks mq-db parsed: headings, lists, tables, code, links and front matter. Bold and italic are not kept, and images show as their description. mq-db does not keep the Markdown source, so keep your own copy of the files.
 
+## Search every database
+
+**Search** in the menu, or typing words into **Go to…** (⌘K or Ctrl+K), looks in every database of the organization except branches. Matches are grouped by database, the five best of each; **All matches here** goes on in one of them. Each database searched counts as a query.
+
+A database that is not running is not started for this: the page names those it left out, and **Start and search them** adds them. What you look for may be in one of them.
+
 ## Saved queries
 
 **Save…** in the Query tab keeps a query by name, for this database, and asks who can see it:

@@ -297,6 +297,36 @@ describe("console", () => {
     expect(await run(1)).toBe("true");
   });
 
+  it("searches every database when asked, not because a link was opened, and starts the sleeping ones on request", async () => {
+    sessionStorage.setItem("marquire.session", "s3");
+    const hit = (path: string) => ({ path, section: "undo", block_type: "paragraph", content: "How to rollback.", depth: 0, lang: "", pre: 2, score: 1 });
+    mockApi();
+    const other = vi.mocked(fetch).getMockImplementation()!;
+    const asked: Record<string, unknown>[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== "/v1/search") return other(url, init);
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      asked.push(body);
+      return new Response(JSON.stringify(body.wake
+        ? { databases: [{ database_id: "d3", name: "archive", items: [hit("old.md")], semantic: false }], skipped: [], failed: [] }
+        : { databases: [{ database_id: "d1", name: "docs", items: [hit("ops/deploy.md")], semantic: false }, { database_id: "d2", name: "notes", items: [], semantic: false }], skipped: [{ database_id: "d3", name: "archive", reason: "not_running" }], failed: [] }));
+    });
+    mount("/search?q=rollback");
+    const box = await screen.findByRole("searchbox", { name: "search every database" });
+    expect(box).toHaveValue("rollback");
+    expect(asked).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("link", { name: "ops/deploy.md" })).toHaveAttribute("href", "/orgs/o1/databases/d1?doc=ops/deploy.md#documents");
+    expect(screen.getByText("Found in 1 of 2 databases searched.")).toBeInTheDocument();
+    expect(screen.getByText("1 database not searched")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Start and search it" }));
+    expect(await screen.findByRole("link", { name: "old.md" })).toBeInTheDocument();
+    expect(screen.queryByText(/not searched/)).toBeNull();
+    expect(asked).toEqual([{ query: "rollback", limit: 5 }, { query: "rollback", limit: 5, wake: true, database_ids: ["d3"] }]);
+  });
+
   it("does not call a database empty before its size was measured", async () => {
     sessionStorage.setItem("marquire.session", "s3");
     const unmeasured = { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 0, queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }] };

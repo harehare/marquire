@@ -120,6 +120,70 @@ paths:
                   items: {type: array, items: {$ref: '#/components/schemas/SearchHit'}}
                   semantic: {type: boolean, description: 'Whether meaning was taken into account (`config.semantic_search`), and not words alone'}
         default: {$ref: '#/components/responses/Problem'}
+  /search:
+    post:
+      operationId: searchDatabases
+      tags: [data]
+      summary: Search several databases at once
+      description: |
+        Searches every active database the token can use, or those in `database_ids`, each as
+        `/databases/{id}/search` does. Without `database_ids` branches are left out. A database that is not running is
+        skipped, and named in `skipped`, unless `wake` is set. Each database searched counts as one query. One that
+        fails is in `failed`, and the rest is still answered. Matches are listed by database, because scores
+        of different databases do not compare.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              additionalProperties: false
+              properties:
+                query: {type: string, minLength: 1, maxLength: 1000}
+                limit: {type: integer, minimum: 1, maximum: 50, default: 5, description: Matches from each database}
+                wake: {type: boolean, default: false, description: Start the databases that are not running}
+                database_ids: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [databases, skipped, failed]
+                properties:
+                  databases:
+                    type: array
+                    description: The databases that were searched, those with a match first
+                    items:
+                      type: object
+                      required: [database_id, name, items, semantic]
+                      properties:
+                        database_id: {$ref: '#/components/schemas/Uuid'}
+                        name: {type: string}
+                        items: {type: array, items: {$ref: '#/components/schemas/SearchHit'}}
+                        semantic: {type: boolean}
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      required: [database_id, name, reason]
+                      properties:
+                        database_id: {$ref: '#/components/schemas/Uuid'}
+                        name: {type: string}
+                        reason: {type: string, enum: [not_running, too_many], description: '`too_many` is past the first 100'}
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      required: [database_id, name, status, detail]
+                      properties:
+                        database_id: {$ref: '#/components/schemas/Uuid'}
+                        name: {type: string}
+                        status: {type: integer, description: What a search of this database alone would have answered}
+                        detail: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/documents/content:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:

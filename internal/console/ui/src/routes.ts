@@ -6,6 +6,7 @@ export interface Route { view: string; label: string; path: string; org?: boolea
 
 export const NAV: Route[] = [
   { view: "databases", label: "Databases", path: "/databases", org: true },
+  { view: "search", label: "Search", path: "/search", org: true },
   { view: "usage", label: "Usage", path: "/usage", org: true },
 ];
 // Reached from the account menu and the foot of the sidebar.
@@ -18,7 +19,7 @@ export const ADMIN: Route[] = [{ view: "admin", label: "Administration", path: "
 export const ROUTES = [...NAV, ...SETTINGS, ...ADMIN];
 
 // Paths without an organization still work: they lead to the same screen of the current one.
-export const ORG_PATHS = ["/databases", "/databases/:id", "/usage", "/settings/organization"];
+export const ORG_PATHS = ["/databases", "/databases/:id", "/search", "/usage", "/settings/organization"];
 // The old flat paths still work: they redirect.
 export const LEGACY: Record<string, string> = {
   "/tokens": "/settings/tokens",

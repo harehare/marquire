@@ -120,7 +120,8 @@ func (g *Gateway) search(w http.ResponseWriter, r *http.Request, orgID ids.OrgID
 		return false
 	}
 
-	if t.logSearches {
+	// That one database of several has nothing is no sign that something is missing.
+	if t.logSearches && (len(hits) > 0 || visitOf(r.Context()) == nil) {
 		g.recordSearch(orgID, t.id, words, len(hits) > 0)
 	}
 

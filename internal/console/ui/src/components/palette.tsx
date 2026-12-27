@@ -3,10 +3,10 @@ import { useLocation, useNavigate } from "react-router";
 import { useDatabases, useOrgs } from "../api/hooks";
 import { useMe } from "../auth/session";
 import { DATABASE_TABS } from "../pages/database/tabs";
-import { ADMIN, databasePath, locate, NAV, routePath, SETTINGS } from "../routes";
+import { ADMIN, databasePath, locate, NAV, orgPath, routePath, SETTINGS } from "../routes";
 import { Modal } from "./dialog";
 
-interface Place { key: string; label: string; hint: string; to: string }
+interface Place { key: string; label: string; hint: string; to: string; state?: object }
 
 const MAX_SHOWN = 12;
 
@@ -32,8 +32,11 @@ function Palette({ onClose }: { onClose: () => void }) {
     ...orgs.filter((o) => o.id !== me.org.id).map((o) => ({ key: o.id, label: o.name, hint: "Organization", to: routePath(NAV[0], o.id) })),
     ...(typed.trim() ? dbs.filter((d) => d !== here).flatMap((d) => tabs(d.id, d.name)) : []),
   ];
-  const shown = all.filter((p) => matches(typed.trim(), p.label + " " + p.hint)).slice(0, MAX_SHOWN);
-  const go = (p?: Place) => { if (p) { onClose(); void navigate(p.to); } };
+  const words = typed.trim();
+  const shown = all.filter((p) => matches(words, p.label + " " + p.hint)).slice(0, MAX_SHOWN);
+
+  if (words) shown.push({ key: "search-all", label: `Search every database for “${words}”`, hint: "Search", to: orgPath(me.org.id, "/search?q=" + encodeURIComponent(words)), state: { run: true } });
+  const go = (p?: Place) => { if (p) { onClose(); void navigate(p.to, { state: p.state }); } };
 
   const keys = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return; // Enter picks a word in an IME
@@ -43,7 +46,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   };
   return (
     <Modal onClose={onClose} label="Go to" initialFocus={input}>
-      <input ref={input} type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={shown[at] && "palette-" + at} aria-label="go to" placeholder="A database, a section or a screen"
+      <input ref={input} type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={shown[at] && "palette-" + at} aria-label="go to" placeholder="A database, a section, a screen, or words to search for"
         autoComplete="off" value={typed} onChange={(e) => { setTyped(e.target.value); setAt(0); }} onKeyDown={keys} />
       <ul id="palette-list" className="palette" role="listbox" aria-label="places">
         {shown.map((p, i) => (
@@ -52,7 +55,6 @@ function Palette({ onClose }: { onClose: () => void }) {
           </li>
         ))}
       </ul>
-      {!shown.length && <div className="empty">Nothing by that name.</div>}
     </Modal>
   );
 }

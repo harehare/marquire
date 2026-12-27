@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -170,10 +171,21 @@ func (s *Server) tools() []tool {
 		return props
 	}
 
+	args := on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")})
+	search, all := obj([]string{"query"}, args), ""
+
+	if s.opt.Database == "" { // the database is a choice, and leaving it out means all of them
+		search["required"] = []string{"query"}
+		args["database"] = str("Database name or id. Leave it out to search every database you can use")
+		args["limit"] = num("Default 20 in one database, 5 from each of several (at most 50)")
+		args["include_sleeping"] = map[string]any{"type": "boolean", "description": "Without a database: also start and search those that are not running, which is slower"}
+		all = " Without a database it searches all of them and lists the matches by database; those in skipped were not running and may hold a match too."
+	}
+
 	ts := []tool{
 		{Name: "list_databases", Description: "List the databases you can use.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
 		{Name: "list_documents", Description: "List documents (path, title, tags), optionally under a path prefix.", InputSchema: obj(nil, on(map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")}))},
-		{Name: "search", Description: "Search document blocks by word and, where the database has it on, by meaning. Returns matching blocks with their document path and section, best match first. To read around a match, pass both to read_document.", InputSchema: obj([]string{"query"}, on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")}))},
+		{Name: "search", Description: "Search document blocks by word and, where the database has it on, by meaning. Returns matching blocks with their document path and section, best match first. To read around a match, pass both to read_document." + all, InputSchema: search},
 		{Name: "read_document", Description: "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md"), "section": str("Read only this section and those below it: the section of a search result, e.g. deploy/rollback. Default: the whole document")}))},
 		{Name: "list_branches", Description: "List the branches of a database: copies to try changes on, which expire.", InputSchema: obj(nil, map[string]any{})},
 		{Name: "diff_branch", Description: "Say which documents a branch adds, removes and changes compared with its database. With path, show what changed in that document.", InputSchema: obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id"), "path": str("Show this document's changes, line by line")})},
@@ -262,7 +274,8 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 	var a struct {
 		Database, Prefix, After, Query, Path, Section, Content, Branch, Name string
 		Limit                                                                int
-		TTLHours                                                             int `json:"ttl_hours"`
+		TTLHours                                                             int  `json:"ttl_hours"`
+		IncludeSleeping                                                      bool `json:"include_sleeping"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -296,6 +309,20 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 	case "list_documents", "search", "read_document", "put_document", "delete_document", "query_sql", "list_branches", "diff_branch", "create_branch":
 	default:
 		return "", fmt.Errorf("unknown tool %q", name)
+	}
+
+	if name == "search" && s.opt.Database == "" && a.Database == "" && a.Branch == "" {
+		if strings.TrimSpace(a.Query) == "" {
+			return "", errors.New("query is required")
+		}
+
+		found, err := s.c.SearchAll(ctx, a.Query, a.Limit, a.IncludeSleeping)
+		if err != nil {
+			return "", err
+		}
+		found.Databases = slices.DeleteFunc(found.Databases, func(d client.SearchedDatabase) bool { return len(d.Items) == 0 })
+
+		return asJSON(found)
 	}
 
 	id, err := s.database(ctx, a.Database)

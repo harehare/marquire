@@ -54,7 +54,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 
 | Parameter | Effect |
 | --- | --- |
-| `db=NAME` | Serve only this database. Without it, every tool takes a `database` argument |
+| `db=NAME` | Serve only this database. Without it, every tool takes a `database` argument, which `search` can do without |
 | `write=true` | Also offer the tools that change data, `create_branch` among them, and let `query_sql` change data. The token needs `db:write` as well |
 
 ## Tools
@@ -63,7 +63,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 | --- | --- | --- |
 | `list_databases` | The databases the token can use | always |
 | `list_documents` | Paths, titles and tags, optionally under a prefix | always |
-| `search` | Full-text search over the blocks of documents, best match first. Each match says its `section`: the headings above it, such as `deploy/rollback` | always |
+| `search` | Full-text search over the blocks of documents, best match first. Each match says its `section`: the headings above it, such as `deploy/rollback`. Without `database` it searches every database the token can use, five matches from each, and lists those it skipped because they were not running; `include_sleeping` starts and searches them too | always |
 | `read_document` | One document, as Markdown rebuilt from its blocks. Inline markup such as emphasis and links is lost. With `section`, as a search gives it, only that section and those below it | always |
 | `put_document` | Create or replace a Markdown document | `write=true` |
 | `delete_document` | Delete a document | `write=true` |

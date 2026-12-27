@@ -225,6 +225,42 @@ type SearchHit struct {
 	Content   string `json:"content"`
 }
 
+// SearchedDatabase is what one database of several had.
+type SearchedDatabase struct {
+	ID    string      `json:"database_id"`
+	Name  string      `json:"name"`
+	Items []SearchHit `json:"items"`
+}
+
+// UnsearchedDatabase is one that was not searched: Reason says why it was skipped, Detail how it failed.
+type UnsearchedDatabase struct {
+	ID     string `json:"database_id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// SearchAllResult lists matches by database: scores of different ones do not compare.
+type SearchAllResult struct {
+	Databases []SearchedDatabase   `json:"databases"`
+	Skipped   []UnsearchedDatabase `json:"skipped"`
+	Failed    []UnsearchedDatabase `json:"failed"`
+}
+
+// SearchAll searches every database the token can use, except branches. One that is not running is
+// skipped unless wake is set. Each database searched counts as a query. limit is for each database,
+// at most 50, and defaults to 5.
+func (c *Client) SearchAll(ctx context.Context, query string, limit int, wake bool) (SearchAllResult, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+
+	var out SearchAllResult
+	_, err := c.do(ctx, "POST", "/v1/search", map[string]any{"query": query, "limit": min(limit, 50), "wake": wake}, nil, &out)
+
+	return out, err
+}
+
 // Search finds blocks that match a full-text query, best match first. A block that holds the query as
 // it is written matches too, which finds the words inside a run of Japanese or Chinese. limit is
 // capped at 1000 and defaults to 20.

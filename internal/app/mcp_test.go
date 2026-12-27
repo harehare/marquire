@@ -129,6 +129,11 @@ func TestMCPServer(t *testing.T) {
 		t.Fatalf("%s %v", txt, isErr)
 	}
 
+	// Without a database, all of them.
+	if txt, isErr := p.tool("search", map[string]any{"query": "zebra"}); isErr || !strings.Contains(txt, "a/one.md") || !strings.Contains(txt, `"name": "notes"`) {
+		t.Fatalf("%s %v", txt, isErr)
+	}
+
 	if txt, isErr := p.tool("read_document", map[string]any{"database": "notes", "path": "a/one.md"}); isErr || txt != "# One\n\nThe zebra crossing.\n\n- a\n- b\n\n```sh\nls\n```\n" {
 		t.Fatalf("%s %v", txt, isErr)
 	}
