@@ -917,7 +917,7 @@ func (g *Gateway) wake(ctx context.Context, id ids.DatabaseID) (in store.Instanc
 		return in, false, err
 	}
 
-	if in.Run == store.RunRunning && in.Phase == store.PhaseRunning {
+	if g.serving(ctx, in) {
 		g.mem.putInst(in, g.Now())
 		return in, false, nil
 	}
@@ -948,7 +948,7 @@ func (g *Gateway) wake(ctx context.Context, id ids.DatabaseID) (in store.Instanc
 			return in, true, err
 		}
 
-		if in.Run == store.RunRunning && in.Phase == store.PhaseRunning {
+		if g.serving(ctx, in) {
 			g.mem.putInst(in, g.Now())
 			return in, true, nil
 		}
@@ -957,6 +957,27 @@ func (g *Gateway) wake(ctx context.Context, id ids.DatabaseID) (in store.Instanc
 			return in, true, err
 		}
 	}
+}
+
+// serving reports whether in takes requests. A report from before the last change of what is wanted
+// may be of a process that is stopping, if it was asked to stop and then to run again: that one is
+// tried. An agent that never saw the stop reports nothing new, so waiting for a report could be for long.
+func (g *Gateway) serving(ctx context.Context, in store.Instance) bool {
+	if in.Run != store.RunRunning || in.Phase != store.PhaseRunning {
+		return false
+	}
+
+	if in.ReportedAt != nil && in.ReportedAt.After(in.UpdatedAt) {
+		return true
+	}
+
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", upstreamURL(in.Addr, "").Host)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+
+	return true
 }
 
 // Reap keeps the gateway's own counts and, unless NoHousekeeping, stops databases that have had no

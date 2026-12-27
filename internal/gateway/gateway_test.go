@@ -150,7 +150,7 @@ func newRig(t *testing.T, state, run, phase string) *rig {
 		t.Fatal(err)
 	}
 
-	if err := st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: store.InstancePhase(phase), Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1}, now); err != nil {
+	if err := st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: store.InstancePhase(phase), Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1}, now.Add(time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	r.gw = &gateway.Gateway{Store: st, Auth: auth{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -334,6 +334,46 @@ func TestColdStartTimeoutAsksTheClientToRetry(t *testing.T) {
 
 	if seen, _ := r.seenCopy(); len(seen) != 0 {
 		t.Fatal("proxied to an instance that is not running")
+	}
+}
+
+// Asked to stop and then to run again before the agent has told of the stop, an instance still
+// looks as if it ran.
+func TestARequestDuringAStopWaitsForTheNewStart(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+	time.Sleep(5 * time.Millisecond) // later than the report
+	gone := deadAddr(t)
+
+	if err := r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: store.PhaseRunning, Addr: gone, ObservedGeneration: 1}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, run := range []store.RunState{store.RunStopped, store.RunRunning} {
+		if err := r.st.SetInstanceRun(ctx, r.db.ID, run, time.Now().Add(time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		_ = r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: store.PhaseRunning, Addr: r.up.Listener.Addr().String(), ObservedGeneration: 1}, time.Now())
+	}()
+
+	if code, body, _ := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+// An agent that never saw the stop has nothing new to report: what it runs is used as it is.
+func TestAStopTheAgentNeverSawDelaysNothing(t *testing.T) {
+	r := newRig(t, "active", "running", "running")
+
+	if err := r.st.SetInstanceRun(ctx, r.db.ID, store.RunRunning, time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, body, hdr := r.post(r.path("sql"), r.tok(gen.DbRead), `{}`); code != 200 || hdr.Get("X-Marquire-Cold-Start") != "" {
+		t.Fatalf("%d %s %v", code, body, hdr)
 	}
 }
 
@@ -582,6 +622,10 @@ func TestInstancesServingTLSAreVerified(t *testing.T) {
 	t.Cleanup(up.Close)
 
 	if err := r.st.ReportInstance(ctx, r.db.ID, "a", store.InstanceReport{Phase: store.PhaseRunning, Addr: up.URL, ObservedGeneration: 1}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Newer than the report, so that the address is tried first (see serving).
+	if err := r.st.SetInstanceRun(ctx, r.db.ID, store.RunRunning, time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 
