@@ -193,10 +193,86 @@ paths:
       description: |
         The text is rebuilt from the blocks the database keeps, so it is not the file byte for byte: inline
         markup, such as emphasis and links, is not restored. It counts as one query. A path that no document has
-        is a 404 `document-not-found`.
-      parameters: [{name: path, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 1000}}]
+        is a 404 `document-not-found`. With `version` it is the text as it was sent then.
+      parameters:
+        - {name: path, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 1000}}
+        - {name: version, in: query, description: 'An earlier version, from `/databases/{id}/documents/history`', schema: {type: string}}
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Document'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/documents/history:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listDocumentVersions
+      tags: [data]
+      summary: The versions of a document, newest first
+      description: |
+        Versions are kept while `config.document_history` is on: the newest 20 of a document, each for 30 days after it was
+        replaced. Read one with `/databases/{id}/documents/content?version=`. What a merge changes is not recorded. It counts as one query.
+      parameters: [{name: path, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 1000}}]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/DocumentVersions'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteDocumentVersions
+      tags: [data]
+      summary: Forget the versions of a document, or of all of them
+      description: |
+        For text that should not have been written. The documents stay as they are. It cannot be undone, but backups
+        made before still have the versions, and the file of the database may until it is compacted. Needs `db:admin`.
+      parameters:
+        - {name: path, in: query, description: The document. Give this or `all`, schema: {type: string, minLength: 1, maxLength: 1000}}
+        - {name: all, in: query, description: Of every document, schema: {type: boolean}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: object, required: [deleted], properties: {deleted: {type: boolean}}}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/documents/deleted:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listDeletedDocuments
+      tags: [data]
+      summary: The deleted documents that can be restored
+      description: Those deleted in the last 30 days while `config.document_history` was on, the last one first, up to 1000. It counts as one query.
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, delete_time]
+                      properties:
+                        path: {type: string}
+                        delete_time: {type: string, format: date-time}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/documents/restore:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: restoreDocument
+      tags: [data]
+      summary: Put an earlier version of a document back
+      description: |
+        A write like any other: it makes a new version, so it can be undone the same way, and it is refused where writes are.
+        It counts as one query. A version that is not kept is a 404 `document-not-found`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              additionalProperties: false
+              properties:
+                path: {type: string, minLength: 1, maxLength: 1000}
+                version: {type: string, description: 'Which one. A deleted document needs none: it comes back as it last was'}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: object, required: [path], properties: {path: {type: string}}}}}}
         default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/documents:
     parameters: [{$ref: '#/components/parameters/Id'}]
@@ -1773,6 +1849,26 @@ components:
       properties:
         path: {type: string}
         content: {type: string}
+    DocumentVersions:
+      type: object
+      required: [path, items]
+      properties:
+        path: {type: string}
+        items:
+          type: array
+          items:
+            type: object
+            required: [version, time, kind, size]
+            properties:
+              version: {type: string}
+              time: {type: string, format: date-time}
+              kind:
+                type: string
+                enum: [write, restore, delete, found]
+                description: |
+                  What made it. `found` is what the document was when its first change was recorded, rebuilt from its blocks, so
+                  without links and emphasis
+              size: {type: integer, format: int64, description: Bytes of Markdown}
     SearchHit:
       type: object
       required: [path, section, block_type, content, depth, lang, pre, score]
@@ -2646,6 +2742,13 @@ components:
             of the service chose, and the vectors are kept in the database (table `marquire_embeddings`), where they
             take storage. Off by default; turning it on or off needs `db:admin`. `422` if the service has no such API.
             A branch or a restore starts with it off.
+        document_history:
+          type: boolean
+          description: |
+            Keep earlier versions of the documents (`/databases/{id}/documents/history`), in the database (table
+            `marquire_history`), where they take storage. Every write takes about twice as long. A merge into a database that has
+            tables of its own, such as this one, cannot always be undone. Off by default; turning it on or off needs
+            `db:admin`, and turning it off keeps the versions. A branch starts with it off.
         protected:
           type: boolean
           description: |

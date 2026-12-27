@@ -281,7 +281,7 @@ func (g *Gateway) run(ctx context.Context, t target, sql string, out any) error 
 	}
 
 	if status >= 300 {
-		return fmt.Errorf("the database answered %d: %s", status, cutRunes(string(answer), 200))
+		return &refusedSQL{status, string(answer)}
 	}
 
 	if out == nil {

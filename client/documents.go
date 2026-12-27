@@ -21,9 +21,13 @@ func (c *Client) PutDocument(ctx context.Context, dbID, path, content string) er
 
 // retried sends a request that may be sent twice, again while the service says to come back.
 func (c *Client) retried(ctx context.Context, method, target string, body any) error {
+	return c.retriedInto(ctx, method, target, body, nil)
+}
+
+func (c *Client) retriedInto(ctx context.Context, method, target string, body, out any) error {
 	var err error
 	for i := 0; i < 6; i++ {
-		_, err = c.do(ctx, method, target, body, nil, nil)
+		_, err = c.do(ctx, method, target, body, nil, out)
 
 		var e *Error
 		if !errors.As(err, &e) || !retryable(e.Status) {

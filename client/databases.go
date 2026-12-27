@@ -49,6 +49,8 @@ type DatabaseConfig struct {
 	// SemanticSearch sends the documents to the service's embeddings API, so that Search also goes
 	// by meaning. Turning it on or off needs db:admin.
 	SemanticSearch *bool `json:"semantic_search,omitempty"`
+	// DocumentHistory keeps earlier versions of the documents, for DocumentVersions and RestoreDocument.
+	DocumentHistory *bool `json:"document_history,omitempty"`
 }
 
 // DatabaseSpec describes a database to create. Only Name is required.

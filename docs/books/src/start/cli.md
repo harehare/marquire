@@ -18,6 +18,10 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `db insights <db> [-sort total_time\|count\|max_time\|errors\|bytes_out] [-days 7] [-n 20]` | What the database was asked, by the shape of the statement: [insights](../guides/insights.md) |
 | `db search-log <db> on\|off` | Keep what is searched for in the database (off by default; turning it off deletes it): [search log](../guides/insights.md#what-people-search-for) |
 | `db semantic-search <db> on\|off` | Search by meaning as well as by word: [search](../guides/knowledge-base.md#search) |
+| `db document-history <db> on\|off` | Keep [earlier versions](../guides/knowledge-base.md#earlier-versions) of the documents (off by default) |
+| `history <db> <path> [-show v \| -diff v \| -clear]` | The versions kept of a document; print one, or what it changed; `-clear` forgets them for good (`-clear -all`: of every document) |
+| `history <db> -deleted` | The deleted documents that can be restored |
+| `restore-doc <db> <path> [-version v]` | Put a version back; a deleted document needs none |
 | `db searches <db> [-empty] [-days 7] [-n 20]` | What was searched for; `-empty` shows only what found nothing |
 | `db wake <db> [-wait]` | Start a database that is scaled to zero. With `-wait`, show its phase until it serves queries |
 | `query <db> "SELECT ..."` | Run SQL (`-f file`, or `-f -` for stdin). A table on a terminal, JSON to a file or another program; `-o table\|json\|csv` chooses |

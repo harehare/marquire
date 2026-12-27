@@ -118,3 +118,26 @@ marquire token create ci -scope db:read,db:write -db myproject -days 90
 ```
 
 Uploads and queries count against the monthly [limit](../reference/limits.md).
+
+## Earlier versions
+
+A database can keep what its documents were before, so that one that was overwritten or deleted can be put back by itself:
+
+```sh
+marquire db document-history myproject on             # needs db:admin
+marquire history myproject guides/start.md            # the versions, newest first
+marquire history myproject guides/start.md -diff <version>
+marquire restore-doc myproject guides/start.md -version <version>
+marquire history myproject -deleted                   # what was deleted
+marquire restore-doc myproject guides/old.md
+```
+
+In the console it is **History** on an open document, and **Deleted documents** below the list. It is off unless you turn it on.
+
+- **What is kept:** the newest 20 versions of a document, each for 30 days after it was replaced. Sending a document again without a change makes no version, so a CI job that uploads everything does not push the others out.
+- **A version is the Markdown as it was sent**, links and emphasis included. The exception is a document from before you turned this on: at its first change it is kept as rebuilt from its blocks, without them.
+- **Restoring is a write.** It makes a version of its own, so it can be undone, and a protected database refuses it.
+- **It costs storage and time.** Versions are kept in the database, in the table `marquire_history`, and count towards your plan. Every write takes about twice as long.
+- **Merging is affected.** What a merge changes is not recorded. And a merge into a database with a table of its own, which this is, [cannot be undone](branches.md) if the database was unchanged since the branch was made. If you work through branches, leave this off: the branch and its merge already are the way back.
+- **Whoever can read the database can read the versions**, deleted documents included. To remove text that should never have been there, change the document and run `marquire history <db> <path> -clear`. Backups made before still have it, and the file may until `marquire db compact`.
+- Versions are not proof of who changed what: whoever may write to the database with SQL can change the table.

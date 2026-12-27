@@ -79,6 +79,10 @@ func (g *Gateway) readDocument(w http.ResponseWriter, r *http.Request, orgID ids
 		return false
 	}
 
+	if v := r.URL.Query().Get("version"); v != "" {
+		return g.readVersion(w, r, t, path, v)
+	}
+
 	var found []struct {
 		ID int64 `json:"id"`
 	}

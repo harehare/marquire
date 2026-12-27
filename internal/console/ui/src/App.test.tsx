@@ -327,6 +327,36 @@ describe("console", () => {
     expect(asked).toEqual([{ query: "rollback", limit: 5 }, { query: "rollback", limit: 5, wake: true, database_ids: ["d3"] }]);
   });
 
+  it("shows what a document was, puts a version back, and restores a deleted one", async () => {
+    sessionStorage.setItem("marquire.session", "s3");
+    mockApi({
+      "GET /v1/databases/d1": { ...dbs.items[0], config: { document_history: true } },
+      "GET /v1/databases/d1/documents/history": { path: "a.md", items: [
+        { version: "v2", time: "2026-01-02T00:00:00Z", kind: "write", size: 9 }, { version: "v1", time: "2026-01-01T00:00:00Z", kind: "write", size: 9 }] },
+      "GET /v1/databases/d1/documents/content?path=a.md&version=v1": { path: "a.md", content: "# A\n\nold\n" },
+      "GET /v1/databases/d1/documents/content?path=a.md&version=v2": { path: "a.md", content: "# A\n\nnew\n" },
+      "GET /v1/databases/d1/documents/deleted": { items: [{ path: "gone.md", delete_time: "2026-01-02T00:00:00Z" }] },
+      "POST /v1/databases/d1/documents/restore": { path: "a.md" },
+      "POST /v1/databases/d1/sql": [{ path: "a.md", title: "A", tags: "[]", block_count: 1, code_languages: "[]" }],
+    });
+    const restored = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/documents/restore")).map(([, i]) => JSON.parse(String(i?.body)));
+    mount("/databases/d1?doc=a.md#documents");
+    await userEvent.click(await screen.findByRole("button", { name: "History" }));
+    await userEvent.click((await screen.findAllByRole("button", { name: "Show changes" }))[0]!);
+    const patch = await screen.findByLabelText(/^changes of/);
+    expect(patch).toHaveTextContent("-old");
+    expect(patch).toHaveTextContent("+new");
+    const back = screen.getAllByRole("button", { name: /^restore the version/ });
+    expect(back).toHaveLength(1); // not the newest: that is what is there
+    await userEvent.click(back[0]!);
+    await waitFor(() => expect(restored()).toEqual([{ path: "a.md", version: "v1" }]));
+
+    await userEvent.click(screen.getByText("Deleted documents"));
+    await userEvent.click(await screen.findByRole("button", { name: "restore gone.md" }));
+    await waitFor(() => expect(restored()).toHaveLength(2));
+    expect(restored()[1]).toEqual({ path: "gone.md" });
+  });
+
   it("does not call a database empty before its size was measured", async () => {
     sessionStorage.setItem("marquire.session", "s3");
     const unmeasured = { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 0, queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }] };

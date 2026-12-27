@@ -36,6 +36,7 @@ func init() {
 		"searches":          dbSearches,
 		"search-log":        dbSwitch,
 		"semantic-search":   dbSwitch,
+		"document-history":  dbSwitch,
 		"metrics":           dbMetrics,
 		"rm":                dbRm,
 		"deleted":           dbDeleted,

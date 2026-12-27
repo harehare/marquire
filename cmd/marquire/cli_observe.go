@@ -86,7 +86,7 @@ func dbSearches(ctx context.Context, c *client.Client, args []string) error {
 	return w.Flush()
 }
 
-// dbSwitch turns the search log or semantic search on or off.
+// dbSwitch turns the search log, semantic search or the history of documents on or off.
 func dbSwitch(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) != 3 || (args[2] != "on" && args[2] != "off") {
 		return fmt.Errorf("usage: marquire db %s <db> on|off", args[0])
@@ -99,8 +99,12 @@ func dbSwitch(ctx context.Context, c *client.Client, args []string) error {
 	on := args[2] == "on"
 
 	cfg := &client.DatabaseConfig{SearchLog: &on}
-	if args[0] == "semantic-search" {
+
+	switch args[0] {
+	case "semantic-search":
 		cfg = &client.DatabaseConfig{SemanticSearch: &on}
+	case "document-history":
+		cfg = &client.DatabaseConfig{DocumentHistory: &on}
 	}
 
 	_, err = c.UpdateDatabase(ctx, d.ID, client.DatabasePatch{Config: cfg})

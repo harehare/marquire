@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api, idempotencyKey } from "../../api/client";
+import { clearHistory } from "../../api/history";
 import type { Database } from "../../api/types";
 import { useMe } from "../../auth/session";
 import { useConfirm } from "../../components/dialog";
@@ -61,6 +62,27 @@ function SemanticSearch({ d }: { d: Database }) {
       {on
         ? "Search goes by meaning as well as by word. The text of the documents is sent to the embeddings API of this service."
         : "Search goes by word. Turning on search by meaning sends the text of the documents to the embeddings API of this service, and its vectors take storage."}
+    </Setting>
+  );
+}
+
+function DocumentHistory({ d }: { d: Database }) {
+  const { can, admin, set } = useConfig(d);
+  const run = useAction();
+  const ask = useConfirm();
+  const on = !!d.config?.document_history;
+  const forget = async () => {
+    if (await ask("Delete the history?", `Every earlier version of the documents of ${d.name} is deleted for good, and deleted documents can no longer be restored. The documents themselves stay.`, "Delete history")) await run(() => clearHistory(d.id), "The history is deleted.");
+  };
+  return (
+    <Setting title="Document history" on={on} control={<>
+      <button className="secondary" type="button" disabled={!can || !admin} onClick={() => set({ document_history: !on }, on ? "History is no longer kept." : "History is being kept from now on.")}>{on ? "Stop keeping history" : "Keep history"}</button>
+      <button className="danger" type="button" disabled={!can || !admin} onClick={() => void forget()}>Delete history…</button>
+    </>}>
+      {on
+        ? "The newest 20 versions of each document are kept, each for 30 days after it was replaced, in this database. "
+        : "Only the current documents are kept. Keeping history lets you put back one that was overwritten or deleted; it takes storage, and writes take about twice as long. "}
+      If you change this database by merging branches, leave it off: some merges can then no longer be undone.
     </Setting>
   );
 }
@@ -152,9 +174,9 @@ export function SettingsPanel({ d }: { d: Database }) {
   const { admin } = useConfig(d);
   return (
     <>
-      {!admin && <p className="muted">Search by meaning, protection and review are changed by an owner or admin.</p>}
+      {!admin && <p className="muted">Search by meaning, document history, protection and review are changed by an owner or admin.</p>}
       <h2>Serving</h2>
-      <div className="card settings"><Scaling d={d} /><Replication d={d} /><SemanticSearch d={d} /></div>
+      <div className="card settings"><Scaling d={d} /><Replication d={d} /><SemanticSearch d={d} /><DocumentHistory d={d} /></div>
       <h2>Who may change it</h2>
       <div className="card settings"><Protection d={d} /><ReviewRequirement d={d} /></div>
       <h2>Maintenance</h2>

@@ -103,6 +103,7 @@ type Gateway struct {
 	keys     keyCache
 	touched  activity
 	writers  writers
+	expiries expiries
 	inflight inflight
 	buffers  buffers
 }
@@ -242,9 +243,15 @@ var (
 	routeReadDoc  = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).readDocument, reads: true}
 	// routeImport unpacks an archive of Markdown files into documents (see importArchive).
 	routeImport = route{path: "/documents", scope: gen.DbWrite, limit: maxArchive, handle: (*Gateway).importArchive, full: fullRefuses}
+	// What documents were before (see recordChanges). Clearing it is not a change to a document, so
+	// a protected database allows it.
+	routeHistory      = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).documentHistory, reads: true}
+	routeDeletedDocs  = route{path: "/sql", scope: gen.DbRead, handle: (*Gateway).deletedDocuments, reads: true}
+	routeRestoreDoc   = route{path: "/documents", scope: gen.DbWrite, handle: (*Gateway).restoreDocument, full: fullRefuses}
+	routeClearHistory = route{path: "/documents", scope: gen.DbAdmin, handle: (*Gateway).clearHistory}
 )
 
-// Handler serves POST /v1/databases/{id}/sql, /search and /import, GET, PUT and DELETE .../documents, GET .../documents/content, and POST /v1/search.
+// Handler serves POST /v1/databases/{id}/sql, /search and /import, GET, PUT and DELETE .../documents, GET .../documents/content, the history of documents, and POST /v1/search.
 func (g *Gateway) Handler() http.Handler {
 	g.init()
 	mux := http.NewServeMux()
@@ -255,6 +262,10 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/search", g.searchAll)
 	mux.HandleFunc("GET /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeListDocs) })
 	mux.HandleFunc("GET /v1/databases/{id}/documents/content", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeReadDoc) })
+	mux.HandleFunc("GET /v1/databases/{id}/documents/history", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeHistory) })
+	mux.HandleFunc("DELETE /v1/databases/{id}/documents/history", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeClearHistory) })
+	mux.HandleFunc("GET /v1/databases/{id}/documents/deleted", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeDeletedDocs) })
+	mux.HandleFunc("POST /v1/databases/{id}/documents/restore", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeRestoreDoc) })
 	mux.HandleFunc("PUT /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routePutDoc) })
 	mux.HandleFunc("POST /v1/databases/{id}/import", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeImport) })
 	mux.HandleFunc("DELETE /v1/databases/{id}/documents", func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, routeDeleteDoc) })
@@ -263,6 +274,12 @@ func (g *Gateway) Handler() http.Handler {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/documents/content"):
 			return "/databases/{id}/documents/content"
+		case strings.HasSuffix(r.URL.Path, "/documents/history"):
+			return "/databases/{id}/documents/history"
+		case strings.HasSuffix(r.URL.Path, "/documents/deleted"):
+			return "/databases/{id}/documents/deleted"
+		case strings.HasSuffix(r.URL.Path, "/documents/restore"):
+			return "/databases/{id}/documents/restore"
 		case strings.HasSuffix(r.URL.Path, "/documents"):
 			return "/databases/{id}/documents"
 		case strings.HasSuffix(r.URL.Path, "/sql/batch"):
@@ -331,6 +348,8 @@ type target struct {
 	// logSearches keeps what is searched for (see recordSearch).
 	logSearches bool
 	semantic    bool
+	history     bool   // versions of documents are kept
+	owner       string // the key that may do anything, for what the gateway keeps in the database
 	// reader says key is the reader's, with which nothing can be changed.
 	reader bool
 }
@@ -504,6 +523,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	}
 
 	t.logSearches, t.semantic = db.Config.LogsSearches(), db.Config.Semantic()
+	if t.history = db.Config.KeepsHistory(); t.history && rt.path == "/documents" && rt.handle == nil {
+		rt.handle = (*Gateway).putRecorded
+		if rt.keepPath {
+			rt.handle = (*Gateway).deleteRecorded
+		}
+	}
 
 	allowed, giveBack := g.breakers.allow(id, g.Now(), g.BreakerThreshold)
 	// The request may still be refused below, or end with a panic (a caller that went away while the
@@ -660,7 +685,7 @@ func (g *Gateway) route(r *http.Request, caller Caller, id ids.DatabaseID) (targ
 	// The key is the narrowest one the caller's scopes need: the instance itself refuses
 	// whatever that key may not do, whatever the request says. Only db:admin gets the full key,
 	// which is the one that may change schema.
-	reader := false
+	reader, owner := false, key
 
 	switch {
 	case caller.Can(gen.DbAdmin):
@@ -670,7 +695,7 @@ func (g *Gateway) route(r *http.Request, caller Caller, id ids.DatabaseID) (targ
 		key, reader = datakey.Derive(key, datakey.Reader), true
 	}
 
-	return target{id: id, addr: in.Addr, key: key, cold: cold, reader: reader}, nil
+	return target{id: id, addr: in.Addr, key: key, owner: owner, cold: cold, reader: reader}, nil
 }
 
 // forward sends an admitted request to its instance and records the usage. It returns false if

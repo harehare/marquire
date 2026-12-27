@@ -38,7 +38,7 @@ func errPrecondition() *Error {
 
 func toDatabase(d store.Database) gen.Database {
 	out := gen.Database{Id: string(d.ID), Name: d.Name, State: gen.DatabaseState(d.State), MqdbVersion: d.MqdbVersion,
-		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected, RequireReview: d.Config.RequireReview, ReviewByAdmins: d.Config.ReviewByAdmins, SearchLog: d.Config.SearchLog, SemanticSearch: d.Config.SemanticSearch},
+		Config:  gen.DatabaseConfig{TimeoutS: d.Config.TimeoutS, RateLimitRps: d.Config.RateLimitRPS, AccessLog: d.Config.AccessLog, Replicated: d.Config.Replicated, IdleAfterS: d.Config.IdleAfterS, Protected: d.Config.Protected, RequireReview: d.Config.RequireReview, ReviewByAdmins: d.Config.ReviewByAdmins, SearchLog: d.Config.SearchLog, SemanticSearch: d.Config.SemanticSearch, DocumentHistory: d.Config.DocumentHistory},
 		Version: d.Version, Generation: d.Generation, CreateTime: d.CreatedAt}
 	if d.BranchedFrom != "" && d.ExpiresAt != nil {
 		out.Branch = &struct {
@@ -120,6 +120,10 @@ func fromConfig(c *gen.DatabaseConfig, base store.DatabaseConfig) store.Database
 
 	if c.SemanticSearch != nil {
 		base.SemanticSearch = c.SemanticSearch
+	}
+
+	if c.DocumentHistory != nil {
+		base.DocumentHistory = c.DocumentHistory
 	}
 
 	return base
@@ -315,6 +319,12 @@ func (s *Server) UpdateDatabase(ctx context.Context, req gen.UpdateDatabaseReque
 			}
 
 			if err := tx.DeleteSearches(ctx, d.ID); err != nil {
+				return operationResult{}, err
+			}
+		}
+		// Whoever may write may not stop what undoes it.
+		if b.Config != nil && b.Config.DocumentHistory != nil && *b.Config.DocumentHistory != d.Config.KeepsHistory() {
+			if _, err := need(ctx, gen.DbAdmin); err != nil {
 				return operationResult{}, err
 			}
 		}

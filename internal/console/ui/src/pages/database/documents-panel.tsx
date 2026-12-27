@@ -10,6 +10,7 @@ import { useAction } from "../../lib/hooks";
 import { AddDocuments } from "./add-documents";
 import { DocumentTree } from "./document-tree";
 import { DocumentView } from "./document-view";
+import { DeletedDocuments, HistoryDialog } from "./history";
 import { useOpenDocument } from "./open-document";
 
 // The documents in their folders, and the open one beside them.
@@ -22,6 +23,8 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
   const docs = useDocs(d.id, active && !off);
   const { path, at, open } = useOpenDocument();
   const [adding, setAdding] = useState(false);
+  const [history, setHistory] = useState(false);
+  const kept = !!d.config?.document_history, writable = !off && !d.config?.protected && !d.config?.require_review;
   const reader = useRef<HTMLDivElement>(null);
 
   // On a narrow screen the document takes the place of the list, whose foot may be far below.
@@ -33,7 +36,7 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
   const added = () => { setAdding(true); return changed(); };
 
   const remove = async (p: string) => {
-    if (!(await ask(`Delete ${p}?`, "The document is removed from this database.", "Delete document"))) return;
+    if (!(await ask(`Delete ${p}?`, kept ? "It can be restored from “Deleted documents” for 30 days." : "The document is removed from this database.", "Delete document"))) return;
 
     if (await run(() => deleteDocument(d.id, p), `Deleted ${p}.`)) { open(null); await changed(); }
   };
@@ -67,12 +70,14 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
               <>
                 <button className="link docs-back" type="button" onClick={() => open(null)}>← All documents</button>
                 <DocumentView key={path} id={d.id} path={path} at={at} onOpen={open} onTag={(t) => onFilter("#" + t)}
-                  actions={<button className="danger small" type="button" disabled={off} aria-label={"delete " + path} onClick={() => void remove(path)}>Delete</button>} />
+                  actions={<>{kept && <button className="secondary small" type="button" disabled={off} onClick={() => setHistory(true)}>History</button>}<button className="danger small" type="button" disabled={off} aria-label={"delete " + path} onClick={() => void remove(path)}>Delete</button></>} />
+                {history && <HistoryDialog id={d.id} path={path} can={writable} onRestored={() => void changed()} onClose={() => setHistory(false)} />}
               </>
             ) : <div className="empty">Choose a document to read it.</div>}
           </div>
         </div>
       )}
+      {kept && !off && all && <DeletedDocuments id={d.id} can={writable} onRestored={(p) => { open(p); void changed(); }} />}
     </div>
   );
 }

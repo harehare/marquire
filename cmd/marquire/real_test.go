@@ -740,3 +740,56 @@ func TestSavedQueriesRun(t *testing.T) {
 	_, err = s.c.RunSavedQuery(t.Context(), id, "by path")
 	wantErr(t, err, "no saved query")
 }
+
+func TestRealDocumentHistory(t *testing.T) {
+	startReal(t)
+	mustDB(t, "create", "docs")
+	put := func(text string) {
+		must(t, uploadCmd, "docs", files(t, map[string]string{"a.md": text}))
+	}
+	put("# A\n\none\n")
+
+	if _, errOut, err := run(t, historyCmd, "docs", "a.md"); err != nil || !strings.Contains(errOut, "document-history docs on") {
+		t.Fatalf("%v %q", err, errOut)
+	}
+	mustDB(t, "document-history", "docs", "on")
+	put("# A\n\ntwo\n")
+	put("# A\n\nthree\n")
+
+	lines := strings.Split(strings.TrimSpace(must(t, historyCmd, "docs", "a.md")), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("%q", lines)
+	}
+	newest, middle := strings.Fields(lines[1])[0], strings.Fields(lines[2])[0]
+
+	if out := must(t, historyCmd, "docs", "a.md", "-diff", newest); out != "- two\n+ three\n" {
+		t.Fatalf("diff: %q", out)
+	}
+
+	if out := must(t, historyCmd, "docs", "a.md", "-show", middle); !strings.Contains(out, "two") {
+		t.Fatalf("show: %q", out)
+	}
+
+	must(t, restoreDocCmd, "docs", "a.md", "-version", middle)
+	must(t, rmDocCmd, "docs", "a.md")
+
+	if out := must(t, historyCmd, "docs", "-deleted"); !strings.Contains(out, "a.md") {
+		t.Fatalf("deleted: %q", out)
+	}
+	must(t, restoreDocCmd, "docs", "a.md")
+
+	if out := must(t, searchCmd, "docs", "two"); !strings.Contains(out, "a.md") {
+		t.Fatalf("restored: %q", out)
+	}
+	must(t, historyCmd, "docs", "-clear", "-all")
+
+	if out, _, err := run(t, historyCmd, "docs", "a.md"); err != nil || strings.Contains(out, "write") {
+		t.Fatalf("after -clear: %v %q", err, out)
+	}
+
+	for _, bad := range [][]string{{"docs"}, {"docs", "a.md", "-all"}, {"docs", "a.md", "-clear", "-show", "x"}, {"docs", "-clear"}} {
+		if err := historyCmd(bad); err == nil || !strings.Contains(err.Error(), "usage") {
+			t.Errorf("history %v: %v", bad, err)
+		}
+	}
+}

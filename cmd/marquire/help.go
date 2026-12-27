@@ -85,6 +85,7 @@ func commandGroups() []commandGroup {
 				{name: "searches", args: "<db>", about: "show what was searched for", flags: dbFlags("searches")},
 				{name: "search-log", args: "<db> on|off", about: "keep what is searched for; off deletes it"},
 				{name: "semantic-search", args: "<db> on|off", about: "search by meaning as well as by word"},
+				{name: "document-history", args: "<db> on|off", about: "keep earlier versions of the documents"},
 				{name: "metrics", args: "<db>", about: "show memory, CPU and size over time", flags: dbFlags("metrics")},
 				{name: "rotate-key", args: "<db>", about: "replace the database's internal key", flags: dbFlags("rotate-key")},
 			}},
@@ -106,6 +107,8 @@ func commandGroups() []commandGroup {
 			{name: "docs", args: "<db> [prefix]", about: "list documents", flags: docsCmd},
 			{name: "upload", args: "<db> <dir|file>...", about: "upload Markdown files", flags: uploadCmd},
 			{name: "import", args: "<db> <archive>", about: "import a .zip or .tar.gz of Markdown", flags: importCmd},
+			{name: "history", args: "<db> <path>", about: "list, show or compare the versions kept of a document", flags: historyCmd},
+			{name: "restore-doc", args: "<db> <path>", about: "put an earlier version, or a deleted document, back", flags: restoreDocCmd},
 			{name: "rm-doc", args: "<db> <path>", about: "delete a document"},
 		}},
 		{"Organization", []command{
@@ -290,7 +293,7 @@ type misuse struct{ msg string }
 func (m misuse) Error() string { return m.msg }
 
 // otherWords are what people try for a command that has another name here.
-var otherWords = map[string][]string{"list": {"ls"}, "show": {"ls"}, "delete": {"rm", "rm-doc"}, "remove": {"rm"}, "new": {"create"}, "add": {"create"}, "sql": {"query"}, "documents": {"docs"}, "restore": {"backup", "undelete"}}
+var otherWords = map[string][]string{"list": {"ls"}, "show": {"ls"}, "delete": {"rm", "rm-doc"}, "remove": {"rm"}, "new": {"create"}, "add": {"create"}, "sql": {"query"}, "documents": {"docs"}, "restore": {"backup", "undelete", "restore-doc"}}
 
 func unknown(path, name string, list []command) error {
 	msg := fmt.Sprintf("there is no command %q", path+name)

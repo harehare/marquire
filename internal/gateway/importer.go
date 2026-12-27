@@ -141,36 +141,50 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID id
 	var res ImportResult
 	var expanded int64
 	var upstreamDown error
+	var pending []docChange // recorded together: each commit costs as much as a document
+	size := 0
+	flush := func() {
+		batch := pending
+		pending, size = nil, 0
+
+		if t.history && len(batch) > 0 {
+			if err := g.recordChanges(r.Context(), t, batch); err != nil {
+				upstreamDown = fmt.Errorf("keep versions: %w", err)
+				return
+			}
+		}
+
+		for i, c := range batch {
+			body, _ := json.Marshal(map[string]string{"path": c.path, "content": c.content})
+
+			status, _, msg, err := g.sendDocument(r.Context(), t, http.MethodPut, "", body)
+			switch {
+			case err != nil:
+				upstreamDown = err
+			case status < 300:
+				res.Imported++
+			case status >= 500:
+				upstreamDown = fmt.Errorf("database answered %d", status)
+			default:
+				g.unrecord(r.Context(), t, c)
+				res.fail(c.path, fmt.Sprintf("%d %s", status, strings.TrimSpace(string(msg[:min(len(msg), 300)]))))
+			}
+
+			if upstreamDown != nil {
+				g.unrecord(r.Context(), t, batch[i+1:]...)
+				return
+			}
+		}
+	}
 	put := func(name string, content []byte) {
 		if !utf8.Valid(content) {
 			res.skip(name, "not valid UTF-8")
 			return
 		}
-		body, _ := json.Marshal(map[string]string{"path": name, "content": string(content)})
+		pending = append(pending, docChange{path: name, kind: madeByWrite, content: string(content)})
 
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPut, upstreamURL(t.addr, "/documents").String(), bytes.NewReader(body))
-		if err != nil {
-			res.fail(name, err.Error())
-			return
-		}
-		req.Header.Set("Authorization", "Bearer "+t.key)
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := g.proxy.Transport.RoundTrip(req)
-		if err != nil {
-			upstreamDown = err
-			return
-		}
-		defer resp.Body.Close()
-
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		switch {
-		case resp.StatusCode < 300:
-			res.Imported++
-		case resp.StatusCode >= 500:
-			upstreamDown = fmt.Errorf("database answered %d", resp.StatusCode)
-		default:
-			res.fail(name, fmt.Sprintf("%d %s", resp.StatusCode, strings.TrimSpace(string(msg))))
+		if size += len(content); !t.history || len(pending) >= importRecord || size >= maxInsertBytes/2 {
+			flush()
 		}
 	}
 
@@ -203,7 +217,7 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID id
 			return true
 		}
 
-		if res.Imported+res.FailedCount+res.SkippedCount >= maxFiles {
+		if len(pending)+res.Imported+res.FailedCount+res.SkippedCount >= maxFiles {
 			res.Truncated = true
 			return false
 		}
@@ -259,6 +273,10 @@ func (g *Gateway) importArchive(w http.ResponseWriter, r *http.Request, orgID id
 	default:
 		g.problem(w, r, http.StatusUnsupportedMediaType, problem.UnsupportedArchive, "Unsupported Media Type", "send a .zip or .tar.gz archive as the request body")
 		return false
+	}
+
+	if upstreamDown == nil {
+		flush() // what came before an error in the archive is imported too
 	}
 
 	var tooBig *http.MaxBytesError

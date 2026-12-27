@@ -395,6 +395,8 @@ type DatabaseConfig struct {
 	SearchLog *bool `json:"search_log,omitempty"`
 	// SemanticSearch sends the documents to the embeddings API of the service and ranks by meaning too.
 	SemanticSearch *bool `json:"semantic_search,omitempty"`
+	// DocumentHistory keeps earlier versions of the documents, in the database itself.
+	DocumentHistory *bool `json:"document_history,omitempty"`
 }
 
 // IsProtected says whether the database refuses direct writes: one that takes changes only after
@@ -412,6 +414,9 @@ func (c DatabaseConfig) AdminsReview() bool { return c.ReviewByAdmins != nil && 
 
 // LogsSearches says whether what is searched for is kept.
 func (c DatabaseConfig) LogsSearches() bool { return c.SearchLog != nil && *c.SearchLog }
+
+// KeepsHistory says whether earlier versions of the documents are kept.
+func (c DatabaseConfig) KeepsHistory() bool { return c.DocumentHistory != nil && *c.DocumentHistory }
 
 // Semantic says whether searches also go by meaning.
 func (c DatabaseConfig) Semantic() bool { return c.SemanticSearch != nil && *c.SemanticSearch }

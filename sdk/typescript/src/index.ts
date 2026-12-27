@@ -53,6 +53,7 @@ export interface DatabaseConfig {
   search_log?: boolean;
   /** Search by meaning too: sends the documents to the service's embeddings API. Needs db:admin. */
   semantic_search?: boolean;
+  document_history?: boolean;
 }
 export interface Database {
   id: string; name: string; state: "creating" | "active" | "deleting" | "failed" | "deleted";

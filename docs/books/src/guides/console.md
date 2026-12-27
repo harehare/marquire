@@ -28,6 +28,8 @@ An open document has its own address (`?doc=guides/start.md#documents`), so it c
 
 The document is put together from the blocks mq-db parsed: headings, lists, tables, code, links and front matter. Bold and italic are not kept, and images show as their description. mq-db does not keep the Markdown source, so keep your own copy of the files.
 
+With **Settings → Document history** on, **History** on a document lists its earlier versions, shows what each changed and puts one back, and **Deleted documents** below the list brings back what was deleted. [More](knowledge-base.md#earlier-versions)
+
 ## Search every database
 
 **Search** in the menu, or typing words into **Go to…** (⌘K or Ctrl+K), looks in every database of the organization except branches. Matches are grouped by database, the five best of each; **All matches here** goes on in one of them. Each database searched counts as a query.

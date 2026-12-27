@@ -116,6 +116,10 @@ func main() {
 		err = docsCmd(args)
 	case "search":
 		err = searchCmd(args)
+	case "history":
+		err = historyCmd(args)
+	case "restore-doc":
+		err = restoreDocCmd(args)
 	case "rm-doc":
 		err = rmDocCmd(args)
 	case "token":

@@ -61,6 +61,11 @@ func (c *Client) DiffDocument(ctx context.Context, before, after, path string) (
 	return DocumentDiff{Path: path, Lines: diffLines(a.lines, b.lines), Links: onlyChanged(diffLines(a.links, b.links))}, nil
 }
 
+// DiffText compares two texts line by line.
+func DiffText(before, after string) []DiffLine {
+	return diffLines(splitLines(before), splitLines(after))
+}
+
 // links lists a document's links and images, in order, one description each.
 func (c *Client) links(ctx context.Context, dbID, path string) ([]string, error) {
 	raw, err := c.SQL(ctx, dbID, "SELECT b.properties AS properties FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.path = "+sqlString(path)+" ORDER BY b.pre")
