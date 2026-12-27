@@ -113,7 +113,7 @@ func TestMCPServer(t *testing.T) {
 
 		return strings.Join(n, ",")
 	}
-	if got := names(p.call("tools/list", nil)); got != "list_databases,list_documents,search,read_document,list_branches,diff_branch" {
+	if got := names(p.call("tools/list", nil)); got != "list_databases,list_documents,search,read_document,list_branches,diff_branch,query_sql" {
 		t.Fatalf("tools = %s", got)
 	}
 
@@ -165,10 +165,28 @@ func TestMCPServer(t *testing.T) {
 		t.Fatal("a missing document should be an error")
 	}
 
-	for _, w := range []string{"put_document", "delete_document", "query_sql"} {
-		if txt, isErr := p.tool(w, map[string]any{"database": "notes", "path": "x.md", "content": "x", "query": "DELETE FROM documents"}); !isErr || !strings.Contains(txt, "?write=true") {
+	for _, w := range []string{"put_document", "delete_document"} {
+		if txt, isErr := p.tool(w, map[string]any{"database": "notes", "path": "x.md", "content": "x"}); !isErr || !strings.Contains(txt, "?write=true") {
 			t.Fatalf("%s must be refused without write=true: %s", w, txt)
 		}
+	}
+
+	// SQL reads without write=true. The token here may write, so it is the database that refuses.
+	if txt, isErr := p.tool("query_sql", map[string]any{"database": "notes", "query": "SELECT path FROM documents ORDER BY path"}); isErr || !strings.Contains(txt, "a/one.md") {
+		t.Fatalf("a read: %s", txt)
+	}
+
+	for _, q := range []string{"DELETE FROM documents", "CREATE TABLE t (n INTEGER)", "WITH d AS (SELECT 1) DELETE FROM documents"} {
+		if txt, isErr := p.tool("query_sql", map[string]any{"database": "notes", "query": q}); !isErr {
+			t.Errorf("%s ran without write=true: %s", q, txt)
+		}
+	}
+
+	// mq-db runs the first statement and leaves the rest.
+	p.tool("query_sql", map[string]any{"database": "notes", "query": "SELECT 1; DELETE FROM documents"})
+
+	if txt, _ := p.tool("query_sql", map[string]any{"database": "notes", "query": "SELECT count(*) AS n FROM documents"}); !strings.Contains(strings.ReplaceAll(txt, " ", ""), `"n":3`) {
+		t.Fatalf("a document is gone: %s", txt)
 	}
 
 	if m := p.call("nope", nil); m["error"] == nil {
@@ -179,6 +197,10 @@ func TestMCPServer(t *testing.T) {
 	w := &mcpPeer{t: t, url: srv.URL + "/mcp?db=notes&write=true", token: tok}
 	if _, isErr := w.tool("put_document", map[string]any{"path": "c/three.md", "content": "# Three\n\nA giraffe.\n"}); isErr {
 		t.Fatal("put failed")
+	}
+
+	if txt, isErr := w.tool("query_sql", map[string]any{"query": "CREATE TABLE t (n INTEGER)"}); isErr {
+		t.Fatalf("SQL with write=true: %s", txt)
 	}
 
 	if txt, _ := w.tool("search", map[string]any{"query": "giraffe"}); !strings.Contains(txt, "c/three.md") {

@@ -55,7 +55,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 | Parameter | Effect |
 | --- | --- |
 | `db=NAME` | Serve only this database. Without it, every tool takes a `database` argument |
-| `write=true` | Also offer the tools that change data, `create_branch` among them. The token needs `db:write` as well |
+| `write=true` | Also offer the tools that change data, `create_branch` among them, and let `query_sql` change data. The token needs `db:write` as well |
 
 ## Tools
 
@@ -67,7 +67,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 | `read_document` | One document, as Markdown rebuilt from its blocks. Inline markup such as emphasis and links is lost. With `section`, as a search gives it, only that section and those below it | always |
 | `put_document` | Create or replace a Markdown document | `write=true` |
 | `delete_document` | Delete a document | `write=true` |
-| `query_sql` | Run SQL (`mq()` is available) | `write=true` |
+| `query_sql` | Run SQL (`mq()` is available). Without `write=true` the database refuses a statement that changes anything, even if the token could | always |
 | `list_branches` | The [branches](branches.md) of a database | always |
 | `diff_branch` | The documents a branch adds, removes and changes; with `path`, what changed in that document | always |
 | `create_branch` | Make a branch of a database | `write=true` |

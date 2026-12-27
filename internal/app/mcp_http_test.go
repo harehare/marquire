@@ -73,11 +73,11 @@ func TestMCPOverHTTP(t *testing.T) {
 		return strings.Join(names, ",")
 	}
 
-	if got := tools(""); got != "list_databases,list_documents,search,read_document,list_branches,diff_branch" {
+	if got := tools(""); got != "list_databases,list_documents,search,read_document,list_branches,diff_branch,query_sql" {
 		t.Fatalf("read-only tools: %s", got)
 	}
 
-	if got := tools("?write=true"); !strings.Contains(got, "query_sql") {
+	if got := tools("?write=true"); !strings.Contains(got, "put_document") {
 		t.Fatalf("with write: %s", got)
 	}
 

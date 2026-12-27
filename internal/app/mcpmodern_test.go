@@ -60,7 +60,7 @@ func TestMCPWithoutHandshake(t *testing.T) {
 	}
 
 	status, out = send(msg("tools/list", meta), head("tools/list", ""))
-	if r := result(out); status != 200 || r["resultType"] != "complete" || r["ttlMs"] == nil || len(r["tools"].([]any)) != 6 {
+	if r := result(out); status != 200 || r["resultType"] != "complete" || r["ttlMs"] == nil || len(r["tools"].([]any)) != 7 {
 		t.Fatalf("tools: %d %v", status, out)
 	}
 
@@ -81,7 +81,7 @@ func TestMCPWithoutHandshake(t *testing.T) {
 		"no capabilities":            {msg("tools/list", `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`), head("tools/list", ""), 400, -32602},
 		"a header and no _meta":      {msg("tools/list", ""), head("tools/list", ""), 400, -32602},
 		"no handshake in it":         {msg("initialize", meta), head("initialize", ""), 404, -32601},
-		"a tool that is not there":   {msg("tools/call", `"name":"query_sql",`+meta), head("tools/call", "query_sql"), 200, -32602},
+		"a tool that is not there":   {msg("tools/call", `"name":"put_document",`+meta), head("tools/call", "put_document"), 200, -32602},
 	} {
 		if status, out := send(c.body, c.headers); status != c.status || code(out) != c.code {
 			t.Errorf("%s: %d %v", what, status, out)

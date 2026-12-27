@@ -24,7 +24,7 @@ tags:
   - {name: data, description: 'Queries and documents. Served by the gateway, which wakes the database: a 503 or 429 with Retry-After is to be sent again. A 502 says the database stopped answering and the request may have taken effect: look before sending it again'}
 paths:
   /databases/{id}/sql:
-    parameters: [{$ref: '#/components/parameters/Id'}]
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/ReadOnly'}]
     post:
       operationId: querySql
       tags: [data]
@@ -35,7 +35,7 @@ paths:
         '200': {description: 'The rows, one object each; over 32 MiB the answer is 413', content: {application/json: {schema: {}}}}
         default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/sql/batch:
-    parameters: [{$ref: '#/components/parameters/Id'}]
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/ReadOnly'}]
     post:
       operationId: querySqlBatch
       tags: [data]
@@ -65,7 +65,7 @@ paths:
                   stopped: {type: string, enum: [error, quota, size]}
         default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/sql/transaction:
-    parameters: [{$ref: '#/components/parameters/Id'}]
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/ReadOnly'}]
     post:
       operationId: querySqlTransaction
       tags: [data]
@@ -1599,6 +1599,11 @@ components:
     ETag: {description: 'The resource version. Use it in If-Match for PATCH and DELETE', schema: {type: string}}
   parameters:
     Id: {name: id, in: path, required: true, description: The resource ID (UUIDv7), schema: {$ref: '#/components/schemas/Uuid'}}
+    ReadOnly:
+      name: X-Marquire-Read-Only
+      in: header
+      description: With `true`, the database refuses any statement that would change something, whatever the token may do
+      schema: {type: boolean}
     PageSize: {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
     PageToken: {name: page_token, in: query, schema: {type: string, maxLength: 512}}
     Provider: {name: provider, in: path, required: true, description: An identity provider, schema: {type: string, enum: [github, google]}}

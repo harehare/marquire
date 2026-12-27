@@ -10,7 +10,12 @@ import (
 // SQL runs a query and returns the response body as is. A cold start (503) and a rate limit (429)
 // are retried.
 func (c *Client) SQL(ctx context.Context, dbID, query string) (json.RawMessage, error) {
-	return c.data(ctx, dbID, "sql", map[string]string{"query": query})
+	return c.data(ctx, dbID, "sql", map[string]string{"query": query}, nil)
+}
+
+// SQLReadOnly is SQL that the database refuses if it would change anything, whatever the token may do.
+func (c *Client) SQLReadOnly(ctx context.Context, dbID, query string) (json.RawMessage, error) {
+	return c.data(ctx, dbID, "sql", map[string]string{"query": query}, map[string]string{"X-Marquire-Read-Only": "true"})
 }
 
 // Statement is SQL with the values for its $1, $2, ...
@@ -22,13 +27,13 @@ type Statement struct {
 // SQLParams runs a query whose $1, $2, ... stand for params, so values need no quoting. Needs a
 // database on mq-db 0.5 or later.
 func (c *Client) SQLParams(ctx context.Context, dbID, query string, params ...any) (json.RawMessage, error) {
-	return c.data(ctx, dbID, "sql", Statement{Query: query, Params: params})
+	return c.data(ctx, dbID, "sql", Statement{Query: query, Params: params}, nil)
 }
 
 // Transaction runs up to 50 statements that take effect together or not at all. Each counts as a
 // query for the monthly allowance. Needs a database on mq-db 0.5 or later.
 func (c *Client) Transaction(ctx context.Context, dbID string, statements ...Statement) (json.RawMessage, error) {
-	return c.data(ctx, dbID, "sql/transaction", map[string]any{"statements": statements})
+	return c.data(ctx, dbID, "sql/transaction", map[string]any{"statements": statements}, nil)
 }
 
 // BatchResult is the answer to one statement of SQLBatch.
@@ -59,7 +64,7 @@ func (c *Client) SQLBatch(ctx context.Context, dbID string, queries []string, co
 		body["continue_on_error"] = true
 	}
 
-	raw, err := c.data(ctx, dbID, "sql/batch", body)
+	raw, err := c.data(ctx, dbID, "sql/batch", body, nil)
 	if err != nil {
 		return BatchAnswer{}, err
 	}
@@ -72,12 +77,12 @@ func (c *Client) SQLBatch(ctx context.Context, dbID string, queries []string, co
 	return out, nil
 }
 
-func (c *Client) data(ctx context.Context, dbID, kind string, body any) (json.RawMessage, error) {
+func (c *Client) data(ctx context.Context, dbID, kind string, body any, hdr map[string]string) (json.RawMessage, error) {
 	var out json.RawMessage
 
 	var err error
 	for i := 0; i < 6; i++ {
-		_, err = c.do(ctx, "POST", "/v1/databases/"+dbID+"/"+kind, body, nil, &out)
+		_, err = c.do(ctx, "POST", "/v1/databases/"+dbID+"/"+kind, body, hdr, &out)
 
 		var e *Error
 		if !errors.As(err, &e) || !retryable(e.Status) {

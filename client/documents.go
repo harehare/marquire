@@ -233,7 +233,7 @@ func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]S
 		limit = 20
 	}
 
-	raw, err := c.data(ctx, dbID, "search", map[string]any{"query": query, "limit": min(limit, 1000)})
+	raw, err := c.data(ctx, dbID, "search", map[string]any{"query": query, "limit": min(limit, 1000)}, nil)
 	if err != nil {
 		return nil, err
 	}

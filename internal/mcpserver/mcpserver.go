@@ -2,8 +2,8 @@
 // HTTP (see Handler). It speaks to the control plane through the public client, so it can do
 // nothing the caller's token cannot.
 //
-// By default it is read-only. Writing documents, deleting them, raw SQL and making a branch need
-// Options.Write. Nothing here merges a branch: that is left to a person, who can see what differs.
+// By default it is read-only. Writing documents, deleting them, SQL that changes data and making a
+// branch need Options.Write. Nothing here merges a branch: that is left to a person, who can see what differs.
 // What a tool returns is text from the user's documents, which a model reads as context: it is
 // untrusted input, which is one more reason writing is opt-in.
 package mcpserver
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/harehare/marquire/client"
 )
@@ -29,7 +30,7 @@ const maxResult = 100_000
 type Options struct {
 	// Database pins every tool to one database (name or id). Empty lets tools name one.
 	Database string
-	// Write enables put_document, delete_document, query_sql and create_branch.
+	// Write enables put_document, delete_document and create_branch, and lets query_sql change data.
 	Write   bool
 	Version string
 }
@@ -112,7 +113,12 @@ func clip(s string) string {
 		return s
 	}
 
-	return s[:maxResult] + "\n…[truncated]"
+	end := maxResult
+	for end > 0 && !utf8.RuneStart(s[end]) { // not in the middle of a character
+		end--
+	}
+
+	return s[:end] + "\n…[truncated]"
 }
 
 type tool struct {
@@ -151,12 +157,20 @@ func (s *Server) tools() []tool {
 		{"list_branches", "List the branches of a database: copies to try changes on, which expire.", obj(nil, map[string]any{})},
 		{"diff_branch", "Say which documents a branch adds, removes and changes compared with its database. With path, show what changed in that document.", obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id"), "path": str("Show this document's changes, line by line")})},
 	}
+
+	sql := "Run a SQL statement against the database (tables: documents, blocks; SHOW TABLES lists the others)."
+	if s.opt.Write {
+		sql += " It may modify data."
+	} else {
+		sql += " It can only read: a statement that changes anything is refused."
+	}
+	ts = append(ts, tool{"query_sql", sql, obj([]string{"query"}, on(map[string]any{"query": str("SQL")}))})
+
 	if s.opt.Write {
 		ts = append(ts,
 			tool{"create_branch", "Make a branch of the database: it starts as the database is now, and writes to it do not reach the database. Use it to propose changes for a person to review and merge.", obj([]string{"name"}, map[string]any{"name": str("Name of the new branch, unique in the organization"), "ttl_hours": num("Hours until it is deleted. Default 168, at most 720")})},
 			tool{"put_document", "Create or replace a Markdown document.", obj([]string{"path", "content"}, on(map[string]any{"path": str("Document path ending in .md"), "content": str("Markdown text")}))},
 			tool{"delete_document", "Delete a document by path. This cannot be undone.", obj([]string{"path"}, on(map[string]any{"path": str("Document path")}))},
-			tool{"query_sql", "Run a SQL statement against the database (tables: documents, blocks). It may modify data.", obj([]string{"query"}, on(map[string]any{"query": str("SQL")}))},
 		)
 	}
 
@@ -248,7 +262,7 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 		return asJSON(out)
 	}
 
-	write := map[string]bool{"put_document": true, "delete_document": true, "query_sql": true, "create_branch": true}
+	write := map[string]bool{"put_document": true, "delete_document": true, "create_branch": true}
 	if write[name] && !s.opt.Write {
 		return "", fmt.Errorf("%s is disabled: add ?write=true to the server URL", name)
 	}
@@ -383,7 +397,16 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 
 		return "deleted " + a.Path, nil
 	default: // query_sql
-		out, err := s.c.SQL(ctx, id, a.Query)
+		if strings.TrimSpace(a.Query) == "" {
+			return "", errors.New("query is required")
+		}
+
+		run := s.c.SQLReadOnly
+		if s.opt.Write {
+			run = s.c.SQL
+		}
+		out, err := run(ctx, id, a.Query)
+
 		return string(out), err
 	}
 }

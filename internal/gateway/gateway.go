@@ -310,6 +310,16 @@ func readOnly(c *Caller) *Caller {
 	return &narrowed
 }
 
+// ReadOnlyHeader makes a SQL request run with the reader's key, whatever the token may do.
+const ReadOnlyHeader = "X-Marquire-Read-Only"
+
+// asksReadOnly takes any value but false for a yes: a mistyped one must not let a write through.
+func asksReadOnly(r *http.Request) bool {
+	v := r.Header.Get(ReadOnlyHeader)
+
+	return v != "" && !strings.EqualFold(v, "false")
+}
+
 // target is where an admitted request goes.
 type target struct {
 	id        ids.DatabaseID
@@ -360,7 +370,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		return
 	}
 
-	if rt.reads {
+	if rt.reads || (rt.path == "/sql" && asksReadOnly(r)) {
 		caller = readOnly(caller)
 	}
 
