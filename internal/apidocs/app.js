@@ -65,13 +65,13 @@ addEventListener("click", (e) => {
 
 // Try it: reads only, as whoever is signed in to the console in this tab.
 const MAX = 100_000;
-const get = (path, token) => fetch("/v1" + path, { headers: token ? { Authorization: "Bearer " + token } : {}, cache: "no-store", redirect: "error" });
+const get = (path, session) => fetch("/v1" + path, { headers: session ? { "X-Marquire-Session": session } : {}, cache: "no-store", redirect: "error" });
 const known = {}; // the caller's own databases and organizations, to choose from
 const LISTS = { DATABASE_ID: "/databases?page_size=100", ORG_ID: "/orgs?page_size=100" };
-async function suggest(input, token) {
+async function suggest(input, session) {
   const kind = input.placeholder;
-  if (!LISTS[kind] || !token) return;
-  known[kind] ??= get(LISTS[kind], token).then(async (r) => (r.ok ? (await r.json()).items : []), () => []);
+  if (!LISTS[kind] || !session) return;
+  known[kind] ??= get(LISTS[kind], session).then(async (r) => (r.ok ? (await r.json()).items : []), () => []);
   const items = await known[kind], id = "list-" + kind;
   if (!document.getElementById(id)) document.body.append(el("datalist", { id }, ...items.map((x) => el("option", { value: x.id, label: x.name }))));
   input.setAttribute("list", id);
@@ -83,12 +83,12 @@ for (const form of $$("form.try")) {
   form.before(open);
   open.addEventListener("click", () => {
     open.remove(); form.hidden = false;
-    const token = stored(sessionStorage, "marquire.token");
-    if (!isPublic && !token) {
+    const session = stored(sessionStorage, "marquire.session");
+    if (!isPublic && !session) {
       form.replaceChildren(el("p", {}, el("a", { href: "/login", textContent: "Sign in to the console" }), " in this tab, then come back: the request is made as you."));
       return;
     }
-    for (const input of $$("input", form)) void suggest(input, token);
+    for (const input of $$("input", form)) void suggest(input, session);
     ($("input", form) ?? send).focus();
   });
   form.addEventListener("submit", async (e) => {
@@ -102,7 +102,7 @@ for (const form of $$("form.try")) {
     const q = query.toString(), start = performance.now();
     send.disabled = true; out.replaceChildren("Reading…");
     try {
-      const res = await get(path + (q ? "?" + q : ""), isPublic ? null : stored(sessionStorage, "marquire.token"));
+      const res = await get(path + (q ? "?" + q : ""), isPublic ? null : stored(sessionStorage, "marquire.session"));
       let text = await res.text();
       const ms = Math.round(performance.now() - start);
       try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* as it is */ }

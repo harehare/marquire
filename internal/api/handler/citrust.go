@@ -70,6 +70,10 @@ func (s *Server) CreateCiTrust(ctx context.Context, req gen.CreateCiTrustRequest
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, p); err != nil { // it makes tokens too
+		return nil, err
+	}
+
 	if s.cfg.PublicURL == "" {
 		return nil, errConflict("this service does not know its public address (MARQUIRE_PUBLIC_URL), which identity tokens have to name")
 	}

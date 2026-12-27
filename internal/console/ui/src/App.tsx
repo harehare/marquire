@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { generatePath, Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router";
 import { useOrgs } from "./api/hooks";
+import { ConfirmIdentity } from "./auth/confirm-identity";
 import { AuthScreen, ResetScreen, SsoMfaScreen } from "./auth/screens";
 import { meQuery, useMe, useSession } from "./auth/session";
 import { Shell } from "./components/shell";
@@ -26,21 +27,21 @@ const UsagePage = screen(() => import("./pages/usage").then((m) => m.UsagePage))
 // Signed-out visitors get the log-in screen at whatever address they asked for; once signed in,
 // the screen they asked for appears.
 function RequireAuth() {
-  const { token, ssoCode, signOut } = useSession();
-  const me = useQuery({ ...meQuery, enabled: token !== null });
+  const { session, ssoCode, signOut } = useSession();
+  const me = useQuery({ ...meQuery, enabled: session !== null });
   const { pathname, search, hash } = useLocation();
   // Once shown, the gate stays until the person leaves it: recovery codes appear on it.
   const needsMfa = !!me.data?.mfa_required && !me.data.mfa_enabled;
   const [gated, setGated] = useState(false);
   useEffect(() => { if (needsMfa) setGated(true); }, [needsMfa]);
-  useEffect(() => { setGated(false); }, [token]);
+  useEffect(() => { setGated(false); }, [session]);
 
-  if (!token) returnTo.remember(pathname + search + hash);
+  if (!session) returnTo.remember(pathname + search + hash);
 
-  // A token the service no longer knows is forgotten.
+  // A session the service no longer knows is forgotten.
   useEffect(() => { if (me.isError) signOut(); }, [me.isError, signOut]);
 
-  if (!token) return ssoCode ? <SsoMfaScreen code={ssoCode} /> : <AuthScreen mode="login" />;
+  if (!session) return ssoCode ? <SsoMfaScreen code={ssoCode} /> : <AuthScreen mode="login" />;
 
   if (!me.data) return <Loading />;
 
@@ -53,7 +54,7 @@ function RequireAuth() {
   return <Outlet />;
 }
 
-// The address names the organization. The console's token is for one at a time, so an address of
+// The address names the organization. A session is for one at a time, so an address of
 // another one the person belongs to moves the console there first.
 function OrgScope() {
   const { orgId } = useParams();
@@ -98,36 +99,39 @@ function NotFound() {
 
 export function App() {
   return (
-    <Routes>
-      <Route path="/status" element={<StatusPage />} />
-      <Route path="/login" element={<AuthScreen mode="login" />} />
-      <Route path="/signup" element={<AuthScreen mode="signup" />} />
-      <Route path="/forgot-password" element={<ResetScreen />} />
-      <Route element={<RequireAuth />}>
-        <Route element={<Shell />}>
-          <Route index element={<Navigate to="/databases" replace />} />
-          <Route path="orgs/:orgId" element={<OrgScope />}>
-            <Route index element={<Navigate to="databases" replace />} />
-            <Route path="databases" element={<DatabasesPage />} />
-            <Route path="databases/:id" element={<DatabasePage />} />
-            <Route path="usage" element={<UsagePage />} />
-            <Route path="settings" element={<SettingsLayout />}>
-              <Route path="organization" element={<OrganizationPage />} />
+    <>
+      <Routes>
+        <Route path="/status" element={<StatusPage />} />
+        <Route path="/login" element={<AuthScreen mode="login" />} />
+        <Route path="/signup" element={<AuthScreen mode="signup" />} />
+        <Route path="/forgot-password" element={<ResetScreen />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<Shell />}>
+            <Route index element={<Navigate to="/databases" replace />} />
+            <Route path="orgs/:orgId" element={<OrgScope />}>
+              <Route index element={<Navigate to="databases" replace />} />
+              <Route path="databases" element={<DatabasesPage />} />
+              <Route path="databases/:id" element={<DatabasePage />} />
+              <Route path="usage" element={<UsagePage />} />
+              <Route path="settings" element={<SettingsLayout />}>
+                <Route path="organization" element={<OrganizationPage />} />
+              </Route>
             </Route>
+            {ORG_PATHS.map((p) => <Route key={p} path={p.slice(1)} element={<ToCurrentOrg path={p} />} />)}
+            <Route path="authorize" element={<AuthorizePage />} />
+            <Route path="invite" element={<InvitePage />} />
+            <Route path="settings" element={<SettingsLayout />}>
+              <Route index element={<Navigate to="/settings/account" replace />} />
+              <Route path="account" element={<AccountPage />} />
+              <Route path="tokens" element={<TokensPage />} />
+            </Route>
+            <Route path="admin" element={<AdminPage />} />
+            {Object.entries(LEGACY).filter(([from]) => from !== "/settings").map(([from, to]) => <Route key={from} path={from.slice(1)} element={<Navigate to={to} replace />} />)}
+            <Route path="*" element={<NotFound />} />
           </Route>
-          {ORG_PATHS.map((p) => <Route key={p} path={p.slice(1)} element={<ToCurrentOrg path={p} />} />)}
-          <Route path="authorize" element={<AuthorizePage />} />
-          <Route path="invite" element={<InvitePage />} />
-          <Route path="settings" element={<SettingsLayout />}>
-            <Route index element={<Navigate to="/settings/account" replace />} />
-            <Route path="account" element={<AccountPage />} />
-            <Route path="tokens" element={<TokensPage />} />
-          </Route>
-          <Route path="admin" element={<AdminPage />} />
-          {Object.entries(LEGACY).filter(([from]) => from !== "/settings").map(([from, to]) => <Route key={from} path={from.slice(1)} element={<Navigate to={to} replace />} />)}
-          <Route path="*" element={<NotFound />} />
         </Route>
-      </Route>
-    </Routes>
+      </Routes>
+      <ConfirmIdentity />
+    </>
   );
 }

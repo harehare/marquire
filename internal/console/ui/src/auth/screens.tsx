@@ -33,7 +33,7 @@ function OrgSignIn() {
 
 // Signing in and up. A provider sign-in leaves the page and comes back to /login?sso=CODE.
 export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
-  const { providers, signIn, token } = useSession();
+  const { providers, signIn, session } = useSession();
   const { say, fail } = useFlash();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
@@ -42,39 +42,24 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" }) {
   const [mfa, setMfa] = useState("");
   const [needMfa, setNeedMfa] = useState(false);
   const [busy, setBusy] = useState(false);
-  const invited = useInvitation(token ? "" : returnTo.invitation()).data;
+  const invited = useInvitation(session ? "" : returnTo.invitation()).data;
   useEffect(() => { if (invited) setEmail((e) => e || invited.email); }, [invited]);
   useTitle(mode === "signup" ? "Sign up" : "Log in");
 
-  if (token) return <Navigate to="/databases" replace />;
+  if (session) return <Navigate to="/databases" replace />;
 
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     setBusy(true);
     const body: Record<string, string> = { email, password };
     try {
-      let res: { token: TokenResult };
-      let unused = "";
+      if (mode === "signup" && org) body.org_name = org;
 
-      if (mode === "signup") {
-        if (org) body.org_name = org;
-        res = await api("POST", "/signup", body);
-        say("ok", "Account created. We sent a confirmation code to your email.");
-        const made = res.token.token.id;
+      if (mode === "login" && mfa) body.mfa_code = mfa;
+      const res = await api<{ token: TokenResult }>("POST", "/" + mode, body);
 
-        // Signing up gives an API token, which may not do what only a person may (approve a review,
-        // let an application in). So sign in, and drop that token; if that fails, it still serves.
-        try {
-          res = await api("POST", "/login", { email, password });
-          unused = made;
-        } catch { /* the account is there all the same */ }
-      } else {
-        if (mfa) body.mfa_code = mfa;
-        res = await api("POST", "/login", body);
-      }
+      if (mode === "signup") say("ok", "Account created. We sent a confirmation code to your email.");
       signIn(res.token);
-
-      if (unused) await api("DELETE", "/tokens/" + unused).catch(() => undefined);
     } catch (e) {
       if (e instanceof ApiError && e.kind.endsWith("mfa-required")) setNeedMfa(true);
       else fail(e);
@@ -152,7 +137,7 @@ export function ResetScreen() {
   const session = useSession();
   useTitle("Reset password");
 
-  if (session.token) return <Navigate to="/databases" replace />;
+  if (session.session) return <Navigate to="/databases" replace />;
 
   const ask = async (ev: FormEvent) => {
     ev.preventDefault();

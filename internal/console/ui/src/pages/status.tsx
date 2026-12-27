@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { api, tokenStore } from "../api/client";
+import { api, sessionStore } from "../api/client";
 import type { Status } from "../api/types";
 import { AuthFrame } from "../components/chrome";
 import { useTitle } from "../components/ui";
@@ -12,7 +12,7 @@ const STATUS_TEXT: Record<string, string> = { operational: "All systems operatio
 export function StatusPage() {
   useTitle("Status");
   const st = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("GET", "/status"), refetchInterval: 30000, retry: false });
-  const signedIn = tokenStore.token !== null;
+  const signedIn = sessionStore.id !== null;
 
   return (
     <AuthFrame wide brand="Marquire status">

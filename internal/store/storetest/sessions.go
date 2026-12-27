@@ -21,6 +21,28 @@ func sessionCases() map[string]func(*testing.T, store.Store) {
 	}
 
 	return map[string]func(*testing.T, store.Store){
+		"a session remembers when its person was last confirmed": func(t *testing.T, s store.Store) {
+			o, u := newOrg(t, s, "acme")
+			future := base.Add(time.Hour)
+			ses := mk(t, s, o, u, store.TokenSession, "login", base, &future)
+			api := mk(t, s, o, u, store.TokenAPI, "ci", base, nil)
+
+			if got, err := s.GetTokenByPrefix(ctx, ses.Prefix); err != nil || got.ConfirmedAt != nil {
+				t.Fatalf("before: %v %v", got.ConfirmedAt, err)
+			}
+
+			if err := s.ConfirmSession(ctx, ses.ID, base); err != nil {
+				t.Fatal(err)
+			}
+
+			if got, err := s.GetTokenByPrefix(ctx, ses.Prefix); err != nil || got.ConfirmedAt == nil || !got.ConfirmedAt.Equal(base) {
+				t.Fatalf("after: %v %v", got.ConfirmedAt, err)
+			}
+
+			if err := s.ConfirmSession(ctx, api.ID, base); err == nil {
+				t.Fatal("an API token was confirmed")
+			}
+		},
 		"sessions are listed apart from API tokens, newest first, without expired or revoked ones": func(t *testing.T, s store.Store) {
 			o, u := newOrg(t, s, "acme")
 			past, future := base.Add(-time.Hour), base.Add(time.Hour)

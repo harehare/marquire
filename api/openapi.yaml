@@ -1022,6 +1022,20 @@ paths:
       responses:
         '200': {description: How many sessions ended, content: {application/json: {schema: {$ref: '#/components/schemas/SessionsRevoked'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /sessions/confirm:
+    post:
+      operationId: confirmSession
+      tags: [sessions]
+      summary: Show that it is you, to make API tokens in the console
+      description: |
+        In the console, making or rotating an API token and making a CI trust need a sign-in or a
+        confirmation in the last 10 minutes, and answer `403 confirmation-required` without one. Send
+        `code` with multi-factor authentication on, else `password`. Someone who signs in with a provider
+        only, and has neither, gets `403 sign-in-required`. A request with a bearer token is not asked.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SessionConfirm'}}}}
+      responses:
+        '204': {description: Confirmed}
+        default: {$ref: '#/components/responses/Problem'}
   /sessions/{id}:
     parameters: [{$ref: '#/components/parameters/Id'}]
     delete:
@@ -2292,7 +2306,12 @@ components:
       required: [token, secret]
       properties:
         token: {$ref: '#/components/schemas/Token'}
-        secret: {type: string, description: 'Returned only in this response'}
+        secret: {type: string, description: 'Returned only in this response. Empty for a session of the console, which gets it as a cookie its scripts cannot read'}
+    SessionConfirm:
+      type: object
+      properties:
+        password: {type: string, maxLength: 128}
+        code: {type: string, maxLength: 64, description: 'From the authenticator application, or a recovery code'}
     GithubExchange:
       type: object
       required: [trust_id, id_token]

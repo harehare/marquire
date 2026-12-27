@@ -540,6 +540,8 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req gen.ExchangeOAuthCod
 		s.notifySignIn(ctx, user.Email)
 	}
 
+	keepSession(ctx, &res.Token)
+
 	return gen.ExchangeOAuthCode200JSONResponse(res), nil
 }
 

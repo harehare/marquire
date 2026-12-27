@@ -11,6 +11,7 @@ import (
 
 	"github.com/harehare/marquire/internal/api/gen"
 	"github.com/harehare/marquire/internal/auth"
+	"github.com/harehare/marquire/internal/browserauth"
 	"github.com/harehare/marquire/internal/ids"
 	mailer "github.com/harehare/marquire/internal/mail"
 	"github.com/harehare/marquire/internal/plan"
@@ -79,7 +80,7 @@ func (s *Server) orgDetail(ctx context.Context, o store.Org, role store.Role) (g
 // issueToken stores a new token and returns it with its one-time secret.
 // A session also records where it came from, so its owner can recognize it in the session list.
 func (s *Server) issueToken(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, cidrs ...string) (gen.TokenCreated, error) {
-	return s.issueTokenVia(ctx, st, kind, userID, orgID, name, scopes, databaseIDs, expires, false, false, cidrs...)
+	return s.issueTokenVia(ctx, st, kind, userID, orgID, name, scopes, databaseIDs, expires, false, false, nil, cidrs...)
 }
 
 // databasesNote names the databases a token is limited to.
@@ -92,12 +93,12 @@ func databasesNote(ids []string) string {
 }
 
 // issueTokenVia is issueToken that says whether the sign-in was made with the organization's own
-// identity provider.
-func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, sso, person bool, cidrs ...string) (gen.TokenCreated, error) {
+// identity provider, whether a person made it by signing in, and when they last showed that it is them.
+func (s *Server) issueTokenVia(ctx context.Context, st store.Store, kind, userID string, orgID ids.OrgID, name string, scopes, databaseIDs []string, expires *time.Time, sso, person bool, confirmed *time.Time, cidrs ...string) (gen.TokenCreated, error) {
 	secret, prefix := auth.NewToken()
 
 	t := store.Token{ID: ids.New(), UserID: userID, OrgID: orgID, Name: name, Prefix: prefix, Hash: s.cfg.Hasher.Hash(secret),
-		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databaseIDs), CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind, SSO: sso, Person: person, AllowedCIDRs: cidrs}
+		Scopes: scopes, DatabaseIDs: ids.DatabaseIDs(databaseIDs), CreatedAt: s.cfg.Now(), ExpiresAt: expires, Kind: kind, SSO: sso, Person: person, ConfirmedAt: confirmed, AllowedCIDRs: cidrs}
 	if kind == store.TokenSession {
 		t.UserAgent, t.IP = userAgent(ctx), clientIP(ctx)
 	}
@@ -190,7 +191,11 @@ func (s *Server) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.S
 		if err := s.audit(ctx, tx, org.ID, user.ID, store.AuditUserSignup, "users/"+user.ID, "org "+org.Name); err != nil {
 			return err
 		}
-		tok, err = s.issueToken(ctx, tx, store.TokenAPI, user.ID, org.ID, "default", allScopes, nil, &expires)
+		if browserauth.Is(ctx) { // the console signs in; it has no use for an API token
+			tok, err = s.startSession(ctx, tx, user, store.OrgMembership{Org: org, Role: store.RoleOwner})
+		} else {
+			tok, err = s.issueToken(ctx, tx, store.TokenAPI, user.ID, org.ID, "default", allScopes, nil, &expires)
+		}
 
 		return err
 	})
@@ -198,6 +203,7 @@ func (s *Server) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.S
 		return nil, err
 	}
 	s.sendVerification(ctx, s.cfg.Store, user)
+	keepSession(ctx, &tok)
 
 	return gen.Signup201JSONResponse{User: toUser(user), Org: toOrg(org, store.RoleOwner), Token: tok}, nil
 }
@@ -208,10 +214,11 @@ func (s *Server) startSession(ctx context.Context, st store.Store, user store.Us
 }
 
 func (s *Server) startSessionVia(ctx context.Context, st store.Store, user store.User, org store.OrgMembership, sso bool) (gen.TokenCreated, error) {
-	exp := s.cfg.Now().AddDate(0, 0, loginTokenDays)
+	now := s.cfg.Now()
+	exp := now.AddDate(0, 0, loginTokenDays)
 
 	// Every scope: the role limits a session on each request, so a changed role needs no new sign-in.
-	tok, err := s.issueTokenVia(ctx, st, store.TokenSession, user.ID, org.ID, "login", allScopes, nil, &exp, sso, true)
+	tok, err := s.issueTokenVia(ctx, st, store.TokenSession, user.ID, org.ID, "login", allScopes, nil, &exp, sso, true, &now)
 	tok.Token.Scopes = within(tok.Token.Scopes, org.Role)
 
 	return tok, err
@@ -362,6 +369,8 @@ func (s *Server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 	if unfamiliar {
 		s.notifySignIn(ctx, user.Email)
 	}
+
+	keepSession(ctx, &tok)
 
 	return gen.Login200JSONResponse{User: toUser(user), Org: toOrg(org.Org, org.Role), Token: tok}, nil
 }

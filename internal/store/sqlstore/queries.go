@@ -503,15 +503,15 @@ func (s *Store) ConsumeInvitation(ctx context.Context, hash string, now time.Tim
 
 // Tokens
 
-const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip, grant_id, sso, allowed_cidrs, person`
+const tokenCols = `id, user_id, org_id, name, prefix, hash, scopes, database_ids, created_at, expires_at, revoked_at, last_used_at, kind, user_agent, ip, last_used_ip, grant_id, sso, allowed_cidrs, person, confirmed_at`
 
 func scanToken(r scanner) (store.Token, error) {
 	var t store.Token
 	var scopes, dbs, cidrs string
 	var created int64
 
-	var exp, rev, used sql.NullInt64
-	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP, &t.GrantID, &t.SSO, &cidrs, &t.Person); err != nil {
+	var exp, rev, used, confirmed sql.NullInt64
+	if err := r.Scan(&t.ID, &t.UserID, &t.OrgID, &t.Name, &t.Prefix, &t.Hash, &scopes, &dbs, &created, &exp, &rev, &used, &t.Kind, &t.UserAgent, &t.IP, &t.LastUsedIP, &t.GrantID, &t.SSO, &cidrs, &t.Person, &confirmed); err != nil {
 		return t, notFound(err)
 	}
 
@@ -524,7 +524,7 @@ func scanToken(r scanner) (store.Token, error) {
 		t.DatabaseIDs = ids.DatabaseIDs(strings.Split(dbs, ","))
 	}
 	t.CreatedAt = fromMicros(created)
-	t.ExpiresAt, t.RevokedAt, t.LastUsedAt = ptrTime(exp), ptrTime(rev), ptrTime(used)
+	t.ExpiresAt, t.RevokedAt, t.LastUsedAt, t.ConfirmedAt = ptrTime(exp), ptrTime(rev), ptrTime(used), ptrTime(confirmed)
 
 	return t, nil
 }
@@ -534,9 +534,9 @@ func (s *Store) CreateToken(ctx context.Context, t store.Token) error {
 	if kind == "" {
 		kind = store.TokenAPI
 	}
-	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.UserID, t.OrgID, t.Name, t.Prefix, t.Hash, strings.Join(t.Scopes, ","), strings.Join(ids.Strings(t.DatabaseIDs), ","), micros(t.CreatedAt),
-		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID, t.SSO, strings.Join(t.AllowedCIDRs, ","), t.Person)
+		nullMicros(t.ExpiresAt), nullMicros(t.RevokedAt), nullMicros(t.LastUsedAt), kind, t.UserAgent, t.IP, t.LastUsedIP, t.GrantID, t.SSO, strings.Join(t.AllowedCIDRs, ","), t.Person, nullMicros(t.ConfirmedAt))
 
 	return err
 }
@@ -684,6 +684,10 @@ func (s *Store) ListSessions(ctx context.Context, userID string, now time.Time) 
 	}
 
 	return out, rows.Err()
+}
+
+func (s *Store) ConfirmSession(ctx context.Context, id string, at time.Time) error {
+	return s.one(ctx, `UPDATE tokens SET confirmed_at = ? WHERE id = ? AND kind = 'session' AND revoked_at IS NULL`, micros(at), id)
 }
 
 func (s *Store) RevokeSession(ctx context.Context, userID, id string, at time.Time) error {

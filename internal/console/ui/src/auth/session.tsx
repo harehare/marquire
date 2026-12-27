@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { api, ApiError, onUnauthorized, tokenStore } from "../api/client";
+import { api, ApiError, onUnauthorized, sessionStore } from "../api/client";
 import { ALL_SCOPES, type List, type Me, OrgSummary, Provider, TokenResult } from "../api/types";
 import { useFlash } from "../components/flash";
 import { bootParams } from "./boot";
@@ -12,7 +12,8 @@ export interface Config { status_url?: string; version?: string }
 interface Session {
   config: Config;
   providers: Provider[];
-  token: string | null;
+  // The ID of the session this tab is signed in with.
+  session: string | null;
   // Set while a provider sign-in waits for an authentication code.
   ssoCode: string | null;
   signIn: (t: TokenResult) => void;
@@ -52,7 +53,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { say, fail } = useFlash();
-  const [token, setToken] = useState(tokenStore.token);
+  const [session, setSession] = useState(sessionStore.id);
   const [config, setConfig] = useState<Config>({});
   const [providers, setProviders] = useState<Provider[]>([]);
   const [ready, setReady] = useState(false);
@@ -60,23 +61,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback((t: TokenResult) => {
     qc.clear(); // nothing read as somebody else, or in another organization, may show
-    tokenStore.set(t.secret, t.token.id);
-    setToken(t.secret);
+    sessionStore.set(t.token.id);
+    setSession(t.token.id);
   }, [qc]);
 
   const signOut = useCallback(() => {
-    tokenStore.set(null);
-    setToken(null);
+    sessionStore.set(null);
+    setSession(null);
     setSsoCode(null);
   }, []);
 
-  useEffect(() => { if (!token) qc.clear(); }, [token, qc]);
+  useEffect(() => { if (!session) qc.clear(); }, [session, qc]);
   useEffect(() => { onUnauthorized(signOut); }, [signOut]);
 
-  // Logging out ends the session on the server too, so a copy of its token is worth nothing. If
-  // that fails (offline, or the token is not a session) the console still forgets it.
+  // Logging out ends the session on the server, which removes its cookie. If that fails (offline)
+  // the console still forgets which one it was.
   const logout = useCallback(async () => {
-    const id = tokenStore.tokenId;
+    const id = sessionStore.id;
 
     if (id) { try { await api("DELETE", "/sessions/" + id); } catch { /* the session may already be gone */ } }
     navigate("/login", { replace: true });
@@ -102,13 +103,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [signIn, fail, navigate]);
 
-  // Moves the console to another organization of the same user: it gets a token there, and drops
-  // the one it was using.
+  // Moves the console to another organization of the same user: it gets a session there, and
+  // ends the one it was using.
   const switchOrg = useCallback(async (org: OrgSummary) => {
     const t = await sessionIn(org);
-    const old = tokenStore.tokenId;
+    const old = sessionStore.id;
 
-    if (old) { try { await api("DELETE", "/sessions/" + old); } catch { /* it may already be gone, or be an API token */ } }
+    if (old) { try { await api("DELETE", "/sessions/" + old); } catch { /* it may already be gone */ } }
     signIn(t);
   }, [signIn]);
 
@@ -161,8 +162,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, [exchangeSso, say]);
 
-  const value = useMemo(() => ({ config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg, leaveOrg }),
-    [config, providers, token, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg, leaveOrg]);
+  const value = useMemo(() => ({ config, providers, session, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg, leaveOrg }),
+    [config, providers, session, ssoCode, signIn, signOut, logout, exchangeSso, switchOrg, leaveOrg]);
 
   if (!ready) return null;
   return <SessionContext value={value}>{children}</SessionContext>;

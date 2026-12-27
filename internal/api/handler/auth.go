@@ -27,7 +27,9 @@ type principal struct {
 	Kind string
 	// person is set for a session someone signed in to make.
 	person bool
-	scopes map[string]bool
+	// confirmedAt is when they last showed that it is them.
+	confirmedAt *time.Time
+	scopes      map[string]bool
 	// held is what the token was made with, before the role limits it to scopes.
 	held map[string]bool
 	// refusedIP is set when the organization does not accept the caller's address.
@@ -274,7 +276,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 		allowed[sc] = true
 	}
 
-	p := &principal{TokenID: t.ID, UserID: t.UserID, OrgID: t.OrgID, Role: h.Role, Verified: h.Verified, Kind: t.Kind, person: t.Person, scopes: map[string]bool{}, held: map[string]bool{}, cidrs: h.AllowedCIDRs}
+	p := &principal{TokenID: t.ID, UserID: t.UserID, OrgID: t.OrgID, Role: h.Role, Verified: h.Verified, Kind: t.Kind, person: t.Person, confirmedAt: t.ConfirmedAt, scopes: map[string]bool{}, held: map[string]bool{}, cidrs: h.AllowedCIDRs}
 	if !addressAllowed(h.AllowedCIDRs, ip) {
 		p.refusedIP = ip
 	}

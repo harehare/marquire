@@ -1,4 +1,4 @@
-import { ApiError, tokenStore } from "./client";
+import { ApiError, sessionHeader } from "./client";
 import { extractTable, toObjects } from "../lib/table";
 
 export interface QueryResult { status: number; ok: boolean; data: unknown; ms: number; cold: boolean; dbMs?: number }
@@ -11,7 +11,7 @@ export const runQuery = (id: string, query: string, signal?: AbortSignal, readOn
 
 async function post(id: string, route: "sql" | "search", body: unknown, signal?: AbortSignal, extra: Record<string, string> = {}): Promise<QueryResult> {
   const send = () => fetch(`/v1/databases/${id}/${route}`, { method: "POST", signal,
-    headers: { ...extra, "Content-Type": "application/json", Authorization: "Bearer " + tokenStore.token }, body: JSON.stringify(body) });
+    headers: { ...extra, "Content-Type": "application/json", ...sessionHeader() }, body: JSON.stringify(body) });
   const t0 = performance.now();
   let res = await send();
 

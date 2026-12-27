@@ -197,6 +197,8 @@ type Token struct {
 	Person bool
 	// SSO marks a session made by signing in with the organization's own identity provider.
 	SSO bool
+	// ConfirmedAt is when the person last showed that a session is theirs; nil for never.
+	ConfirmedAt *time.Time
 	// AllowedCIDRs limits where the token may be used from, on top of the organization's own list;
 	// empty means anywhere that list allows.
 	AllowedCIDRs []string
@@ -925,6 +927,8 @@ type Store interface {
 	// every organization, newest first.
 	ListSessions(ctx context.Context, userID string, now time.Time) ([]Token, error)
 	// RevokeSession revokes one of the user's sessions; ErrNotFound if it is not theirs, not a session, or already revoked.
+	// ConfirmSession notes that the person behind a session has just shown that it is them.
+	ConfirmSession(ctx context.Context, id string, at time.Time) error
 	RevokeSession(ctx context.Context, userID, id string, at time.Time) error
 	// RevokeUserSessions revokes every live session of the user except exceptID, and reports how many. API tokens stay.
 	RevokeUserSessions(ctx context.Context, userID, exceptID string, at time.Time) (int, error)

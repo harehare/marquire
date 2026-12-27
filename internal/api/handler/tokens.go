@@ -176,6 +176,11 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		}
 		kind = store.TokenSession
 	}
+	if kind == store.TokenAPI {
+		if err := s.needConfirmed(ctx, p); err != nil {
+			return nil, err
+		}
+	}
 	cidrs, err := tokenCIDRs(req.Body.AllowedCidrs, kind)
 	if err != nil {
 		return nil, err
@@ -203,7 +208,7 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 			}
 		}
 		// A session made from a session is as much a person's; one made with an API token is not.
-		tok, err = s.issueTokenVia(ctx, tx, kind, p.UserID, orgID, req.Body.Name, scopes, dbIDs, exp, false, kind == store.TokenSession && p.signedIn(), cidrs...)
+		tok, err = s.issueTokenVia(ctx, tx, kind, p.UserID, orgID, req.Body.Name, scopes, dbIDs, exp, false, kind == store.TokenSession && p.signedIn(), p.confirmedAt, cidrs...)
 
 		return err
 	})
@@ -211,6 +216,10 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		return nil, err
 	}
 	tok.Token.Scopes = within(tok.Token.Scopes, role)
+
+	if kind == store.TokenSession {
+		keepSession(ctx, &tok)
+	}
 
 	return gen.CreateToken201JSONResponse(tok), nil
 }
@@ -241,6 +250,10 @@ func (s *Server) RevokeToken(ctx context.Context, req gen.RevokeTokenRequestObje
 func (s *Server) RotateToken(ctx context.Context, req gen.RotateTokenRequestObject) (gen.RotateTokenResponseObject, error) {
 	p, err := needUser(ctx, true)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := s.needConfirmed(ctx, p); err != nil {
 		return nil, err
 	}
 

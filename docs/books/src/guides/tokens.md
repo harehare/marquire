@@ -17,6 +17,10 @@ marquire token create ci -scope db:read -db docs -days 30
 
 A token limited to databases reaches them and their [branches](branches.md), answers `404` for any other database, and cannot be combined with `org:admin`. The secret is shown once; only a hash is stored.
 
+## Making one in the console
+
+The console asks for your password, or an authentication code if you have multi-factor authentication on, before it makes or rotates a token, unless you signed in or confirmed in the last 10 minutes. If you sign in with GitHub, Google or your organization's provider and have neither, log out and in again. The command line and the API do not ask.
+
 ## Expiry
 
 A token made with `-days` (or "Expires" in the console) stops working on that date. Seven days before, its owner gets one mail, which cannot be turned off; a token made to last seven days or less gets none, and neither do sessions. A token cannot be extended. The token that signing up through the API, an SDK or `marquire signup` returns lasts 90 days.

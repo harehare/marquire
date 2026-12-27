@@ -30,6 +30,7 @@ import (
 	"github.com/harehare/marquire/internal/apidocs"
 	"github.com/harehare/marquire/internal/auth"
 	"github.com/harehare/marquire/internal/backupstore"
+	"github.com/harehare/marquire/internal/browserauth"
 	"github.com/harehare/marquire/internal/cgroup"
 	"github.com/harehare/marquire/internal/console"
 	"github.com/harehare/marquire/internal/embed"
@@ -832,7 +833,10 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		}
 	}
 
-	a := &App{exportDir: exportDir, PublicTLS: autoCerts, TLS: tlsCfg, Handler: limitBodyTime(secureHeaders(s.forRole(root, data, agents, auth_, tel, metricsToken), strings.HasPrefix(s.PublicURL, "https://")), bodyTime), Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
+	crossSite := func(w http.ResponseWriter, r *http.Request) {
+		auth_.Problem(w, r, http.StatusForbidden, problem.Forbidden, "Forbidden", "the console's sessions work from the console only", 0)
+	}
+	a := &App{exportDir: exportDir, PublicTLS: autoCerts, TLS: tlsCfg, Handler: limitBodyTime(secureHeaders(browserauth.Handler(s.forRole(root, data, agents, auth_, tel, metricsToken), s.PublicURL, crossSite), strings.HasPrefix(s.PublicURL, "https://")), bodyTime), Telemetry: tel, gateway: gw, settings: s, log: log, agentToken: agentToken, Store: st, Mailer: mailer, Provisioner: prov}
 	if s.Workers >= 0 {
 		a.webhooks = &webhook.Worker{Store: st, Unseal: sealer.Open, Client: webhook.NewClient(s.WebhookAllowPrivate, 10*time.Second), Log: log.With("component", "webhooks")}
 	}

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError, idempotencyKey } from "../../api/client";
 import type { Backup, BackupExport, BackupPolicy, Database, List } from "../../api/types";
-import { tokenStore } from "../../api/client";
+import { sessionHeader } from "../../api/client";
 import { useMe } from "../../auth/session";
 import { useConfirm } from "../../components/dialog";
 import { useFlash } from "../../components/flash";
@@ -72,8 +72,8 @@ function RestoreCard({ d, backup, onDone }: { d: Database; backup: string; onDon
   );
 }
 
-// Asks the agent for a copy of the backup, waits for it, and saves it. The file is fetched with
-// the token, so it cannot be a plain link.
+// Asks the agent for a copy of the backup, waits for it, and saves it. The file is fetched as
+// this tab's session, so it cannot be a plain link.
 async function downloadBackup(b: Backup) {
   let ex = await api<BackupExport>("POST", `/backups/${b.id}/export`);
 
@@ -83,7 +83,7 @@ async function downloadBackup(b: Backup) {
   }
 
   if (ex.state !== "ready") throw new ApiError({ title: "Export failed", detail: ex.message || "The agent did not finish in time." }, 0);
-  const res = await fetch(`/v1/backups/${b.id}/download`, { headers: { Authorization: "Bearer " + tokenStore.token } });
+  const res = await fetch(`/v1/backups/${b.id}/download`, { headers: sessionHeader() });
 
   if (!res.ok) throw new ApiError({ title: "Download failed" }, res.status);
   download(`backup-${b.id}.tar.gz`, "application/gzip", await res.blob(), 60000);

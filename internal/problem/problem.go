@@ -25,13 +25,15 @@ const (
 	PreconditionFailed   Code = "precondition-failed"
 	IdempotencyKeyReused Code = "idempotency-key-reused"
 
-	InvalidCredentials Code = "invalid-credentials"
-	InvalidToken       Code = "invalid-token"
-	InvalidMFACode     Code = "invalid-mfa-code"
-	MFARequired        Code = "mfa-required"
-	EmailNotVerified   Code = "email-not-verified"
-	EmailUnverified    Code = "email-unverified"
-	MailFailed         Code = "mail-failed"
+	InvalidCredentials   Code = "invalid-credentials"
+	InvalidToken         Code = "invalid-token"
+	InvalidMFACode       Code = "invalid-mfa-code"
+	MFARequired          Code = "mfa-required"
+	ConfirmationRequired Code = "confirmation-required"
+	SignInRequired       Code = "sign-in-required"
+	EmailNotVerified     Code = "email-not-verified"
+	EmailUnverified      Code = "email-unverified"
+	MailFailed           Code = "mail-failed"
 
 	// The gateway's own.
 	DatabaseNotActive   Code = "database-not-active"

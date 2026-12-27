@@ -21,7 +21,7 @@ export interface Me {
   platform_admin?: boolean;
 }
 
-export interface TokenResult { token: { id: string }; secret: string }
+export interface TokenResult { token: { id: string }; secret: string } // no secret for a session: it is in a cookie
 
 export type DatabaseState = "creating" | "active" | "deleting" | string | "deleted";
 export interface Database {

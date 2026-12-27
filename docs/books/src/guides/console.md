@@ -51,6 +51,10 @@ The history of what you ran stays in your browser. So did saved queries before t
 
 The console reads your data through the same gateway as the API, so its requests count against the monthly [limit](../reference/limits.md): opening the overview, the document list or the Query tab (one, for the names of the tables), opening a table there to see its columns, opening a document (two: its text, and what links to it) and each upload.
 
+## Your sign-in
+
+Each tab is signed in on its own, so two tabs can be in different organizations, and a new tab asks you to log in. Closing a tab does not end its session on the service: log out, or end it under **Account → Sessions**. A session lasts 30 days at most, and the browser forgets it when it exits (unless it is set to reopen the last tabs).
+
 ## Settings
 
 Account (password, sessions, what you are mailed about, connected applications, multi-factor authentication with a QR code), API tokens, and the organization's [members and invitations](organizations.md). The organization's page also has the maintenance window, with the choice to let the service [compact databases automatically](../reference/operating.md#automatic-compaction) inside it.

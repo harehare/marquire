@@ -12,7 +12,8 @@ export default defineConfig({
   build: { outDir: "../web", emptyOutDir: true, sourcemap: false, cssTarget: ["chrome123", "edge123", "firefox120", "safari17.5"] },
   server: {
     proxy: {
-      "/v1": "http://127.0.0.1:8080",
+      // The Host stays the browser's: the service compares it with the Origin.
+      "/v1": { target: "http://127.0.0.1:8080", changeOrigin: false },
       "/config.json": "http://127.0.0.1:8080",
       "/api": "http://127.0.0.1:8080",
     },

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/harehare/marquire/internal/api/gen"
+	"github.com/harehare/marquire/internal/browserauth"
 	"github.com/harehare/marquire/internal/store"
 )
 
@@ -45,6 +46,10 @@ func (s *Server) RevokeSession(ctx context.Context, req gen.RevokeSessionRequest
 
 		return s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditSessionRevoke, "tokens/"+req.Id, "")
 	})
+	if err == nil || errors.Is(err, store.ErrNotFound) {
+		browserauth.Drop(ctx, req.Id)
+	}
+
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errNotFound("session")
 	} else if err != nil {

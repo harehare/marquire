@@ -57,25 +57,25 @@ describe("console", () => {
       "GET /v1/databases?deleted=true&page_size=100": { items: [{ ...dbs.items[0], id: "d9", name: "gone", state: "deleted", purge_time: "2026-01-08T00:00:00Z" }] },
       "POST /v1/databases/d9/undelete": { ...dbs.items[0], id: "d9", name: "gone" },
     });
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mount("/databases");
     await userEvent.click(await screen.findByRole("button", { name: "restore gone" }));
     await waitFor(() => expect(calls).toContain("POST /v1/databases/d9/undelete"));
   });
 
   it("signs in and lists databases", async () => {
-    mockApi({ "POST /v1/login": { token: { secret: "s3", token: { id: "t1" } } } });
+    mockApi({ "POST /v1/login": { token: { secret: "", token: { id: "t1" } } } });
     mount("/login");
     await userEvent.type(await screen.findByLabelText("Email"), "a@example.com");
     await userEvent.type(screen.getByLabelText("Password"), "correct horse battery");
     await userEvent.click(screen.getAllByRole("button", { name: "Log in" }).find((b) => b.getAttribute("type") === "submit")!);
     expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
     expect((await screen.findAllByText("notes")).length).toBeGreaterThan(0);
-    expect(sessionStorage.getItem("marquire.token")).toBe("s3");
+    expect(sessionStorage.getItem("marquire.session")).toBe("t1");
   });
 
   it("opens a database with its sections and runs a query", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({
       "GET /v1/databases/d1": dbs.items[0],
       "GET /v1/databases/d1/backups": { items: [] },
@@ -93,7 +93,7 @@ describe("console", () => {
   });
 
   it("keeps the last result while a query runs, and can stop waiting", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ "GET /v1/databases/d1": dbs.items[0], "POST /v1/databases/d1/sql": [{ path: "a.md" }] });
     mount("/databases/d1#query");
     await userEvent.type(await screen.findByRole("textbox", { name: "Query" }), "SELECT path FROM documents");
@@ -110,7 +110,7 @@ describe("console", () => {
   });
 
   it("keeps what was being written, reads a whole row and goes to where a mistake is", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     localStorage.setItem("marquire.draft.d1", JSON.stringify([{ text: "SELEC 1", id: null }]));
     mockApi({ "GET /v1/databases/d1": dbs.items[0], "POST /v1/databases/d1/sql": [{ path: "a.md", title: "A" }] });
     mount("/databases/d1#query");
@@ -130,7 +130,7 @@ describe("console", () => {
   });
 
   it("searches the documents and says which section a match is in", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({
       "GET /v1/databases/d1": dbs.items[0],
       "POST /v1/databases/d1/search": { items: [{ path: "ops.md", section: "deploy/rollback", block_type: "paragraph", content: "run the rollback", depth: 0, lang: "", pre: 5, score: 1 }] },
@@ -151,7 +151,7 @@ describe("console", () => {
   });
 
   it("shows what a database was asked, by the shape of the statement", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({
       "GET /v1/databases/d1": dbs.items[0],
       "GET /v1/databases/d1/insights": { from: "2026-01-01", to: "2026-01-07", retention_days: 30, items: [
@@ -167,7 +167,7 @@ describe("console", () => {
   });
 
   it("keeps searches only when asked, and shows what found nothing", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const kept = { ...dbs.items[0], config: { search_log: true } };
     mockApi({
       "GET /v1/databases/d1": kept,
@@ -188,7 +188,7 @@ describe("console", () => {
   });
 
   it("merges a branch, and shows the documents that conflict", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
     mockApi({
       "GET /v1/databases/d1": branch,
@@ -214,7 +214,7 @@ describe("console", () => {
   const row = { path: "a.md", title: "A", tags: "[]", block_count: 3, code_languages: "[]", block_type: "heading", lang: null, n: 3 };
 
   it("reads a document beside its folders, and follows a link to another", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ "GET /v1/databases/d1": dbs.items[0] });
     const list = ["guides/start.md", "reference/api.md"].map((path) => ({ ...row, path, tags: '["ops"]' }));
     const blocks = (path: string) => path === "guides/start.md"
@@ -240,7 +240,7 @@ describe("console", () => {
 
   it("saves a query and shares it, opens one from a link without running it, and moves the browser's own", async () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     localStorage.setItem("marquire.saved.d1", JSON.stringify([{ name: "old", text: "SELECT 0" }]));
     const theirs = { id: "q1", name: "Stale pages", query: "SELECT path FROM documents", visibility: "organization", mine: false, author: "bob@example.com", create_time: "2026-01-01T00:00:00Z", update_time: "2026-01-01T00:00:00Z" };
     mockApi({ "GET /v1/databases/d1": dbs.items[0], "GET /v1/databases/d1/queries": { items: [theirs] }, "POST /v1/databases/d1/queries": { ...theirs, id: "q2", name: "Mine", mine: true }, "POST /v1/databases/d1/sql": [{ table: "documents", kind: "built-in" }] });
@@ -266,7 +266,7 @@ describe("console", () => {
   });
 
   it("runs someone else's saved query as read-only until told otherwise, from the history and after a reload too", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const q = (id: string, mine: boolean) => ({ id, name: id, query: `DELETE FROM ${id}`, visibility: "organization", mine, author: "bob@example.com", create_time: "2026-01-01T00:00:00Z", update_time: "2026-01-01T00:00:00Z" });
     const api = { "GET /v1/databases/d1": dbs.items[0], "GET /v1/databases/d1/queries": { items: [q("theirs", false), q("own", true)] }, "POST /v1/databases/d1/sql": [] };
     mockApi(api);
@@ -298,7 +298,7 @@ describe("console", () => {
   });
 
   it("does not call a database empty before its size was measured", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const unmeasured = { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 0, queries: 0, errors: 0, bytes_out: 0, running_seconds: 0 }] };
     mockApi({ "GET /v1/databases/d1": dbs.items[0], "GET /v1/usage": unmeasured, "POST /v1/databases/d1/sql": [row] });
     const view = mount("/databases/d1");
@@ -313,7 +313,7 @@ describe("console", () => {
   });
 
   it("opens a new database and leads from empty to a first query", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     let filled = false;
     const calls = mockApi({
       "GET /v1/databases": { items: [] }, "POST /v1/databases": { id: "op1", resource: "databases/d1" }, "GET /v1/databases/d1": { ...dbs.items[0], create_time: new Date().toISOString() },
@@ -344,7 +344,7 @@ describe("console", () => {
   });
 
   it("shows what is wrong with a database, and lets a person mute the mail", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const alert = { kind: "backup.failed", database_id: "d1", title: "The last backup of notes failed", detail: "It has no good backup.", open_time: "2026-12-24T00:00:00Z" };
     const calls = mockApi({
       "GET /v1/alerts": { items: [alert, { ...alert, kind: "storage.near", database_id: undefined, title: "acme has used over 80%" }] },
@@ -364,7 +364,7 @@ describe("console", () => {
   });
 
   it("deletes a database from its settings, once confirmed", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     const calls = mockApi({ "GET /v1/databases/d1": dbs.items[0], "DELETE /v1/databases/d1": { id: "op1", state: "pending" } });
     mount("/databases/d1#settings");
@@ -376,14 +376,14 @@ describe("console", () => {
   });
 
   it("does not offer to delete a protected database", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ "GET /v1/databases/d1": { ...dbs.items[0], config: { require_review: true } } });
     mount("/databases/d1#settings");
     expect(await screen.findByRole("button", { name: "Delete database notes" })).toBeDisabled();
   });
 
   it("jumps to a section of a database from the keyboard", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     mockApi({ "GET /v1/databases/d1": dbs.items[0] });
     mount("/databases");
@@ -395,7 +395,7 @@ describe("console", () => {
   });
 
   it("keeps the theme that was chosen", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi();
     mount("/databases");
     await userEvent.click(await screen.findByRole("button", { name: /a@example.com/ }));
@@ -407,7 +407,7 @@ describe("console", () => {
   });
 
   it("marks a branch and names its source, in the sidebar and on its page", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const source = dbs.items[0];
     const branch = { ...source, id: "d9", name: "preview", branch: { database_id: source.id, expire_time: "2027-01-01T00:00:00Z" } };
     mockApi({ ...plain, "GET /v1/databases": { items: [branch, source] }, "GET /v1/databases/d9": branch });
@@ -419,7 +419,7 @@ describe("console", () => {
   });
 
   it("protects a database, and says so once it is", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "PATCH /v1/databases/d1": { id: "op1", state: "pending" } });
     mount("/databases/d1");
     await settings();
@@ -433,7 +433,7 @@ describe("console", () => {
   });
 
   it("unprotects a protected database", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], config: { protected: true } }, "PATCH /v1/databases/d1": { id: "op1", state: "pending" } });
     mount("/databases/d1");
     await settings();
@@ -444,7 +444,7 @@ describe("console", () => {
 
   it("leaves what needs an administrator to one", async () => {
     mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "GET /v1/me": { ...me, role: "member" } });
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mount("/databases/d1#settings");
     expect(await screen.findByRole("button", { name: "Protect" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Search by meaning" })).toBeDisabled();
@@ -452,7 +452,7 @@ describe("console", () => {
   });
 
   it("cannot be protected before the email is confirmed, or while the database is not active", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0], "GET /v1/me": { ...me, user: { ...me.user, email_verified: false } } });
     const view = mount("/databases/d1");
     await settings();
@@ -467,7 +467,7 @@ describe("console", () => {
   });
 
   it("shows why protecting was refused", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const api = mockApi({ ...plain, "GET /v1/databases/d1": dbs.items[0] }); // no PATCH route: the service answers 404
     mount("/databases/d1");
     await settings();
@@ -477,7 +477,7 @@ describe("console", () => {
   });
 
   it("offers merge and reset only on a branch that shares its source's pages", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z" } } });
     mount("/databases/d1");
     await settings();
@@ -487,7 +487,7 @@ describe("console", () => {
   });
 
   it("merges a branch and says it is done", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "succeeded" } });
     mount("/databases/d1");
     await branches();
@@ -499,7 +499,7 @@ describe("console", () => {
   });
 
   it("waits for a merge that is still running", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const states = ["pending", "running", "succeeded"];
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "pending" },
       get "GET /v1/operations/op1"() { return { id: "op1", state: states.shift() ?? "succeeded" }; } });
@@ -512,7 +512,7 @@ describe("console", () => {
   });
 
   it("asks before it merges, and cancelling sends nothing", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/merge": { id: "op1", state: "succeeded" } });
     mount("/databases/d1");
     await branches();
@@ -524,7 +524,7 @@ describe("console", () => {
   });
 
   it("resets a branch to its source, and to where it was cut", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/reset": { id: "op1", state: "succeeded" } });
     mount("/databases/d1");
     await branches();
@@ -538,7 +538,7 @@ describe("console", () => {
   });
 
   it("shows a failed reset", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ ...plain, "GET /v1/databases/d1": sharing, "POST /v1/databases/d1/reset": { id: "op1", state: "failed", error: { detail: "the branch has branches of its own" } } });
     mount("/databases/d1");
     await branches();
@@ -548,7 +548,7 @@ describe("console", () => {
   });
 
   it("shows what a database used", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const t = (m: number) => new Date(Date.UTC(2026, 0, 1, 10, m)).toISOString();
     mockApi({
       "GET /v1/databases/d1": dbs.items[0],
@@ -564,7 +564,7 @@ describe("console", () => {
   });
 
   it("limits a token to the addresses typed", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({
       "GET /v1/tokens": { items: [{ id: "t1", name: "old", prefix: "abc", scopes: ["db:read"], allowed_cidrs: ["203.0.113.0/24"] }, { id: "t2", name: "free", prefix: "def", scopes: ["db:read"] }] },
       "POST /v1/tokens": { token: { id: "t3" }, secret: "mqs_secret" },
@@ -583,7 +583,7 @@ describe("console", () => {
   });
 
   it("shows what a merge or reset would change before it is asked for", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
     mockApi({
       ...plain, "GET /v1/databases/d1": branch,
@@ -605,22 +605,56 @@ describe("console", () => {
     expect(posts("/d1/reset")).toHaveLength(0); // looking is not doing
   });
 
-  it("signs in after signing up, and drops the API token that gave", async () => {
-    const calls = mockApi({
-      "POST /v1/signup": { token: { secret: "api", token: { id: "t-api" } } },
-      "POST /v1/login": { token: { secret: "session", token: { id: "t-session" } } },
-      "DELETE /v1/tokens/t-api": {},
-    });
+  it("is signed in after signing up, and keeps no token", async () => {
+    mockApi({ "POST /v1/signup": { token: { secret: "", token: { id: "t-session" } } } });
     mount("/signup");
     await userEvent.type(await screen.findByLabelText(/email/i), "a@example.com");
     await userEvent.type(screen.getByLabelText(/password/i), "a long enough pass");
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
-    await waitFor(() => expect(calls).toContain("DELETE /v1/tokens/t-api"));
-    expect(sessionStorage.getItem("marquire.token")).toBe("session");
+    await waitFor(() => expect(sessionStorage.getItem("marquire.session")).toBe("t-session"));
+    const sent = (path: string) => new Headers(vi.mocked(fetch).mock.calls.find(([u]) => u === path)?.[1]?.headers);
+    expect(sent("/v1/signup").get("X-Marquire-Session")).toBe("new");
+    await waitFor(() => expect(sent("/v1/me").get("X-Marquire-Session")).toBe("t-session"));
+    expect(sent("/v1/me").get("Authorization")).toBeNull();
+  });
+
+  it("asks who it is before making a token, then makes it", async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    sessionStorage.setItem("marquire.session", "s3");
+    mockApi({ "GET /v1/tokens": { items: [] } });
+    const other = vi.mocked(fetch).getMockImplementation()!;
+    let confirmed = false;
+    const tried: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (init?.method !== "POST") return other(url, init);
+      const body = JSON.parse(String(init.body)) as { password?: string };
+
+      if (url === "/v1/sessions/confirm") {
+        confirmed = body.password === "right";
+        return confirmed ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ type: "urn:marquire:problem:invalid-credentials", detail: "the password is missing or wrong" }), { status: 403 });
+      }
+      tried.push(body);
+      return confirmed ? new Response(JSON.stringify({ secret: "mqs_new", token: { id: "t9" } }), { status: 201 })
+        : new Response(JSON.stringify({ type: "urn:marquire:problem:confirmation-required", detail: "confirm that it is you first" }), { status: 403 });
+    });
+    mount("/settings/tokens");
+    await userEvent.type(await screen.findByLabelText("token name"), "ci");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    const box = within(await screen.findByRole("dialog"));
+    await userEvent.type(box.getByLabelText("Password"), "wrong");
+    await userEvent.click(box.getByRole("button", { name: "Confirm" }));
+    expect(await box.findByText(/missing or wrong/)).toBeInTheDocument();
+    await userEvent.clear(box.getByLabelText("Password"));
+    await userEvent.type(box.getByLabelText("Password"), "right");
+    await userEvent.click(box.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("mqs_new")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(tried).toHaveLength(2);
+    expect(tried[1]).toEqual(tried[0]);
   });
 
   it("approves the revision of a branch that was shown", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const branch = { ...dbs.items[0], branch: { database_id: "d0", expire_time: "2026-02-01T00:00:00Z", shares_pages: true } };
     mockApi({
       ...plain, "GET /v1/databases/d1": branch,
@@ -636,7 +670,7 @@ describe("console", () => {
   });
 
   it("leads an address without an organization to the current one's", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi({ "GET /v1/databases/d1": dbs.items[0] });
     mount("/databases/d1");
     expect(await screen.findByRole("tab", { name: "Query" })).toBeInTheDocument();
@@ -644,29 +678,29 @@ describe("console", () => {
   });
 
   it("moves to the organization an address names", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const theirs = { ...me, org: { ...me.org, id: "o2", name: "other" } };
     const answers = [me, theirs];
     const calls = mockApi({
       "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }, { id: "o2", name: "other", role: "member" }] },
-      "POST /v1/tokens": { secret: "s4", token: { id: "t2" } },
-      get "GET /v1/me"() { return sessionStorage.getItem("marquire.token") === "s4" ? answers[1] : answers[0]; },
+      "POST /v1/tokens": { secret: "", token: { id: "t2" } },
+      get "GET /v1/me"() { return sessionStorage.getItem("marquire.session") === "t2" ? answers[1] : answers[0]; },
     });
     mount("/orgs/o2/databases");
     expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
-    expect(sessionStorage.getItem("marquire.token")).toBe("s4");
+    expect(sessionStorage.getItem("marquire.session")).toBe("t2");
     expect(calls.filter((c) => c === "POST /v1/tokens")).toHaveLength(1);
   });
 
   it("switches from the organization screen by going to the other one's address", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const theirs = { ...me, org: { ...me.org, id: "o2", name: "other" } };
     const calls = mockApi({
       "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }, { id: "o2", name: "other", role: "member" }] },
       "GET /v1/orgs/o1": me.org,
       "GET /v1/orgs/o2": theirs.org,
-      "POST /v1/tokens": { secret: "s4", token: { id: "t2" } },
-      get "GET /v1/me"() { return sessionStorage.getItem("marquire.token") === "s4" ? theirs : me; },
+      "POST /v1/tokens": { secret: "", token: { id: "t2" } },
+      get "GET /v1/me"() { return sessionStorage.getItem("marquire.session") === "t2" ? theirs : me; },
     });
     mount("/orgs/o1/settings/organization");
     await userEvent.click(await screen.findByRole("button", { name: "Switch" }));
@@ -675,7 +709,7 @@ describe("console", () => {
   });
 
   it("lets an administrator connect the organization's provider, and only require it once they have used it", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const sso = { configured: true, required: false, issuer: "https://idp.example.com", client_id: "marquire", callback_url: "https://m.example/v1/sso/o1/callback", login_url: "https://m.example/login?sso_org=o1" };
     const calls = mockApi({
       "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] }, "GET /v1/orgs/o1": me.org,
@@ -701,7 +735,7 @@ describe("console", () => {
   });
 
   it("says so for an organization the person is not in", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const calls = mockApi({ "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] } });
     mount("/orgs/o9/databases");
     expect(await screen.findByText(/not a member of this organization/)).toBeInTheDocument();
@@ -709,14 +743,14 @@ describe("console", () => {
   });
 
   it("shows not-found inside the shell", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     mockApi();
     mount("/nowhere");
     expect(await screen.findByText(/no page at this address/)).toBeInTheDocument();
   });
 
   it("asks before an application is allowed, limited to the database its address names", async () => {
-    sessionStorage.setItem("marquire.token", "s");
+    sessionStorage.setItem("marquire.session", "s");
     const calls = mockApi({
       "GET /v1/authorization-requests": { client_name: "Claude", redirect_host: "localhost:1234", loopback: true, write_requested: false, database: "notes", org_id: "o1", org_name: "acme" },
       "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] },
@@ -730,7 +764,7 @@ describe("console", () => {
   });
 
   it("does not widen access when the named database is not there", async () => {
-    sessionStorage.setItem("marquire.token", "s");
+    sessionStorage.setItem("marquire.session", "s");
     mockApi({
       "GET /v1/authorization-requests": { client_name: "Claude", client_domain: "claude.ai", redirect_host: "claude.ai", loopback: false, write_requested: true, database: "gone", org_id: "o1", org_name: "acme" },
       "GET /v1/orgs": { items: [] },
@@ -742,7 +776,7 @@ describe("console", () => {
   });
 
   it("asks for MFA setup before anything else where the organization requires it", async () => {
-    sessionStorage.setItem("marquire.token", "s");
+    sessionStorage.setItem("marquire.session", "s");
     const calls = mockApi({
       "GET /v1/me": { user: { id: "u1", email: "a@example.com" }, org: { id: "o1", name: "acme" }, role: "member", mfa_enabled: false, mfa_required: true },
       "GET /v1/orgs": { items: [] },
@@ -752,7 +786,7 @@ describe("console", () => {
     expect(calls).not.toContain("GET /v1/databases");
   });
   it("sets limits for one organization over its plan's", async () => {
-    sessionStorage.setItem("marquire.token", "s3");
+    sessionStorage.setItem("marquire.session", "s3");
     const free = { max_databases: 3, max_backups_per_database: 5, max_tokens: 20, max_members: 3, max_queries_per_month: 10000, max_storage_bytes: 100000000, db_memory_bytes: 268435456, db_cpus: 0.5 };
     const org = { id: "o2", name: "globex", plan: "free", suspended: false, databases: 1, members: 1, queries_this_month: 0, storage_bytes: 0, max_storage_bytes: 100000000, limits: free, limit_overrides: {}, create_time: "2026-01-01T00:00:00Z" };
     mockApi({
@@ -781,9 +815,9 @@ describe("console", () => {
     it("carries an invitation through signing in", async () => {
       const calls = mockApi({
         "POST /v1/invitations/preview": invited,
-        "POST /v1/login": { token: { secret: "s1", token: { id: "t1" } } },
+        "POST /v1/login": { token: { secret: "", token: { id: "t1" } } },
         "POST /v1/invitations/accept": { id: "o2", name: "globex", role: "member" },
-        "POST /v1/tokens": { secret: "s2", token: { id: "t2" } },
+        "POST /v1/tokens": { secret: "", token: { id: "t2" } },
       });
       mount("/invite#tok");
       expect(await screen.findByText(/You are invited to/)).toBeInTheDocument();
@@ -794,7 +828,7 @@ describe("console", () => {
       await userEvent.type(screen.getByLabelText("Password"), "a long enough pass");
       await userEvent.click(screen.getAllByRole("button", { name: "Log in" }).at(-1)!);
       await userEvent.click(await screen.findByRole("button", { name: "Join globex" }));
-      await waitFor(() => expect(sessionStorage.getItem("marquire.token")).toBe("s2"));
+      await waitFor(() => expect(sessionStorage.getItem("marquire.session")).toBe("t2"));
       expect(calls).toContain("POST /v1/invitations/accept");
       expect(await screen.findByText("You joined globex.")).toBeInTheDocument();
       expect(sessionStorage.getItem("marquire.return")).toBeNull();
@@ -802,7 +836,7 @@ describe("console", () => {
 
     it("does not offer to join as somebody else", async () => {
       mockApi({ "POST /v1/invitations/preview": { ...invited, email: "b@example.com" } });
-      sessionStorage.setItem("marquire.token", "s3");
+      sessionStorage.setItem("marquire.session", "s3");
       mount("/invite#tok");
       expect(await screen.findByText(/was sent to b@example.com/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Join globex" })).toBeNull();
@@ -815,7 +849,7 @@ describe("console", () => {
 
     it("changes a role after asking, and keeps the only owner", async () => {
       const calls = mockApi({ "GET /v1/orgs/o1": org, "GET /v1/orgs/o1/members": two, "PATCH /v1/orgs/o1/members/u2": { ...two.items[1], role: "admin" } });
-      sessionStorage.setItem("marquire.token", "s3");
+      sessionStorage.setItem("marquire.session", "s3");
       mount("/orgs/o1/settings/organization");
       const role = await screen.findByLabelText("role of b@example.com");
       expect(screen.queryByLabelText("role of a@example.com")).toBeNull();
@@ -832,35 +866,35 @@ describe("console", () => {
       const list = { items: [{ ...two.items[0], role: "member" }, { ...two.items[1], role: "owner" }] };
       const calls = mockApi({
         "GET /v1/me": mine, "GET /v1/orgs/o1": org, "GET /v1/orgs/o1/members": list, "DELETE /v1/orgs/o1/members/u1": {},
-        "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "member" }, { id: "o2", name: "home", role: "owner" }] }, "POST /v1/tokens": { secret: "s9", token: { id: "t9" } },
+        "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "member" }, { id: "o2", name: "home", role: "owner" }] }, "POST /v1/tokens": { secret: "", token: { id: "t9" } },
       });
-      sessionStorage.setItem("marquire.token", "s3");
+      sessionStorage.setItem("marquire.session", "s3");
       mount("/orgs/o1/settings/organization");
       await userEvent.click(await screen.findByRole("button", { name: "Leave" }));
       expect(screen.queryByLabelText("email to invite")).toBeNull();
       await userEvent.click((await screen.findAllByRole("button", { name: "Leave" })).at(-1)!);
-      await waitFor(() => expect(sessionStorage.getItem("marquire.token")).toBe("s9"));
+      await waitFor(() => expect(sessionStorage.getItem("marquire.session")).toBe("t9"));
       expect(calls.indexOf("POST /v1/tokens")).toBeLessThan(calls.indexOf("DELETE /v1/orgs/o1/members/u1"));
     });
 
     it("deletes an organization once its name is typed", async () => {
       const calls = mockApi({
         "GET /v1/orgs/o1": { ...org, usage: { ...org.usage, databases: 0 } }, "POST /v1/orgs/o1/delete": {},
-        "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }, { id: "o2", name: "home", role: "owner" }] }, "POST /v1/tokens": { secret: "s9", token: { id: "t9" } },
+        "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }, { id: "o2", name: "home", role: "owner" }] }, "POST /v1/tokens": { secret: "", token: { id: "t9" } },
       });
-      sessionStorage.setItem("marquire.token", "s3");
+      sessionStorage.setItem("marquire.session", "s3");
       mount("/orgs/o1/settings/organization#general");
       const button = await screen.findByRole("button", { name: "Delete organization" });
       expect(button).toBeDisabled();
       await userEvent.type(screen.getByLabelText("Type acme to confirm"), "acme");
       await userEvent.click(button);
-      await waitFor(() => expect(sessionStorage.getItem("marquire.token")).toBe("s9"));
+      await waitFor(() => expect(sessionStorage.getItem("marquire.session")).toBe("t9"));
       expect(calls).toContain("POST /v1/orgs/o1/delete");
     });
 
     it("does not offer to delete an organization with databases", async () => {
       mockApi({ "GET /v1/orgs/o1": org });
-      sessionStorage.setItem("marquire.token", "s3");
+      sessionStorage.setItem("marquire.session", "s3");
       mount("/orgs/o1/settings/organization#general");
       expect(await screen.findByText(/It still has 1 database/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Delete organization" })).toBeNull();
@@ -869,10 +903,10 @@ describe("console", () => {
     it("moves to the same screen of another organization from the menu", async () => {
       const calls = mockApi({
         "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "member" }, { id: "o2", name: "globex", role: "owner" }] },
-        get "GET /v1/me"() { return sessionStorage.getItem("marquire.token") === "s2" ? { ...me, org: { ...me.org, id: "o2", name: "globex" } } : me; },
-        "POST /v1/tokens": { secret: "s2", token: { id: "t2" } },
+        get "GET /v1/me"() { return sessionStorage.getItem("marquire.session") === "t2" ? { ...me, org: { ...me.org, id: "o2", name: "globex" } } : me; },
+        "POST /v1/tokens": { secret: "", token: { id: "t2" } },
       });
-      sessionStorage.setItem("marquire.token", "s3");
+      sessionStorage.setItem("marquire.session", "s3");
       mount("/orgs/o1/usage");
       await userEvent.click(await screen.findByRole("button", { name: "Organization: acme" }));
       const link = within(document.querySelector<HTMLElement>(".org-menu")!).getByRole("menuitemradio", { name: /globex/ });

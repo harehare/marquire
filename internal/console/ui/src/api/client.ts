@@ -1,18 +1,17 @@
-// The API on the same origin (/v1). The token lives in sessionStorage: per tab, gone when the tab closes.
+// The API on the same origin (/v1). The session's token is in a cookie that scripts cannot read;
+// sessionStorage keeps which session this tab uses, so tabs can be in different organizations.
 
-const TOKEN = "marquire.token";
-const TOKEN_ID = "marquire.tokenId";
+const SESSION = "marquire.session";
 
-export const tokenStore = {
-  get token(): string | null { return sessionStorage.getItem(TOKEN); },
-  // The id of the console's own token, so a switch to another organization can revoke it.
-  get tokenId(): string | null { return sessionStorage.getItem(TOKEN_ID); },
-  set(token: string | null, id: string | null = null) {
-    if (token) sessionStorage.setItem(TOKEN, token); else sessionStorage.removeItem(TOKEN);
+for (const old of ["marquire.token", "marquire.tokenId"]) sessionStorage.removeItem(old); // the token itself used to be here
 
-    if (id) sessionStorage.setItem(TOKEN_ID, id); else sessionStorage.removeItem(TOKEN_ID);
-  },
+export const sessionStore = {
+  get id(): string | null { return sessionStorage.getItem(SESSION); },
+  set(id: string | null) { if (id) sessionStorage.setItem(SESSION, id); else sessionStorage.removeItem(SESSION); },
 };
+
+// What every request carries: another site cannot send it, and without it the cookie does nothing.
+export const sessionHeader = (): Record<string, string> => ({ "X-Marquire-Session": sessionStore.id ?? "new" });
 
 export interface Problem {
   type?: string;
@@ -35,17 +34,20 @@ export class ApiError extends Error {
 let unauthorized: () => void = () => {};
 export const onUnauthorized = (fn: () => void) => { unauthorized = fn; };
 
+// Asks the person to show that it is them, and says whether they did.
+let confirmIdentity: () => Promise<boolean> = async () => false;
+export const onConfirmationRequired = (fn: () => Promise<boolean>) => { confirmIdentity = fn; };
+
 export interface Result<T> { data: T; headers: Headers }
 
 export async function request<T>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<Result<T>> {
-  const headers: Record<string, string> = { ...extra };
-  const token = tokenStore.token;
+  const headers: Record<string, string> = { ...extra, ...sessionHeader() };
+  const signedIn = sessionStore.id !== null;
   let payload: BodyInit | undefined;
 
   if (body instanceof Blob) payload = body; // the caller names its Content-Type
   else if (body !== undefined) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
 
-  if (token) headers["Authorization"] = "Bearer " + token;
   const res = await fetch("/v1" + path, { method, headers, body: payload });
   const text = await res.text();
   let data: unknown = null;
@@ -54,7 +56,9 @@ export async function request<T>(method: string, path: string, body?: unknown, e
   if (!res.ok) {
     const problem = (data && typeof data === "object" ? data : { title: res.statusText }) as Problem;
 
-    if (res.status === 401 && token && !/mfa|credentials/.test(problem.type || "")) unauthorized();
+    if (res.status === 401 && signedIn && !/mfa|credentials/.test(problem.type || "")) unauthorized();
+
+    if (problem.type?.endsWith(":confirmation-required") && await confirmIdentity()) return request(method, path, body, extra);
     throw new ApiError(problem, res.status);
   }
   return { data: data as T, headers: res.headers };

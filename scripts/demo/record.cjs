@@ -148,11 +148,12 @@ async function main() {
     await login.getByRole("link", { name: "handbook" }).first().click();
     await login.getByRole("tab", { name: "Query" }).waitFor();
     const start = new URL(login.url()).pathname + "#query";
-    const token = await login.evaluate(() => sessionStorage.getItem("marquire.token"));
+    const session = await login.evaluate(() => sessionStorage.getItem("marquire.session"));
+    const storageState = await login.context().storageState(); // the session's cookie
     await login.close();
 
-    const context = await browser.newContext({ viewport: size, colorScheme: "dark", recordVideo: { dir: tmp, size } });
-    await context.addInitScript((t) => sessionStorage.setItem("marquire.token", t), token);
+    const context = await browser.newContext({ storageState, viewport: size, colorScheme: "dark", recordVideo: { dir: tmp, size } });
+    await context.addInitScript((id) => sessionStorage.setItem("marquire.session", id), session);
     await context.addInitScript(drawPointer);
     const page = await context.newPage();
     const started = Date.now();
