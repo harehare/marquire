@@ -172,6 +172,10 @@ test("import a folder of documents", { skip: mqdb ? false : "set MARQUIRE_MQDB_B
   assert.equal(hits[0].section, "intro");
   assert.deepEqual(await c.search(db.id, `it's "quoted"; DROP TABLE documents`), []);
   assert.deepEqual(await c.search(db.id, "%"), []);
+  const all = await c.searchAll("welcome", { limit: 1000, databaseIds: [db.id] });
+  assert.deepEqual(all.databases.map((d) => [d.name, d.items[0].path]), [[db.name, "guide/intro.md"]]);
+  assert.deepEqual([all.skipped, all.failed], [[], []]);
+  assert.ok((await c.searchAll("welcome")).databases.some((d) => d.database_id === db.id));
   await c.deleteDatabase(db.id);
 });
 

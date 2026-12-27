@@ -28,6 +28,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `import <db> <archive>` | Import a `.zip` or `.tar.gz` of Markdown |
 | `docs <db> [prefix]` | List documents |
 | `search <db> "words"` | Full-text search, best match first. A match is shown as `path#section`, the section being the headings above it |
+| `search -all "words" [-n 5] [-wake]` | The same in every database except branches, shown as `database:path#section`. Those that are not running are named and left out unless you give `-wake`. Each database searched counts as a query |
 | `rm-doc <db> <path>` | Delete a document |
 | `token ls \| create \| rm` | [API tokens](../guides/tokens.md) |
 | `ci ls \| add <owner/repo> -db a \| rm <id> \| token` | [Let GitHub Actions workflows in without a stored secret](../guides/tokens.md#github-actions-without-a-stored-secret) |

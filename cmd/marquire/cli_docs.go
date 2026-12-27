@@ -538,13 +538,16 @@ func docsCmd(args []string) error {
 func searchCmd(args []string) error {
 	fs := newFlags("search")
 
-	n := fs.Int("n", 20, "at most this many matches (up to 1000)")
+	n := fs.Int("n", 0, "at most this many matches: 20 unless given, up to 1000; with -all, 5 from each database, up to 50")
+	all := fs.Bool("all", false, "search every database but branches; each one searched counts as a query")
+	wake := fs.Bool("wake", false, "with -all: also start and search the databases that are not running")
+
 	if err := fs.Parse(reorder(args, "n")); err != nil {
 		return err
 	}
 
-	if fs.NArg() != 2 {
-		return errors.New(`usage: marquire search <db> "words" [-n 20]`)
+	if want := map[bool]int{true: 1, false: 2}[*all]; fs.NArg() != want || (*wake && !*all) {
+		return errors.New(`usage: marquire search <db> "words" [-n 20], or marquire search -all "words" [-n 5] [-wake]`)
 	}
 
 	c, err := api()
@@ -554,6 +557,10 @@ func searchCmd(args []string) error {
 
 	ctx, cancel := ctxTimeout(2 * time.Minute)
 	defer cancel()
+
+	if *all {
+		return searchAll(ctx, c, fs.Arg(0), *n, *wake)
+	}
 
 	d, err := c.FindDatabase(ctx, fs.Arg(0))
 	if err != nil {
@@ -569,22 +576,69 @@ func searchCmd(args []string) error {
 		return writeJSON(hits)
 	}
 
-	for _, h := range hits {
-		text := strings.Join(strings.Fields(h.Content), " ")
-		if r := []rune(text); len(r) > 100 {
-			text = string(r[:100]) + "…"
-		}
-
-		where := h.Path
-		if h.Section != "" {
-			where += "#" + h.Section
-		}
-		printf("%s  [%s]  %s\n", where, h.BlockType, text)
-	}
+	printHits("", hits)
 
 	if len(hits) == 0 {
 		fmt.Fprintln(os.Stderr, "no matches")
 	}
 
 	return nil
+}
+
+func searchAll(ctx context.Context, c *client.Client, words string, n int, wake bool) error {
+	res, err := c.SearchAll(ctx, words, n, wake)
+	if err != nil {
+		return err
+	}
+
+	found := 0
+
+	if asJSON {
+		if err := writeJSON(res); err != nil {
+			return err
+		}
+	} else {
+		for _, d := range res.Databases {
+			printHits(d.Name+":", d.Items)
+			found += len(d.Items)
+		}
+
+		if found == 0 {
+			fprintf(os.Stderr, "no matches in the %d searched\n", len(res.Databases))
+		}
+
+		for _, d := range res.Skipped {
+			if d.Reason == "not_running" {
+				fprintf(os.Stderr, "not searched: %s is not running (-wake starts it)\n", d.Name)
+			} else {
+				fprintf(os.Stderr, "not searched: %s (%s)\n", d.Name, d.Reason)
+			}
+		}
+
+		for _, d := range res.Failed {
+			fprintf(os.Stderr, "not searched: %s: %s\n", d.Name, d.Detail)
+		}
+	}
+
+	if len(res.Failed) > 0 && len(res.Databases) == 0 {
+		return errors.New("no database could be searched")
+	}
+
+	return nil
+}
+
+// printHits lists matches, each path after prefix.
+func printHits(prefix string, hits []client.SearchHit) {
+	for _, h := range hits {
+		text := strings.Join(strings.Fields(h.Content), " ")
+		if r := []rune(text); len(r) > 100 {
+			text = string(r[:100]) + "…"
+		}
+
+		where := prefix + h.Path
+		if h.Section != "" {
+			where += "#" + h.Section
+		}
+		printf("%s  [%s]  %s\n", where, h.BlockType, text)
+	}
 }

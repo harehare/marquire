@@ -89,7 +89,7 @@ func commandGroups() []commandGroup {
 				{name: "rotate-key", args: "<db>", about: "replace the database's internal key", flags: dbFlags("rotate-key")},
 			}},
 			{name: "query", args: `<db> "SELECT ..." | -f <file> | -saved <name>`, about: "run SQL", flags: queryCmd},
-			{name: "search", args: `<db> "words"`, about: "full-text search, best match first", flags: searchCmd},
+			{name: "search", args: `<db> "words"`, about: "full-text search, best match first; -all \"words\" searches every database", flags: searchCmd},
 			{name: "backup", about: "back up and restore databases", subs: []command{
 				{name: "ls", args: "<db>", about: "list the backups"}, {name: "create", args: "<db>", about: "back up now"},
 				{name: "restore", args: "<db> <backup-id> <new-name>", about: "make a new database from a backup"},

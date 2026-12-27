@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/harehare/marquire/internal/ids"
+	"github.com/harehare/marquire/internal/store"
 )
 
 var notes = map[string]string{
@@ -22,7 +25,7 @@ var notes = map[string]string{
 }
 
 func TestRealDocumentsFromUploadToSearch(t *testing.T) {
-	startReal(t)
+	s := startReal(t)
 	mustDB(t, "create", "docs")
 	dir := files(t, notes)
 
@@ -69,6 +72,39 @@ func TestRealDocumentsFromUploadToSearch(t *testing.T) {
 	_, errOut, err := run(t, searchCmd, "docs", "nonexistentwordxyz")
 	if err != nil || !strings.Contains(errOut, "no matches") {
 		t.Fatalf("a search with no hits: %v %q", err, errOut)
+	}
+
+	// Every database at once; one that is not running is named, and started only when asked.
+	mustDB(t, "create", "other")
+	must(t, uploadCmd, "other", files(t, map[string]string{"z.md": "A zebra too.\n"}))
+
+	c, err := api()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other, err := c.FindDatabase(t.Context(), "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.app.Store.SetInstanceRun(t.Context(), ids.DatabaseID(other.ID), store.RunStopped, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	out, errOut, err = run(t, searchCmd, "-all", "zebra")
+	if err != nil || !strings.Contains(out, "docs:readme.md") || strings.Contains(out, "other:") || !strings.Contains(errOut, "other is not running") {
+		t.Fatalf("search -all: %v %q %q", err, out, errOut)
+	}
+
+	if out := must(t, searchCmd, "-all", "zebra", "-wake"); !strings.Contains(out, "docs:readme.md") || !strings.Contains(out, "other:z.md") {
+		t.Fatalf("search -all -wake: %q", out)
+	}
+
+	for _, bad := range [][]string{{"-all", "docs", "zebra"}, {"zebra"}, {"docs", "zebra", "-wake"}} {
+		if err := searchCmd(bad); err == nil || !strings.Contains(err.Error(), "usage") {
+			t.Errorf("search %v: %v", bad, err)
+		}
 	}
 
 	// SQL, from the command line and from a file.

@@ -433,6 +433,17 @@ class Marquire:
         is written matches too, which finds the words inside a run of Japanese or Chinese. At most 1000."""
         return self._data("POST", f"/v1/databases/{db_id}/search", {"query": query, "limit": _clamp(limit)})["items"]
 
+    def search_all(self, query: str, *, limit: int = 5, wake: bool = False, database_ids: Optional[list[str]] = None) -> dict:
+        """Searches every database the token can use except branches, or those in database_ids:
+        {"databases": [{"database_id", "name", "items", "semantic"}], "skipped": [{"database_id", "name", "reason"}],
+        "failed": [{"database_id", "name", "status", "detail"}]}. Matches are listed by database, at most limit (up
+        to 50) from each. A database that is not running is in skipped unless wake is set. Each database searched
+        counts as a query."""
+        body: dict = {"query": query, "limit": min(_clamp(limit), 50), "wake": wake}
+        if database_ids is not None:
+            body["database_ids"] = database_ids
+        return self._data("POST", "/v1/search", body)
+
     def import_archive(self, db_id: str, archive: bytes, *, prefix: str = "", strip: int = 0) -> dict:
         """Puts the Markdown files of a .zip or .tar.gz into the database. The answer says how many
         were imported, skipped and failed; "truncated" means the archive was over the service's limit."""

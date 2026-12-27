@@ -1,9 +1,11 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -55,9 +57,23 @@ func TestRealMqdbSemanticSearch(t *testing.T) {
 	bin := mqdbBin(t)
 	dir := filepath.Join(t.TempDir(), "data")
 
-	var down atomic.Bool
+	var (
+		down  atomic.Bool
+		asked atomic.Int32 // how often for the words "car wash"
+	)
 
-	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, EmbedURL: concepts(t, &down).URL, EmbedModel: "concepts"})
+	known := concepts(t, &down).Config.Handler
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "car wash") {
+			asked.Add(1)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		known.ServeHTTP(w, r)
+	}))
+	defer api.Close()
+
+	a := open(t, app.Settings{DataDir: dir, ProvisionerURL: "agent:", MqdbBin: bin, EmbedURL: api.URL, EmbedModel: "concepts"})
 	defer a.Close()
 
 	srv := httptest.NewServer(a.Handler)
@@ -132,6 +148,46 @@ func TestRealMqdbSemanticSearch(t *testing.T) {
 	put("garage.md", "Broth again.\n")
 	put("street.md", "My automobile.\n")
 	first("car", "street.md")
+
+	// Of several databases each ranks by meaning, and the words are sent to the API once.
+	two, err := c.CreateDatabaseWith(ctx, client.DatabaseSpec{Name: "two", Config: &client.DatabaseConfig{SemanticSearch: &on}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.PutDocument(ctx, two.ID, "van.md", "The automobile of the firm.\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	var all struct {
+		Databases []struct {
+			Name     string
+			Items    []client.SearchHit
+			Semantic bool
+		}
+	}
+
+	for range 100 {
+		before := asked.Load()
+
+		code, body, _ := query(t, srv.URL, tok, "/v1/search", `{"query":"car wash","limit":1}`)
+		if err := json.Unmarshal([]byte(body), &all); code != 200 || err != nil {
+			t.Fatalf("%d %s", code, body)
+		}
+
+		if n := asked.Load() - before; n != 1 {
+			t.Fatalf("the words were sent %d times", n)
+		}
+
+		if len(all.Databases) == 2 && all.Databases[0].Semantic && all.Databases[1].Semantic && len(all.Databases[1].Items) == 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if d := all.Databases; len(d) != 2 || len(d[0].Items) != 1 || len(d[1].Items) != 1 || d[0].Items[0].Path != "street.md" || d[1].Items[0].Path != "van.md" {
+		t.Fatalf("%+v", d)
+	}
 
 	// The words still work while the API does not.
 	down.Store(true)

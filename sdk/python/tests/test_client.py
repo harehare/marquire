@@ -342,6 +342,15 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(self.c.search("d", "it's 5%", limit=5000), [hit])
         self.assertEqual(Fake.calls[0][2], {"query": "it's 5%", "limit": 1000})
 
+    def test_search_all(self):
+        answer = {"databases": [], "skipped": [{"database_id": "d", "name": "docs", "reason": "not_running"}], "failed": []}
+        Fake.script = {("POST", "/v1/search"): [(200, answer, {}), (200, answer, {})]}
+        self.assertEqual(self.c.search_all("vpn"), answer)
+        self.c.search_all("vpn", limit=500, wake=True, database_ids=["d"])
+        self.assertEqual([c[2] for c in Fake.calls], [
+            {"query": "vpn", "limit": 5, "wake": False},
+            {"query": "vpn", "limit": 50, "wake": True, "database_ids": ["d"]}])
+
     def test_tokens_and_backups(self):
         Fake.script = {
             ("POST", "/v1/tokens"): [(201, {"token": {"id": "t"}, "secret": "s"}, {})],

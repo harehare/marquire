@@ -160,6 +160,14 @@ export interface DocumentInfo { path: string; title: string | null; tags: string
  */
 export interface SearchHit { path: string; section: string; block_type: string; content: string }
 
+/** Matches of several databases, listed by database: scores of different ones do not compare. */
+export interface SearchAllResult {
+  /** Those that were searched, the ones with a match first. */
+  databases: { database_id: string; name: string; items: SearchHit[]; semantic: boolean }[];
+  skipped: { database_id: string; name: string; reason: "not_running" | "too_many" }[];
+  failed: { database_id: string; name: string; status: number; detail: string }[];
+}
+
 /** One entry of an organization's audit log. */
 export interface AuditEvent { seq: number; time: string; actor: string; action: string; target: string; detail: string }
 
@@ -916,6 +924,17 @@ export class Marquire {
   async search(dbId: string, query: string, limit = 20): Promise<SearchHit[]> {
     const n = Math.min(Math.max(Math.trunc(limit), 1), 1000);
     return (await this.data<{ items: SearchHit[] }>("POST", `/v1/databases/${dbId}/search`, { query, limit: n })).items;
+  }
+
+  /**
+   * Searches every database the token can use except branches, or those in `databaseIds`. `limit` is
+   * for each database: 5 unless given, at most 50. A database that is not running is in `skipped`
+   * unless `wake` is set. Each database searched counts as a query.
+   */
+  searchAll(query: string, opts: { limit?: number; wake?: boolean; databaseIds?: string[] } = {}): Promise<SearchAllResult> {
+    const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 5), 1), 50);
+    return this.data<SearchAllResult>("POST", "/v1/search",
+      { query, limit, wake: opts.wake ?? false, ...(opts.databaseIds ? { database_ids: opts.databaseIds } : {}) });
   }
 
   /**
