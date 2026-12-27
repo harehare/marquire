@@ -26,6 +26,7 @@ func queryCmd(args []string) error {
 	saved := fs.String("saved", "", "run the saved query of this `name` or ID (marquire db queries <db>)")
 	format := fs.String("o", "", "write `table`, json or csv (default: a table on a terminal, else json)")
 	tx := fs.Bool("tx", false, "run the file or argument as a JSON array of statements that take effect together or not at all")
+	readOnly := fs.Bool("read-only", false, "have the database refuse a statement that would change anything, even if you may")
 
 	if err := fs.Parse(reorder(args, "f", "p", "saved", "o")); err != nil {
 		return err
@@ -34,6 +35,10 @@ func queryCmd(args []string) error {
 	rest := fs.Args()
 	if *format != "" && *format != "table" && *format != "json" && *format != "csv" {
 		return misuse{"-o is table, json or csv"}
+	}
+
+	if *tx && *readOnly {
+		return misuse{"-read-only does not go with -tx"}
 	}
 	given := 0
 
@@ -86,7 +91,7 @@ func queryCmd(args []string) error {
 		q = s.Query
 	}
 
-	out, err := runQuery(ctx, c, d.ID, q, params, *tx)
+	out, err := runQuery(ctx, c, d.ID, q, params, *tx, *readOnly)
 	if err != nil {
 		return err
 	}
@@ -103,7 +108,7 @@ func (l *listFlag) Set(v string) error {
 	return nil
 }
 
-func runQuery(ctx context.Context, c *client.Client, dbID, q string, params []string, tx bool) (json.RawMessage, error) {
+func runQuery(ctx context.Context, c *client.Client, dbID, q string, params []string, tx, readOnly bool) (json.RawMessage, error) {
 	if tx {
 		var raw []json.RawMessage
 		if err := json.Unmarshal([]byte(q), &raw); err != nil {
@@ -124,13 +129,17 @@ func runQuery(ctx context.Context, c *client.Client, dbID, q string, params []st
 		return c.Transaction(ctx, dbID, stmts...)
 	}
 
-	if len(params) == 0 {
+	if len(params) == 0 && !readOnly {
 		return c.SQL(ctx, dbID, q)
 	}
 	values := make([]any, len(params))
 
 	for i, p := range params {
 		values[i] = paramValue(p)
+	}
+
+	if readOnly {
+		return c.SQLReadOnly(ctx, dbID, q, values...)
 	}
 
 	return c.SQLParams(ctx, dbID, q, values...)

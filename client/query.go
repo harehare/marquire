@@ -14,8 +14,13 @@ func (c *Client) SQL(ctx context.Context, dbID, query string) (json.RawMessage, 
 }
 
 // SQLReadOnly is SQL that the database refuses if it would change anything, whatever the token may do.
-func (c *Client) SQLReadOnly(ctx context.Context, dbID, query string) (json.RawMessage, error) {
-	return c.data(ctx, dbID, "sql", map[string]string{"query": query}, map[string]string{"X-Marquire-Read-Only": "true"})
+func (c *Client) SQLReadOnly(ctx context.Context, dbID, query string, params ...any) (json.RawMessage, error) {
+	body := map[string]any{"query": query}
+	if len(params) > 0 {
+		body["params"] = params
+	}
+
+	return c.data(ctx, dbID, "sql", body, map[string]string{"X-Marquire-Read-Only": "true"})
 }
 
 // Statement is SQL with the values for its $1, $2, ...

@@ -65,6 +65,10 @@ def _check_url(base_url: str) -> None:
     raise ValueError(f"refusing to send credentials unencrypted to {host}: use https, or pass allow_http=True")
 
 
+def _read_only(on: bool) -> dict:
+    return {"X-Marquire-Read-Only": "true"} if on else {}
+
+
 class Marquire:
     def __init__(self, base_url: str, token: str = "", *, poll_interval: float = 0.5, timeout: float = 300.0, request_timeout: float = 60.0, allow_http: bool = False):
         if not allow_http:
@@ -100,12 +104,12 @@ class Marquire:
 
         return (json.loads(raw) if raw else None), out_headers
 
-    def _data(self, method: str, path: str, body: Any = None) -> Any:
+    def _data(self, method: str, path: str, body: Any = None, headers: Optional[dict] = None) -> Any:
         """A request on the data path. A database that is starting answers 503, and a busy service 429, with a hint: wait and ask again.
         A 502 is not sent again: the request may have taken effect."""
         for attempt in range(6):
             try:
-                return self._request(method, path, body)[0]
+                return self._request(method, path, body, headers)[0]
             except MarquireError as e:
                 if e.status not in (429, 503) or attempt == 5:
                     raise
@@ -332,12 +336,13 @@ class Marquire:
 
     # ---- data
 
-    def sql(self, db_id: str, query: str, params: Optional[Iterable[Any]] = None) -> Any:
-        """Runs a query. $1, $2, ... in it stand for params, so values need no quoting (mq-db 0.5 or later)."""
+    def sql(self, db_id: str, query: str, params: Optional[Iterable[Any]] = None, *, read_only: bool = False) -> Any:
+        """Runs a query. $1, $2, ... in it stand for params, so values need no quoting (mq-db 0.5 or later).
+        With read_only the database refuses a statement that would change anything, whatever the token may do."""
         body: dict[str, Any] = {"query": query}
         if params is not None:
             body["params"] = list(params)
-        return self._data("POST", f"/v1/databases/{db_id}/sql", body)
+        return self._data("POST", f"/v1/databases/{db_id}/sql", body, _read_only(read_only))
 
     def saved_queries(self, db_id: str) -> list[dict]:
         """The caller's saved queries for a database, and those shared with them:
@@ -372,17 +377,17 @@ class Marquire:
             raise MarquireError(404, "Not Found", f"no saved query {id_or_name}")
         return shared[0]
 
-    def run_saved_query(self, db_id: str, id_or_name: str, params: Optional[Iterable[Any]] = None) -> Any:
+    def run_saved_query(self, db_id: str, id_or_name: str, params: Optional[Iterable[Any]] = None, *, read_only: bool = False) -> Any:
         """Runs the saved query with that ID or name, as it is now. A shared one is its author's to
-        change: read it with find_saved_query first if that matters."""
-        return self.sql(db_id, self.find_saved_query(db_id, id_or_name)["query"], params)
+        change: run it with read_only, or read it with find_saved_query first, if that matters."""
+        return self.sql(db_id, self.find_saved_query(db_id, id_or_name)["query"], params, read_only=read_only)
 
     def transaction(self, db_id: str, statements: Iterable[Any]) -> Any:
         """Runs up to 50 statements that take effect together or not at all. Each is SQL text or
         {"query", "params"} and counts as a query for the monthly allowance (mq-db 0.5 or later)."""
         return self._data("POST", f"/v1/databases/{db_id}/sql/transaction", {"statements": list(statements)})
 
-    def sql_batch(self, db_id: str, queries: Iterable[str], *, continue_on_error: bool = False) -> dict:
+    def sql_batch(self, db_id: str, queries: Iterable[str], *, continue_on_error: bool = False, read_only: bool = False) -> dict:
         """Runs up to 50 statements in one request, in order. It is not a transaction: statements
         that worked before a failure stay done. A failed one ends the batch unless continue_on_error.
         Each statement counts as a query for the monthly allowance.
@@ -392,7 +397,7 @@ class Marquire:
         body: dict[str, Any] = {"queries": list(queries)}
         if continue_on_error:
             body["continue_on_error"] = True
-        return self._data("POST", f"/v1/databases/{db_id}/sql/batch", body)
+        return self._data("POST", f"/v1/databases/{db_id}/sql/batch", body, _read_only(read_only))
 
     def put_document(self, db_id: str, path: str, content: str) -> None:
         self._data("PUT", f"/v1/databases/{db_id}/documents", {"path": path, "content": content})

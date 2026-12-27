@@ -22,6 +22,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `db wake <db> [-wait]` | Start a database that is scaled to zero. With `-wait`, show its phase until it serves queries |
 | `query <db> "SELECT ..."` | Run SQL (`-f file`, or `-f -` for stdin). A table on a terminal, JSON to a file or another program; `-o table\|json\|csv` chooses |
 | `query <db> -saved <name>` | Run a [saved query](../guides/console.md#saved-queries), by its name or ID. One that someone else shared is shown before it runs |
+| `query -read-only <db> "<query>"` | Have the database refuse a statement that would change anything, even if you may. Works with `-f` and `-saved` too, for SQL you did not write |
 | `db queries <db>` | List the saved queries: yours, and those shared with you |
 | `upload [-prune] <db> <dir\|file>...` | Upload Markdown files. `-prune` then deletes the documents the directories no longer hold |
 | `import <db> <archive>` | Import a `.zip` or `.tar.gz` of Markdown |

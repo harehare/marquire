@@ -125,6 +125,27 @@ type tool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	Annotations hints          `json:"annotations"`
+}
+
+// hints let a client treat a tool that only reads differently, such as not asking before each call.
+type hints struct {
+	ReadOnly    bool `json:"readOnlyHint"`
+	Destructive bool `json:"destructiveHint"` // it may change or remove what is there
+	OpenWorld   bool `json:"openWorldHint"`   // never: a tool reaches this service only
+}
+
+func (s *Server) hints(tool string) hints {
+	switch tool {
+	case "create_branch":
+		return hints{}
+	case "put_document", "delete_document":
+		return hints{Destructive: true}
+	case "query_sql":
+		return hints{ReadOnly: !s.opt.Write, Destructive: s.opt.Write}
+	}
+
+	return hints{ReadOnly: true}
 }
 
 func (s *Server) tools() []tool {
@@ -150,12 +171,12 @@ func (s *Server) tools() []tool {
 	}
 
 	ts := []tool{
-		{"list_databases", "List the databases you can use.", map[string]any{"type": "object", "properties": map[string]any{}}},
-		{"list_documents", "List documents (path, title, tags), optionally under a path prefix.", obj(nil, on(map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")}))},
-		{"search", "Search document blocks by word and, where the database has it on, by meaning. Returns matching blocks with their document path and section, best match first. To read around a match, pass both to read_document.", obj([]string{"query"}, on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")}))},
-		{"read_document", "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md"), "section": str("Read only this section and those below it: the section of a search result, e.g. deploy/rollback. Default: the whole document")}))},
-		{"list_branches", "List the branches of a database: copies to try changes on, which expire.", obj(nil, map[string]any{})},
-		{"diff_branch", "Say which documents a branch adds, removes and changes compared with its database. With path, show what changed in that document.", obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id"), "path": str("Show this document's changes, line by line")})},
+		{Name: "list_databases", Description: "List the databases you can use.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+		{Name: "list_documents", Description: "List documents (path, title, tags), optionally under a path prefix.", InputSchema: obj(nil, on(map[string]any{"prefix": str("Only paths starting with this"), "after": str("Return paths after this one (paging)"), "limit": num("Default 100, max 1000")}))},
+		{Name: "search", Description: "Search document blocks by word and, where the database has it on, by meaning. Returns matching blocks with their document path and section, best match first. To read around a match, pass both to read_document.", InputSchema: obj([]string{"query"}, on(map[string]any{"query": str("Words to match"), "limit": num("Default 20")}))},
+		{Name: "read_document", Description: "Read one document by path as Markdown. It is rebuilt from blocks: inline markup such as emphasis and links is lost.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path, e.g. notes/a.md"), "section": str("Read only this section and those below it: the section of a search result, e.g. deploy/rollback. Default: the whole document")}))},
+		{Name: "list_branches", Description: "List the branches of a database: copies to try changes on, which expire.", InputSchema: obj(nil, map[string]any{})},
+		{Name: "diff_branch", Description: "Say which documents a branch adds, removes and changes compared with its database. With path, show what changed in that document.", InputSchema: obj([]string{"branch"}, map[string]any{"branch": str("Branch name or id"), "path": str("Show this document's changes, line by line")})},
 	}
 
 	sql := "Run a SQL statement against the database (tables: documents, blocks; SHOW TABLES lists the others)."
@@ -164,14 +185,18 @@ func (s *Server) tools() []tool {
 	} else {
 		sql += " It can only read: a statement that changes anything is refused."
 	}
-	ts = append(ts, tool{"query_sql", sql, obj([]string{"query"}, on(map[string]any{"query": str("SQL")}))})
+	ts = append(ts, tool{Name: "query_sql", Description: sql, InputSchema: obj([]string{"query"}, on(map[string]any{"query": str("SQL")}))})
 
 	if s.opt.Write {
 		ts = append(ts,
-			tool{"create_branch", "Make a branch of the database: it starts as the database is now, and writes to it do not reach the database. Use it to propose changes for a person to review and merge.", obj([]string{"name"}, map[string]any{"name": str("Name of the new branch, unique in the organization"), "ttl_hours": num("Hours until it is deleted. Default 168, at most 720")})},
-			tool{"put_document", "Create or replace a Markdown document.", obj([]string{"path", "content"}, on(map[string]any{"path": str("Document path ending in .md"), "content": str("Markdown text")}))},
-			tool{"delete_document", "Delete a document by path. This cannot be undone.", obj([]string{"path"}, on(map[string]any{"path": str("Document path")}))},
+			tool{Name: "create_branch", Description: "Make a branch of the database: it starts as the database is now, and writes to it do not reach the database. Use it to propose changes for a person to review and merge.", InputSchema: obj([]string{"name"}, map[string]any{"name": str("Name of the new branch, unique in the organization"), "ttl_hours": num("Hours until it is deleted. Default 168, at most 720")})},
+			tool{Name: "put_document", Description: "Create or replace a Markdown document.", InputSchema: obj([]string{"path", "content"}, on(map[string]any{"path": str("Document path ending in .md"), "content": str("Markdown text")}))},
+			tool{Name: "delete_document", Description: "Delete a document by path. This cannot be undone.", InputSchema: obj([]string{"path"}, on(map[string]any{"path": str("Document path")}))},
 		)
+	}
+
+	for i := range ts {
+		ts[i].Annotations = s.hints(ts[i].Name)
 	}
 
 	return ts
@@ -401,11 +426,12 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (st
 			return "", errors.New("query is required")
 		}
 
-		run := s.c.SQLReadOnly
+		var out json.RawMessage
 		if s.opt.Write {
-			run = s.c.SQL
+			out, err = s.c.SQL(ctx, id, a.Query)
+		} else {
+			out, err = s.c.SQLReadOnly(ctx, id, a.Query)
 		}
-		out, err := run(ctx, id, a.Query)
 
 		return string(out), err
 	}

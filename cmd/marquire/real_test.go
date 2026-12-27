@@ -666,6 +666,18 @@ func TestSavedQueriesRun(t *testing.T) {
 	if out := must(t, queryCmd, "docs", "-saved", "by path", "-p", "b.md", "-o", "csv"); out != "path\nb.md\n" {
 		t.Fatalf("%q", out)
 	}
+
+	if out := must(t, queryCmd, "docs", "-read-only", "-saved", "by path", "-p", "b.md", "-o", "csv"); out != "path\nb.md\n" {
+		t.Fatalf("read-only: %q", out)
+	}
+
+	if _, _, err := run(t, queryCmd, "docs", "-read-only", "DELETE FROM documents"); err == nil {
+		t.Fatal("a read-only query deleted documents")
+	}
+
+	if out := must(t, queryCmd, "docs", "SELECT count(*) AS n FROM documents", "-o", "csv"); out != "n\n2\n" {
+		t.Fatalf("documents left: %q", out)
+	}
 	_, _, err := run(t, queryCmd, "docs", "-saved", "nope")
 	wantErr(t, err, "no saved query", "marquire db queries docs")
 	_, _, err = run(t, queryCmd, "docs", "SELECT 1", "-saved", "by path")

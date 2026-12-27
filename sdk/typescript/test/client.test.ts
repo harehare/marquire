@@ -322,6 +322,19 @@ test("a token that may only write cannot change protection", async () => {
   assert.equal((await writer.updateDatabase(db.id, { name: "guarded2" })).name, "guarded2");
 });
 
+test("SQL can be made to only read", async () => {
+  const sent: (string | null)[] = [];
+  const c = new Marquire({
+    baseUrl: "http://fake.test", token: "t",
+    fetch: async (_url, init) => { sent.push(new Headers(init?.headers).get("X-Marquire-Read-Only")); return new Response("[]"); },
+  });
+  await c.sql("d", "SELECT 1", undefined, { readOnly: true });
+  await c.sqlBatch("d", ["SELECT 1"], { readOnly: true });
+  await c.sql("d", "SELECT 1");
+  await c.sqlBatch("d", ["SELECT 1"]);
+  assert.deepEqual(sent, ["true", "true", null, null]);
+});
+
 test("a statement that may have run is not sent again", async () => {
   let calls = 0;
   const c = new Marquire({

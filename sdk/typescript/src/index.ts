@@ -119,6 +119,13 @@ export interface ImportOptions {
 /** A document to import. */
 export interface DocumentFile { path: string; content: string | Uint8Array }
 
+/** Makes the database refuse a statement that would change anything, whatever the token may do. */
+export interface ReadOnlyOption {
+  readOnly?: boolean;
+}
+
+const readOnlyHeader = (o: ReadOnlyOption): Record<string, string> => (o.readOnly ? { "X-Marquire-Read-Only": "true" } : {});
+
 /** The answer to one statement of `sqlBatch`: what the database answered, and its body (JSON, or a string for text). */
 export interface BatchResult { status: number; body: unknown }
 export interface BatchAnswer {
@@ -768,9 +775,12 @@ export class Marquire {
 
   // ---- data path
 
-  /** Runs SQL and returns the response body as is. A cold start (503) is retried. */
-  sql<T = unknown>(dbId: string, query: string, params?: unknown[]): Promise<T> {
-    return this.data<T>("POST", `/v1/databases/${dbId}/sql`, { query, ...(params ? { params } : {}) });
+  /**
+   * Runs SQL and returns the response body as is. A cold start (503) is retried. With `readOnly` the
+   * database refuses a statement that would change anything, whatever the token may do.
+   */
+  sql<T = unknown>(dbId: string, query: string, params?: unknown[], opts: ReadOnlyOption = {}): Promise<T> {
+    return this.data<T>("POST", `/v1/databases/${dbId}/sql`, { query, ...(params ? { params } : {}) }, readOnlyHeader(opts));
   }
 
   /** The caller's saved queries for a database, and those shared with them. */
@@ -807,10 +817,10 @@ export class Marquire {
 
   /**
    * Runs the saved query with that ID or name, as it is now. A shared one is its author's to change:
-   * read it with {@link findSavedQuery} first if that matters.
+   * run it with `readOnly`, or read it with {@link findSavedQuery} first, if that matters.
    */
-  async runSavedQuery<T = unknown>(dbId: string, idOrName: string, params?: unknown[]): Promise<T> {
-    return this.sql<T>(dbId, (await this.findSavedQuery(dbId, idOrName)).query, params);
+  async runSavedQuery<T = unknown>(dbId: string, idOrName: string, params?: unknown[], opts: ReadOnlyOption = {}): Promise<T> {
+    return this.sql<T>(dbId, (await this.findSavedQuery(dbId, idOrName)).query, params, opts);
   }
 
   /**
@@ -913,9 +923,9 @@ export class Marquire {
    * before a failure stay done. A failed one ends the batch unless `continueOnError` is set. Each
    * statement counts as a query for the monthly allowance.
    */
-  sqlBatch(dbId: string, queries: string[], opts: { continueOnError?: boolean } = {}): Promise<BatchAnswer> {
+  sqlBatch(dbId: string, queries: string[], opts: { continueOnError?: boolean } & ReadOnlyOption = {}): Promise<BatchAnswer> {
     return this.data<BatchAnswer>("POST", `/v1/databases/${dbId}/sql/batch`,
-      { queries, ...(opts.continueOnError ? { continue_on_error: true } : {}) });
+      { queries, ...(opts.continueOnError ? { continue_on_error: true } : {}) }, readOnlyHeader(opts));
   }
 
   async deleteDocument(dbId: string, path: string): Promise<void> {
@@ -923,10 +933,10 @@ export class Marquire {
   }
 
   // A 502 is not sent again: the database stopped answering, and the request may have taken effect.
-  private async data<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async data<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
     for (let i = 0; ; i++) {
       try {
-        return (await this.request<T>(method, path, body)).data;
+        return (await this.request<T>(method, path, body, headers)).data;
       } catch (e) {
         if (!(e instanceof MarquireError) || (e.status !== 503 && e.status !== 429) || i >= 5) throw e;
         await sleep(Math.max(e.retryAfterSeconds ?? 1, 1) * 1000);

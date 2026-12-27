@@ -16,7 +16,7 @@ curl -s -X POST $URL/v1/databases/$DB_ID/sql -H "authorization: Bearer $TOKEN" \
 - `GET /v1/databases/{id}/documents` lists documents by path (`prefix`, `limit`, and `after` with the `next_after` of the page before), and `GET /v1/databases/{id}/documents/content?path=hello.md` reads one as Markdown. The text is rebuilt from blocks, so inline markup such as emphasis and links is not restored.
 - `POST /v1/databases/{id}/search` finds blocks by the words in them, best match first: `{"query": "rollback", "limit": 20}`.
 - `POST /v1/databases/{id}/sql/batch` runs up to 50 statements in one request (see below).
-- `X-Marquire-Read-Only: true` on `/sql`, `/sql/batch` or `/sql/transaction` makes the database refuse any statement that would change something, even if the token could. Use it for SQL you did not write.
+- `X-Marquire-Read-Only: true` on `/sql`, `/sql/batch` or `/sql/transaction` makes the database refuse any statement that would change something, even if the token could. Use it for SQL you did not write. The clients take it as `readOnly` (TypeScript), `read_only` (Python) and `SQLReadOnly` (Go).
 - Long-running work returns `202` with an operation to poll at `GET /v1/operations/{id}`.
 - Creating requests need an `Idempotency-Key`.
 - Errors are `application/problem+json`; `detail` says what went wrong. When the database refuses a statement (bad SQL, an unknown table), `detail` is its message, also given as `error`.

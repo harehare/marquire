@@ -84,6 +84,17 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(out["completed"], 1)
         self.assertEqual(Fake.calls[1][2], {"queries": ["SELECT 1"], "continue_on_error": True})
 
+    def test_sql_can_be_made_to_only_read(self):
+        Fake.script = {
+            ("POST", "/v1/databases/d/sql"): [(200, [], {})],
+            ("POST", "/v1/databases/d/sql/batch"): [(200, {"results": [], "completed": 0}, {})],
+        }
+        for on in (True, False):
+            self.c.sql("d", "SELECT 1", read_only=on)
+            self.c.sql_batch("d", ["SELECT 1"], read_only=on)
+        sent = [{k.lower(): v for k, v in c[3].items()}.get("x-marquire-read-only") for c in Fake.calls]
+        self.assertEqual(sent, ["true", "true", None, None])
+
     def test_merge_and_reset_a_branch_wait_for_the_operation(self):
         Fake.script = {
             ("POST", "/v1/databases/b/merge"): [(202, {"id": "m1", "state": "pending"}, {})],

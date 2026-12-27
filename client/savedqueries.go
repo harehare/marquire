@@ -92,7 +92,7 @@ func (c *Client) FindSavedQuery(ctx context.Context, dbID, idOrName string) (Sav
 }
 
 // RunSavedQuery runs the saved query with that ID or name, as it is now. A shared one is its
-// author's to change: read it with FindSavedQuery first if that matters.
+// author's to change: read it with FindSavedQuery first, or run its text with SQLReadOnly, if that matters.
 func (c *Client) RunSavedQuery(ctx context.Context, dbID, idOrName string, params ...any) (json.RawMessage, error) {
 	q, err := c.FindSavedQuery(ctx, dbID, idOrName)
 	if err != nil {
