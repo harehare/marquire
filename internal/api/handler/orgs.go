@@ -308,6 +308,10 @@ func (s *Server) UpdateMember(ctx context.Context, req gen.UpdateMemberRequestOb
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
+
 	role := store.Role(req.Body.Role)
 	if role == store.RoleOwner && p.Role != store.RoleOwner {
 		return nil, errForbidden("only an owner can make an owner")

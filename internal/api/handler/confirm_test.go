@@ -146,6 +146,45 @@ func TestWhatLetsSomeoneBackInNeedsAConfirmation(t *testing.T) {
 	}
 }
 
+// Each of these would let a script in the page keep a way into the organization, or open one.
+func TestChangingWhoGetsIntoAnOrganizationNeedsAConfirmation(t *testing.T) {
+	e := newEnv(t)
+	u := e.verifiedUser("a@example.com")
+	do := e.console(e.signIn(t, u, "Firefox", "192.0.2.1:4000"))
+	org := "/orgs/" + string(u.OrgID)
+	calls := []struct {
+		method, path string
+		body         any
+		confirmed    int // the answer once confirmed, which shows that the check was all that stood in the way
+	}{
+		{"PATCH", org + "/members/" + u.ID, map[string]string{"role": "owner"}, 200},
+		{"PUT", org + "/sso", map[string]string{"issuer": "https://idp.example.com", "client_id": " ", "client_secret": "s"}, 422},
+		{"PUT", org + "/sso/requirement", map[string]bool{"required": false}, 409},
+		{"DELETE", org + "/sso", nil, 404},
+		{"PUT", org + "/mfa-requirement", map[string]bool{"required": false}, 200},
+		{"PUT", org + "/ip-allowlist", map[string][]string{"cidrs": {}}, 200},
+	}
+	e.advance(11 * time.Minute)
+
+	for _, c := range calls {
+		problem(t, do(c.method, c.path, c.body), 403, "confirmation-required")
+		// Code with a token of its own is not asked.
+		if r := e.do(c.method, c.path, u.Token, c.body); r.Status != c.confirmed {
+			t.Errorf("%s %s with a bearer token: %d %s", c.method, c.path, r.Status, r.Body)
+		}
+	}
+
+	if r := do("POST", "/sessions/confirm", map[string]string{"password": testPassword}); r.Status != 204 {
+		t.Fatalf("confirm: %d %s", r.Status, r.Body)
+	}
+
+	for _, c := range calls {
+		if r := do(c.method, c.path, c.body); r.Status != c.confirmed {
+			t.Errorf("%s %s once confirmed: %d %s", c.method, c.path, r.Status, r.Body)
+		}
+	}
+}
+
 // An organization that requires multi-factor authentication shuts out everything but setting it up.
 func TestSettingUpARequiredFactorCanBeConfirmed(t *testing.T) {
 	e := newEnv(t)

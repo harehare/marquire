@@ -63,7 +63,7 @@ The console reads your data through the same gateway as the API, so its requests
 
 Each tab is signed in on its own, so two tabs can be in different organizations, and a new tab asks you to log in. Closing a tab does not end its session on the service: log out, or end it under **Account → Sessions**. A session lasts 30 days at most, and the browser forgets it when it exits (unless it is set to reopen the last tabs).
 
-The console asks for your password, or an authentication code if you have multi-factor authentication on, before anything that gives lasting access: making or rotating an API token, allowing an application, inviting someone, linking a sign-in provider and setting up multi-factor authentication. It does not ask if you signed in or confirmed in the last 10 minutes.
+The console asks for your password, or an authentication code if you have multi-factor authentication on, before anything that gives lasting access: making or rotating an API token, allowing an application, inviting someone, linking a sign-in provider and setting up multi-factor authentication. It also asks before an administrator changes a member's role, or the organization's single sign-on, multi-factor requirement or allowed addresses. It does not ask if you signed in or confirmed in the last 10 minutes.
 
 ## Settings
 

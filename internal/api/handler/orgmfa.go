@@ -44,6 +44,10 @@ func (s *Server) SetMfaRequirement(ctx context.Context, req gen.SetMfaRequiremen
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
+
 	u, err := s.cfg.Store.GetUser(ctx, p.UserID)
 	if err != nil {
 		return nil, err

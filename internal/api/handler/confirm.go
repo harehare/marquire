@@ -19,8 +19,9 @@ func errSignInAgain() *Error {
 }
 
 // needConfirmed refuses to open a way in that outlives the session (a token, an application, another
-// sign-in or member) to a console whose person has not lately shown that it is them. A script that
-// got into the page can act as them, but must not be able to come back. Only the console is asked: whoever holds a bearer token has it already.
+// sign-in or member), or to change an organization's roles and sign-in rules, to a console whose
+// person has not lately shown that it is them. A script that got into the page can act as them, but
+// must not be able to come back. Only the console is asked: whoever holds a bearer token has it already.
 func (s *Server) needConfirmed(ctx context.Context, p *principal) error {
 	if !browserauth.ByCookie(ctx) || (p.confirmedAt != nil && s.cfg.Now().Sub(*p.confirmedAt) < confirmedFor) {
 		return nil

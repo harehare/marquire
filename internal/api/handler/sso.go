@@ -108,6 +108,10 @@ func (s *Server) SetOrgSso(ctx context.Context, req gen.SetOrgSsoRequestObject) 
 	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
 		return nil, err
 	}
+
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
 	b := req.Body
 	issuer := strings.TrimRight(strings.TrimSpace(b.Issuer), "/")
 	clientID := strings.TrimSpace(b.ClientId)
@@ -191,6 +195,10 @@ func (s *Server) DeleteOrgSso(ctx context.Context, req gen.DeleteOrgSsoRequestOb
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
+
 	err = s.cfg.Store.Tx(ctx, func(tx store.Store) error {
 		if _, err := tx.GetOrgSSO(ctx, p.OrgID); err != nil {
 			return err
@@ -218,6 +226,10 @@ func (s *Server) SetSsoRequirement(ctx context.Context, req gen.SetSsoRequiremen
 	}
 
 	if err := ownOrg(p, ids.OrgID(req.Id)); err != nil {
+		return nil, err
+	}
+
+	if err := s.needConfirmed(ctx, p); err != nil {
 		return nil, err
 	}
 

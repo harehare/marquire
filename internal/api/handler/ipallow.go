@@ -151,6 +151,10 @@ func (s *Server) SetIpAllowlist(ctx context.Context, req gen.SetIpAllowlistReque
 		return nil, err
 	}
 
+	if err := s.needConfirmed(ctx, p); err != nil {
+		return nil, err
+	}
+
 	list := []string{}
 	seen := map[string]bool{}
 	for _, raw := range req.Body.Cidrs {
