@@ -33,13 +33,12 @@ func (c *clock) Add(d time.Duration) {
 }
 
 type env struct {
-	t     *testing.T
-	st    store.Store
-	prov  *provision.Fake
-	clk   *clock
-	org   store.Org
-	log   *slog.Logger
-	cache int
+	t    *testing.T
+	st   store.Store
+	prov *provision.Fake
+	clk  *clock
+	org  store.Org
+	log  *slog.Logger
 }
 
 func newEnv(t *testing.T) *env {

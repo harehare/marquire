@@ -5,7 +5,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"math/rand"
 	"net/http"
@@ -325,8 +324,6 @@ func replicated(in agentapi.Instance) bool {
 }
 
 func (a *Agent) instDir(id string) string { return filepath.Join(a.Dir, id) }
-
-var errForeign = errors.New("instance belongs to another agent")
 
 // ControlWait is how long to wait after the nth failed poll in a row: exponential from
 // ControlBackoff, capped at ControlBackoffMax, with the upper half jittered so agents that lost

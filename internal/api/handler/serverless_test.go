@@ -9,8 +9,6 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
-func intp(n int) *int { return &n }
-
 // A database may say how long it waits before it scales to zero. Under 30 seconds is refused,
 // and keeping one running (0) is a limit of the plan.
 func TestIdleAfterOfADatabase(t *testing.T) {

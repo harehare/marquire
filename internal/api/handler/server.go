@@ -108,14 +108,8 @@ type Server struct {
 	issuer string // of the authorization server; "" when OAuth is off
 }
 
-// New returns the API's http.Handler.
-func New(cfg Config) (http.Handler, error) {
-	h, _, err := NewWithAuth(cfg)
-	return h, err
-}
-
-// NewWithAuth also returns the Authenticator, so other front doors (the gateway) check tokens
-// exactly as the API does.
+// NewWithAuth returns the API's http.Handler and the Authenticator, so other front doors (the
+// gateway) check tokens exactly as the API does.
 func NewWithAuth(cfg Config) (http.Handler, *Authenticator, error) {
 	if cfg.Store == nil || cfg.Mailer == nil || cfg.Hasher == nil {
 		return nil, nil, errors.New("handler: Store, Mailer and Hasher are required")
