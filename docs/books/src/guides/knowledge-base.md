@@ -23,7 +23,7 @@ Every member of the organization can read and write every database in it. To nar
 
 The free plan allows 3 databases and 3 members: see [plan limits](../reference/limits.md).
 
-Keep the Markdown files in git. The database is for searching and querying them: it does not keep the source, and inline markup such as links is lost when a document is read back.
+Keep the Markdown files in git. The database is for searching and querying them: it does not keep the source, so a document read back may be spelled differently. An mq-db of 0.5.1 or older also loses links and emphasis.
 
 ## Your team's assistants
 

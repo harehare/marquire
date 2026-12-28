@@ -191,8 +191,8 @@ paths:
       tags: [data]
       summary: Read one document as Markdown
       description: |
-        The text is rebuilt from the blocks the database keeps, so it is not the file byte for byte: inline
-        markup, such as emphasis and links, is not restored. It counts as one query. A path that no document has
+        The text is rebuilt from the blocks the database keeps, so it is not the file byte for byte. Emphasis
+        and links are kept by an mq-db newer than 0.5.1. It counts as one query. A path that no document has
         is a 404 `document-not-found`. With `version` it is the text as it was sent then.
       parameters:
         - {name: path, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 1000}}

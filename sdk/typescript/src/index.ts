@@ -912,7 +912,7 @@ export class Marquire {
 
   /**
    * A document as Markdown, or undefined if there is none with that path. It is rebuilt from the
-   * blocks the database keeps: inline markup, such as emphasis and links, is not restored.
+   * blocks the database keeps, so not byte for byte; emphasis and links need an mq-db newer than 0.5.1.
    */
   async readDocument(dbId: string, path: string): Promise<string | undefined> {
     try {

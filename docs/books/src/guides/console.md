@@ -26,7 +26,7 @@ Usage comes from a reading the host takes about once a minute while the database
 
 An open document has its own address (`?doc=guides/start.md#documents`), so it can be bookmarked or sent to a colleague. Links to other documents in the database open here, a link to one that is not there has a dashed underline, and **Linked from** lists the documents that link to this one (with an mq-db that has the `links` table). A match in Search opens the document at that place.
 
-The document is put together from the blocks mq-db parsed: headings, lists, tables, code, links and front matter. Bold and italic are not kept, and images show as their description. mq-db does not keep the Markdown source, so keep your own copy of the files.
+The document is put together from the blocks mq-db parsed: headings, lists, tables, code, links and front matter. Images show as their description. Bold, italic and inline code need an mq-db newer than 0.5.1, and apply to documents uploaded with it. mq-db does not keep the Markdown source, so keep your own copy of the files.
 
 With **Settings → Document history** on, **History** on a document lists its earlier versions, shows what each changed and puts one back, and **Deleted documents** below the list brings back what was deleted. [More](knowledge-base.md#earlier-versions)
 

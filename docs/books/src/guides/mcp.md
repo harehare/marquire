@@ -64,7 +64,7 @@ Another client needs the same two things: the URL and the `Authorization` header
 | `list_databases` | The databases the token can use | always |
 | `list_documents` | Paths, titles and tags, optionally under a prefix | always |
 | `search` | Full-text search over the blocks of documents, best match first. Each match says its `section`: the headings above it, such as `deploy/rollback`. Without `database` it searches every database the token can use, five matches from each, and lists those it skipped because they were not running; `include_sleeping` starts and searches them too | always |
-| `read_document` | One document, as Markdown rebuilt from its blocks. Inline markup such as emphasis and links is lost. With `section`, as a search gives it, only that section and those below it | always |
+| `read_document` | One document, as Markdown rebuilt from its blocks. Emphasis and links are kept by an mq-db newer than 0.5.1. With `section`, as a search gives it, only that section and those below it | always |
 | `document_history` | The [versions kept](knowledge-base.md#earlier-versions) of a document, which `read_document` reads with `version`; without `path`, the deleted documents that can be restored | always |
 | `put_document` | Create or replace a Markdown document | `write=true` |
 | `delete_document` | Delete a document | `write=true` |

@@ -20,6 +20,9 @@ export const toBlock = (r: Record<string, unknown>): Block => ({
   pre: Number(r.pre), type: String(r.block_type), content: String(r.content ?? ""), depth: Number(r.depth) || 0, lang: String(r.lang ?? ""), props: object(r.properties),
 });
 
+// The reference links' definitions, by lowercased name.
+export const definitions = (blocks: Block[]) => new Map(blocks.filter((b) => b.type === "definition").map((b) => [b.content.toLowerCase(), String(b.props.url ?? "")]));
+
 export const linksOf = (b: Block) => (Array.isArray(b.props.links) ? b.props.links as Link[] : []);
 
 const INLINE_TAG = /^<\/?(a|abbr|b|br|cite|code|del|em|i|img|ins|kbd|mark|q|s|small|span|strong|sub|sup|u)\b[^<>]*>$/i;

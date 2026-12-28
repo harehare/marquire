@@ -17,7 +17,7 @@ func (c *Client) ReadSection(ctx context.Context, dbID, path, section string) (t
 	}
 
 	// Besides the headings, whatever may hold a line that looks like one, such as a shell comment.
-	raw, err := c.SQL(ctx, dbID, "SELECT block_type, content, depth, pre, post, anchor FROM blocks WHERE document_id = "+strconv.FormatInt(id, 10)+" AND (block_type = 'heading' OR content LIKE '%# %') ORDER BY pre")
+	raw, err := c.SQL(ctx, dbID, "SELECT block_type, coalesce(properties->>'markdown', content) AS content, depth, pre, post, anchor FROM blocks WHERE document_id = "+strconv.FormatInt(id, 10)+" AND (block_type = 'heading' OR content LIKE '%# %') ORDER BY pre")
 	if err != nil {
 		return "", false, err
 	}

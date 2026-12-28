@@ -418,7 +418,7 @@ class Marquire:
 
     def read_document(self, db_id: str, path: str) -> Optional[str]:
         """A document as Markdown, or None if there is none with that path. It is rebuilt from the blocks the
-        database keeps: inline markup, such as emphasis and links, is not restored."""
+        database keeps, so not byte for byte; emphasis and links need an mq-db newer than 0.5.1."""
         try:
             return self._data("GET", f"/v1/databases/{db_id}/documents/content?path={urllib.parse.quote(path, safe='')}")["content"]
         except MarquireError as e:

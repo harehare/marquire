@@ -287,9 +287,9 @@ func (c *Client) Search(ctx context.Context, dbID, query string, limit int) ([]S
 	return out.Items, err
 }
 
-// ReadDocument returns a document as Markdown, rebuilt by mq-db from its blocks: inline markup
-// such as emphasis and links is not stored, so it is not restored. found is false if the path
-// does not exist.
+// ReadDocument returns a document as Markdown, rebuilt by mq-db from its blocks, so not byte for
+// byte; emphasis and links are kept by an mq-db newer than 0.5.1. found is false if the path does
+// not exist.
 func (c *Client) ReadDocument(ctx context.Context, dbID, path string) (text string, found bool, err error) {
 	id, found, err := c.documentID(ctx, dbID, path)
 	if err != nil || !found {

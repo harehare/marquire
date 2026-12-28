@@ -13,7 +13,7 @@ curl -s -X POST $URL/v1/databases/$DB_ID/sql -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' -d '{"query":"SELECT path FROM documents"}'
 ```
 
-- `GET /v1/databases/{id}/documents` lists documents by path (`prefix`, `limit`, and `after` with the `next_after` of the page before), and `GET /v1/databases/{id}/documents/content?path=hello.md` reads one as Markdown. The text is rebuilt from blocks, so inline markup such as emphasis and links is not restored.
+- `GET /v1/databases/{id}/documents` lists documents by path (`prefix`, `limit`, and `after` with the `next_after` of the page before), and `GET /v1/databases/{id}/documents/content?path=hello.md` reads one as Markdown. The text is rebuilt from blocks, so it is not the file byte for byte. Emphasis and links are kept by an mq-db newer than 0.5.1.
 - `POST /v1/databases/{id}/search` finds blocks by the words in them, best match first: `{"query": "rollback", "limit": 20}`.
 - `POST /v1/search` does that in every database the token can use, five matches from each. Branches are left out, and databases that are not running are named in `skipped`, unless you send `"wake": true`; `database_ids` picks some. Each database searched counts as a query.
 - `POST /v1/databases/{id}/sql/batch` runs up to 50 statements in one request (see below).
