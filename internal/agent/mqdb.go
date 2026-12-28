@@ -32,14 +32,15 @@ var (
 func (mqdb) name() string      { return "mq-db" }
 func (mqdb) storeFile() string { return "store.mq-db" }
 
-// create indexes an empty directory, and turns on the write-ahead log.
+// create indexes an empty directory, and turns on the write-ahead log. The tokenizer is fixed
+// here: with no files to detect Japanese or Chinese in, mq-db would split on spaces only.
 func (m mqdb) create(ctx context.Context, store string) error {
 	dir := filepath.Dir(store)
 	if err := os.MkdirAll(filepath.Join(dir, "empty"), 0o700); err != nil {
 		return err
 	}
 
-	if out, err := m.run(ctx, sandbox.Paths{}, dir, "index", "-o", store, "empty"); err != nil {
+	if out, err := m.run(ctx, sandbox.Paths{}, dir, "index", "--tokenizer", "bigram", "-o", store, "empty"); err != nil {
 		_ = os.Remove(store)
 		return fmt.Errorf("%w: %s", err, out)
 	}

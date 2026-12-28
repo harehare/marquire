@@ -55,6 +55,8 @@ In the console, open the database and use the **Search** tab. From a terminal:
 marquire search myproject rollback
 ```
 
+Japanese and Chinese are indexed in pairs of characters, so words apart in a sentence are found. A database made by an earlier Marquire does not do this, and keeps its index as it was made: create a new database and upload the files to it.
+
 Search is by words unless you turn on search by meaning, which finds "sign in fails" for "cannot log in":
 
 ```sh
