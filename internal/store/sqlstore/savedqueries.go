@@ -51,9 +51,24 @@ func (s *Store) ListSavedQueries(ctx context.Context, dbID ids.DatabaseID, userI
 }
 
 func (s *Store) UpdateSavedQuery(ctx context.Context, q store.SavedQuery) error {
+	if !q.Shared {
+		if err := s.dropCheck(ctx, q.ID); err != nil {
+			return err
+		}
+	}
+
 	return s.one(ctx, `UPDATE saved_queries SET name = ?, query = ?, shared = ?, updated_at = ? WHERE id = ?`, q.Name, q.Query, flag(q.Shared), micros(q.UpdatedAt), q.ID)
 }
 
 func (s *Store) DeleteSavedQuery(ctx context.Context, id string) error {
+	if err := s.dropCheck(ctx, id); err != nil {
+		return err
+	}
+
 	return s.one(ctx, `DELETE FROM saved_queries WHERE id = ?`, id)
+}
+
+func (s *Store) dropCheck(ctx context.Context, id string) error {
+	_, err := s.exec(ctx, `DELETE FROM checks WHERE check_id = ?`, id)
+	return err
 }

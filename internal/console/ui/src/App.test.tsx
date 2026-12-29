@@ -808,6 +808,32 @@ describe("console", () => {
     await waitFor(() => expect(calls).toContain("PUT /v1/orgs/o1/member-access"));
   });
 
+  it("sets up checks, runs them and leads to what they found", async () => {
+    sessionStorage.setItem("marquire.session", "s3");
+    const check = { id: "broken-links", name: "Broken links", every: "day", state: "found", found: 120, run_time: "2026-01-02T00:00:00Z", rows: [{ url: "gone.md", path: "a.md" }] };
+    const calls = mockApi({
+      "GET /v1/databases/d1": dbs.items[0], "GET /v1/databases/d1/checks": { items: [check] }, "POST /v1/databases/d1/checks/run": { items: [check] },
+      "GET /v1/databases/d1/queries": { items: [{ id: "q1", name: "No rollback", query: "SELECT 1", visibility: "organization", mine: true }, { id: "q2", name: "Mine", query: "SELECT 1", visibility: "private", mine: true }] },
+      "PUT /v1/databases/d1/checks/q1": {}, "PUT /v1/databases/d1/checks/no-tags": {}, "DELETE /v1/databases/d1/checks/broken-links": {},
+      "POST /v1/databases/d1/sql": [],
+    });
+    mount("/databases/d1#checks");
+    expect(await screen.findByText("120 found")).toBeInTheDocument();
+    expect(screen.getByText("The first 1 of 120.")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "when to run: Documents without tags" }), "Every week");
+    await waitFor(() => expect(calls).toContain("PUT /v1/databases/d1/checks/no-tags"));
+    const add = await screen.findByRole("combobox", { name: "add a saved query as a check" });
+    expect(within(add).queryByRole("option", { name: "Mine" })).toBeNull();
+    await userEvent.selectOptions(add, "No rollback");
+    await waitFor(() => expect(calls).toContain("PUT /v1/databases/d1/checks/q1"));
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(calls).toContain("POST /v1/databases/d1/checks/run"));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "when to run: Broken links" }), "Off");
+    await waitFor(() => expect(calls).toContain("DELETE /v1/databases/d1/checks/broken-links"));
+    await userEvent.click(screen.getByRole("button", { name: "a.md" }));
+    expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("offers one who may only read nothing that writes", async () => {
     sessionStorage.setItem("marquire.session", "s3");
     const d = { ...dbs.items[0], access: "read" };

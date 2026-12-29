@@ -77,6 +77,8 @@ const (
 	AuditSavedQueryUpdate           AuditAction = "saved_query.update"
 	AuditSavedQueryUnshare          AuditAction = "saved_query.unshare"
 	AuditSavedQueryDelete           AuditAction = "saved_query.delete"
+	AuditCheckSet                   AuditAction = "check.set"
+	AuditCheckDelete                AuditAction = "check.delete"
 	AuditReviewRequest              AuditAction = "review.request"
 	AuditReviewApprove              AuditAction = "review.approve"
 	AuditReviewClose                AuditAction = "review.close"

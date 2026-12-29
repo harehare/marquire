@@ -582,6 +582,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 // authenticate identifies the sender, from memory if the store cannot be read. A nil caller with
 // no refusal means the credential was rejected and the response is already written.
 func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller *Caller, stale bool, no *refusal) {
+	if inside, ok := r.Context().Value(insideKey{}).(*Caller); ok {
+		return inside, false, nil
+	}
+
 	authz := r.Header.Get("Authorization")
 	c, out := g.Auth.Authenticate(w, r)
 

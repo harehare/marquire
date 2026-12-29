@@ -70,6 +70,10 @@ test("signup, create, find, tokens, delete", async () => {
   assert.deepEqual((await c.getIpAllowlist(orgId)).cidrs, []);
   assert.deepEqual((await c.listDatabaseAccess(db.id)).map((a) => [a.role, a.access, a.own]), [["owner", "write", false]]);
   await c.setMemberAccess(orgId, "read");
+  assert.equal((await c.setCheck(db.id, "no-tags", "manual")).state, "never_run");
+  assert.deepEqual((await c.listChecks(db.id)).map((x) => [x.id, x.every]), [["no-tags", "manual"]]);
+  await c.deleteCheck(db.id, "no-tags");
+  assert.deepEqual(await c.runChecks(db.id), []);
   // The body is understood; making a trust takes a service with a public address, which this one lacks.
   await assert.rejects(c.createCiTrust({ repository: "you/docs", scopes: ["db:read"], database_ids: [db.id] }),
     (e: unknown) => e instanceof MarquireError && e.status === 409);

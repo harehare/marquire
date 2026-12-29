@@ -85,6 +85,12 @@ export interface InsightOptions {
 export interface SearchReport { enabled: boolean; from: string; to: string; retention_days: number; items: { query: string; searches: number; empty: number }[] }
 /** Who sees a saved query: its author alone, or everyone in the organization who can read the database. */
 export type Visibility = "private" | "organization";
+export type CheckEvery = "day" | "week" | "manual";
+/** `id`: broken-links, unlinked, no-heading, no-tags, or the ID of a saved query. `rows` are the first of what was found. */
+export interface Check {
+  id: string; name: string; every: CheckEvery; state: "never_run" | "passed" | "found" | "failed";
+  found: number; rows: Record<string, unknown>[]; detail?: string; run_time?: string; next_run_time?: string;
+}
 export interface SavedQuery {
   id: string; name: string; query: string; visibility: Visibility;
   /** Whether the caller is the author. `author` is an address, absent once they have left. */
@@ -822,6 +828,25 @@ export class Marquire {
    */
   sql<T = unknown>(dbId: string, query: string, params?: unknown[], opts: ReadOnlyOption = {}): Promise<T> {
     return this.data<T>("POST", `/v1/databases/${dbId}/sql`, { query, ...(params ? { params } : {}) }, readOnlyHeader(opts));
+  }
+
+  /** The checks of a database (queries whose answer should be empty) and what each found last. */
+  async listChecks(dbId: string): Promise<Check[]> {
+    return (await this.request<{ items: Check[] }>("GET", `/v1/databases/${dbId}/checks`)).data.items;
+  }
+
+  /** Runs them now. On a branch it answers for the branch, and keeps nothing. */
+  async runChecks(dbId: string): Promise<Check[]> {
+    return (await this.request<{ items: Check[] }>("POST", `/v1/databases/${dbId}/checks/run`)).data.items;
+  }
+
+  /** Adds a check, or changes how often it runs. A saved query has to be shared with the organization. */
+  async setCheck(dbId: string, checkId: string, every: CheckEvery = "day"): Promise<Check> {
+    return (await this.request<Check>("PUT", `/v1/databases/${dbId}/checks/${checkId}`, { every })).data;
+  }
+
+  async deleteCheck(dbId: string, checkId: string): Promise<void> {
+    await this.request("DELETE", `/v1/databases/${dbId}/checks/${checkId}`);
   }
 
   /** The caller's saved queries for a database, and those shared with them. */

@@ -1,10 +1,12 @@
 package jobs_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/harehare/marquire/internal/checks"
 	"github.com/harehare/marquire/internal/ids"
 	"github.com/harehare/marquire/internal/jobs"
 	"github.com/harehare/marquire/internal/mail"
@@ -64,6 +66,65 @@ func TestAFailingBackupIsMailedOnceAndOnceWhenItWorksAgain(t *testing.T) {
 	must(t, s.RunOnce(ctx))
 	e.drain(w)
 	wantMail(t, mailed(), "docs is backed up again")
+}
+
+func TestWhatAChecksFindsIsMailedOnceForEach(t *testing.T) {
+	e := newEnv(t)
+	d := e.activeDB("docs")
+	mailed := e.alerts()
+	answer, away := map[string]string{}, false
+	r := &checks.Runner{Store: e.st, Log: e.log, Now: e.clk.Now, Read: func(_ context.Context, _ ids.OrgID, _ ids.DatabaseID, sql string) ([]byte, error) {
+		if away {
+			return nil, &checks.Unavailable{Status: 503}
+		}
+
+		for word, a := range answer {
+			if strings.Contains(sql, word) {
+				return []byte(a), nil
+			}
+		}
+
+		return []byte("[]"), nil
+	}}
+
+	for _, id := range []string{checks.NoTags, checks.NoHeading} {
+		must(t, e.st.PutCheck(ctx, store.Check{OrgID: e.org.ID, DatabaseID: d.ID, ID: id, Every: store.CheckDaily, NextRunAt: e.clk.Now(), CreatedAt: e.clk.Now()}))
+	}
+	day := func(want string) {
+		t.Helper()
+		must(t, r.RunDue(ctx))
+		wantMail(t, mailed(), want)
+		e.clk.Add(24 * time.Hour)
+	}
+	const began, over = "A check of docs found something", "A check of docs finds nothing any more"
+
+	day("")
+
+	answer["tags"] = `[{"path":"a.md"}]`
+
+	day(began)
+	day("")
+
+	answer["heading"] = `[{"path":"a.md"}]` // another one is news
+
+	day(began)
+	delete(answer, "tags")
+
+	// A database that is away changes nothing, and is asked again within the hour.
+	away = true
+	must(t, r.RunDue(ctx))
+	wantMail(t, mailed(), "")
+	away = false
+	e.clk.Add(time.Hour)
+	day(over)
+
+	// Removed, it is no problem any more, and nobody needs to hear of it.
+	must(t, e.st.DeleteCheck(ctx, d.ID, checks.NoHeading))
+	wantMail(t, mailed(), "")
+
+	if open, err := e.st.ListAlerts(ctx, e.org.ID); err != nil || len(open) != 0 {
+		t.Fatalf("%+v %v", open, err)
+	}
 }
 
 func TestASkippedBackupIsMailed(t *testing.T) {

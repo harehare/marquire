@@ -12,6 +12,7 @@
 - **Review before merging**: a database can require that another member approves a branch before it is merged, and take no direct write ([guide](../guides/branches.md#review-before-merging))
 - **Merge and reset a branch**: publish a branch's documents on the database it was made from, by document path (a conflict merges nothing and names the paths), undo that merge, and take the branch back to the source: `marquire db merge`, `db revert`, `db reset`, the API, the SDKs and the console ([guide](../guides/branches.md#merge-a-branch-and-reset-it))
 - **Protected databases**: refuse every direct write and deletion, so a database only changes by merging a branch that was looked at first ([guide](../guides/branches.md#protect-a-database))
+- **Checks**: broken links, documents nothing links to, missing headings and tags, or whatever a saved query looks for, run every day or week, with a mail when something is found ([guide](../guides/checks.md))
 - **Query insights**: what each database was asked, grouped by the shape of the statement (values removed): runs, errors, total and slowest time, in the console, `marquire db insights`, the API and the SDKs; also exported to OpenTelemetry ([guide](../guides/insights.md))
 - **Search by meaning**: optional, per database, with an embeddings API you choose, such as a local Ollama ([guide](../guides/knowledge-base.md#search))
 - **Search log**: see what people and assistants search for and what finds nothing, for the databases where you turn it on ([guide](../guides/insights.md#what-people-search-for))

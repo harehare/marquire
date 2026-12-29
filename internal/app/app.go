@@ -3,6 +3,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -32,6 +33,7 @@ import (
 	"github.com/harehare/marquire/internal/backupstore"
 	"github.com/harehare/marquire/internal/browserauth"
 	"github.com/harehare/marquire/internal/cgroup"
+	"github.com/harehare/marquire/internal/checks"
 	"github.com/harehare/marquire/internal/console"
 	"github.com/harehare/marquire/internal/embed"
 	"github.com/harehare/marquire/internal/gateway"
@@ -96,6 +98,8 @@ type Settings struct {
 	// ArchiveEvery is how often the in-process agent copies each database's write-ahead log into
 	// its backups (MARQUIRE_ARCHIVE_EVERY, default 1m).
 	ArchiveEvery time.Duration
+	// ChecksEvery is how often due checks are looked for; 0 is every 30 seconds.
+	ChecksEvery time.Duration
 	// AutoUpgrade moves databases to DefaultMqdbVersion when it is newer than theirs
 	// (MARQUIRE_AUTO_UPGRADE=1): at once for those scaled to zero, in the organization's
 	// maintenance window for those running. See jobs.Scheduler.Upgrade.
@@ -317,6 +321,7 @@ type App struct {
 	webhooks   *webhook.Worker
 	alerter    *jobs.UsageAlerter
 	alerts     *jobs.Alerts
+	checks     *checks.Runner
 	exportDir  string
 	gateway    *gateway.Gateway
 	settings   Settings
@@ -416,6 +421,10 @@ func (a *App) RunJobs(ctx context.Context) {
 	if a.alerter != nil {
 		start("usage alerts", func(ctx context.Context) { a.alerter.Run(ctx, 10*time.Minute) })
 		start("alerts", func(ctx context.Context) { a.alerts.Run(ctx, time.Minute) })
+	}
+
+	if a.checks != nil {
+		start("checks", func(ctx context.Context) { a.checks.Loop(ctx, cmp.Or(a.settings.ChecksEvery, 30*time.Second)) })
 	}
 
 	if a.webhooks != nil {
@@ -739,7 +748,9 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 
+	checker := &checks.Runner{Store: st, Log: log.With("component", "checks"), Now: time.Now}
 	h, auth_, err := handler.NewWithAuth(handler.Config{
+		Checks:         checker,
 		DeleteGrace:    grace,
 		TrustedProxies: proxies,
 		Store:          st, Mailer: mailer, Hasher: auth.NewHasher(pepper, previous...), Sealer: sealer,
@@ -771,6 +782,8 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 	gw := &gateway.Gateway{Store: st, Auth: gatewayAuth{auth_}, Unseal: sealer.Open, Log: log.With("component", "gateway"), IdleAfter: s.IdleAfter, Tel: tel, MinFreeDisk: minFree, NoHousekeeping: s.Role == RoleGateway}
+	checker.Read = gw.Read
+
 	if s.EmbedURL != "" {
 		if gw.Embed, err = s.embedder(); err != nil {
 			st.Close()
@@ -857,6 +870,7 @@ func Open(ctx context.Context, s Settings, log *slog.Logger) (*App, error) {
 		if s.AutoUpgrade {
 			a.scheduler.UpgradeTo = s.DefaultMqdbVersion
 		}
+		a.checks = checker
 		a.alerter = &jobs.UsageAlerter{Store: st, Mailer: mailer, Log: log.With("component", "usage-alerts"), Now: time.Now}
 		a.alerts = &jobs.Alerts{Store: st, Mailer: mailer, Log: log.With("component", "alerts"), Now: time.Now}
 	}

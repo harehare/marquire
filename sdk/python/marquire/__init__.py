@@ -363,6 +363,22 @@ class Marquire:
         """Deletes a saved query: the caller's own or, for an administrator, a shared one."""
         self._request("DELETE", f"/v1/databases/{db_id}/queries/{query_id}")
 
+    def list_checks(self, db_id: str) -> list[dict]:
+        """The checks of a database (queries whose answer should be empty) and what each found last."""
+        return self._request("GET", f"/v1/databases/{db_id}/checks")[0]["items"]
+
+    def run_checks(self, db_id: str) -> list[dict]:
+        """Runs them now. On a branch it answers for the branch, and keeps nothing."""
+        return self._request("POST", f"/v1/databases/{db_id}/checks/run")[0]["items"]
+
+    def set_check(self, db_id: str, check_id: str, every: str = "day") -> dict:
+        """Adds a check (broken-links, unlinked, no-heading, no-tags, or the ID of a shared saved query),
+        or changes how often it runs: day, week or manual."""
+        return self._request("PUT", f"/v1/databases/{db_id}/checks/{check_id}", {"every": every})[0]
+
+    def delete_check(self, db_id: str, check_id: str) -> None:
+        self._request("DELETE", f"/v1/databases/{db_id}/checks/{check_id}")
+
     def find_saved_query(self, db_id: str, id_or_name: str) -> dict:
         """The saved query with that ID or name. The caller's own goes before a shared one; several
         shared by one name are an error."""

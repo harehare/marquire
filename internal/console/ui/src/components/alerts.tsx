@@ -15,9 +15,9 @@ export function AlertNotices({ database }: { database?: string }) {
   return (
     <>
       {q.data?.filter((a) => a.database_id && (!database || a.database_id === database)).map((a) => (
-        <Note key={a.kind + a.database_id} kind="error">
+        <Note key={a.kind + a.database_id + a.detail} kind="error">
           <strong>{a.title}.</strong> {a.detail} <span className="muted">Since {fmt(a.open_time)}.</span>
-          {!database && <> <Link to={databasePath(me.org.id, a.database_id!) + (a.kind.startsWith("backup.") ? "#backups" : "")}>Open</Link></>}
+          {!database && <> <Link to={databasePath(me.org.id, a.database_id!) + (a.kind.startsWith("backup.") ? "#backups" : a.kind === "check.found" ? "#checks" : "")}>Open</Link></>}
         </Note>
       ))}
     </>

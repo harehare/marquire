@@ -16,6 +16,7 @@ import { BranchesPanel } from "./branches-panel";
 import { DATABASE_TABS } from "./tabs";
 import { SettingsPanel } from "./settings-panel";
 import { BackupsPanel } from "./backups-panel";
+import { ChecksPanel } from "./checks-panel";
 import { ConnectPanel } from "./connect-panel";
 import { DocumentsPanel } from "./documents-panel";
 import { FirstSteps } from "./first-steps";
@@ -95,6 +96,7 @@ function DatabaseView({ id }: { id: string }) {
             {k === "search" && <SearchPanel d={d} />}
             {k === "branches" && <BranchesPanel d={d} />}
             {k === "settings" && <SettingsPanel d={d} />}
+            {k === "checks" && <ChecksPanel d={d} active={tab === k} />}
             {k === "insights" && <InsightsPanel d={d} active={tab === k} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
             {k === "insights" && <SearchLog d={d} active={tab === k} save={(on) => patchDatabase(d.id, { config: { search_log: on } })} />}
             {k === "documents" && <DocumentsPanel d={d} active={tab === k} filter={filter} onFilter={setFilter} />}

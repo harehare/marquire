@@ -101,8 +101,9 @@ An organization's owners and admins are mailed once when one of these begins, an
 - a backup failed, or a scheduled one was skipped because the database has as many as the plan allows
 - a database cannot start
 - storage passed 80% (only when it begins) or reached the limit
+- a [check](../guides/checks.md) found something
 
-They are also mailed when the month's queries reach 80% and 100%, and when a compaction or a detach ends. Each person chooses under **Account → Email notifications** whether to get mail about usage, backups and databases. The console shows the problems of databases at the top of the page until they are over.
+They are also mailed when the month's queries reach 80% and 100%, and when a compaction or a detach ends. Each person chooses under **Account → Email notifications** whether to get mail about usage, backups, databases and documents (the checks). The console shows the problems of databases at the top of the page until they are over.
 
 ## Single sign-on for an organization
 

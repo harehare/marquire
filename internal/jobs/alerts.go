@@ -125,6 +125,16 @@ func (a *Alerts) review(ctx context.Context, x store.Alert) error {
 		return err
 	}
 
+	if id, ok := x.Kind.Check(); ok {
+		if _, err := a.Store.GetCheck(ctx, x.DatabaseID, id); errors.Is(err, store.ErrNotFound) {
+			return drop()
+		} else if err != nil {
+			return err
+		}
+
+		return nil
+	}
+
 	if x.Kind == store.AlertDatabaseDown {
 		in, err := a.Store.GetInstance(ctx, x.DatabaseID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -172,6 +182,9 @@ func (a *Alerts) tell(ctx context.Context, x store.Alert) error {
 
 	if x.ResolvedAt != nil {
 		subject, body = t.Resolved, t.After+"\n"
+		if _, ok := x.Kind.Check(); ok { // which one
+			body += "\n" + x.Detail + "\n"
+		}
 	} else {
 		if x.Detail != "" {
 			body += x.Detail + "\n\n"

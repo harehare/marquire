@@ -1423,6 +1423,54 @@ paths:
       responses:
         '204': {description: Deleted}
         default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/checks:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listChecks
+      tags: [databases]
+      summary: The checks of a database, and what each found last
+      description: |
+        Needs `db:read`. A check is a query whose answer should be empty: links to documents that are not there, or
+        whatever a saved query looks for. A branch has the checks of the database it was made from, without results.
+        This reads what the service kept, and does not wake the database.
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/CheckList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/checks/run:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: runChecks
+      tags: [databases]
+      summary: Run every check of a database now, and answer with what they find
+      description: |
+        Needs `db:write`. Starts the database if it is not running. Each check counts as one to three queries. On a
+        branch it answers for the branch and keeps nothing, so changes can be checked before they are merged.
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/CheckList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/checks/{check_id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {name: check_id, in: path, required: true, schema: {type: string, maxLength: 36}}]
+    put:
+      operationId: putCheck
+      tags: [databases]
+      summary: Add a check to a database, or change how often it runs
+      description: |
+        Needs `db:write`. `check_id` is `broken-links`, `unlinked`, `no-heading` or `no-tags`, or the ID of a saved
+        query that is shared with the organization, as everyone who can read the database sees what it finds. One that
+        runs by itself runs for the first time within a minute. When it finds something, and when it no longer does,
+        owners and admins are mailed and webhooks get `alert.opened` and `alert.resolved`. At most 20 in a database.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CheckPut'}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Check'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteCheck
+      tags: [databases]
+      summary: Remove a check and its result
+      description: Needs `db:write`. The saved query stays.
+      responses:
+        '204': {description: Removed}
+        default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/metrics:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -2629,9 +2677,10 @@ components:
         usage: {type: boolean, description: 'Queries or storage near or at the limit of the plan'}
         backups: {type: boolean, description: 'A backup that failed or was skipped, and the next good one'}
         databases: {type: boolean, description: 'A database that cannot start, and the end of a compaction or a detach'}
+        documents: {type: boolean, description: 'A check that finds something, or nothing any more. Left as it is when absent in a request'}
     AlertKind:
       type: string
-      enum: [backup.failed, backup.skipped, database.down, storage.near, storage.full]
+      enum: [backup.failed, backup.skipped, database.down, storage.near, storage.full, check.found]
     Alert:
       type: object
       required: [kind, title, detail, open_time]
@@ -2646,6 +2695,33 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Alert'}}
+    CheckEvery:
+      type: string
+      enum: [day, week, manual]
+      description: 'How often it runs by itself; `manual` is never'
+    Check:
+      type: object
+      required: [id, name, every, state, found, rows]
+      properties:
+        id: {type: string, description: '`broken-links`, `unlinked`, `no-heading`, `no-tags`, or the ID of a saved query'}
+        name: {type: string}
+        every: {$ref: '#/components/schemas/CheckEvery'}
+        state: {type: string, enum: [never_run, passed, found, failed], description: '`failed`: the database refused the query'}
+        found: {type: integer, description: 'How many rows the check found'}
+        rows: {type: array, items: {type: object, additionalProperties: true}, description: 'The first of them, at most 100, with long texts cut'}
+        detail: {type: string, description: 'Why it failed'}
+        run_time: {type: string, format: date-time, description: 'When this was found'}
+        next_run_time: {type: string, format: date-time, description: 'Absent for one that does not run by itself'}
+    CheckList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Check'}}
+    CheckPut:
+      type: object
+      required: [every]
+      properties:
+        every: {$ref: '#/components/schemas/CheckEvery'}
     SavedQueryList:
       type: object
       required: [items]

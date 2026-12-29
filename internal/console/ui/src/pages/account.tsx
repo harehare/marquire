@@ -47,6 +47,7 @@ const TOPICS: [keyof Notifications, string, string][] = [
   ["usage", "Usage", "Queries or storage near or at the limit of the plan"],
   ["backups", "Backups", "A backup that failed or was skipped, and when backups work again"],
   ["databases", "Databases", "A database that cannot start or runs again, and the end of a compaction or a detach"],
+  ["documents", "Documents", "A check that finds something, and when it finds nothing any more"],
 ];
 
 function NotificationsCard() {
@@ -62,7 +63,7 @@ function NotificationsCard() {
       <p className="muted">Sent to you for the organizations you own or administer. Mail about your account, such as a new sign-in, is always sent.</p>
       {TOPICS.map(([k, label, what]) => (
         <label className="check gap-top" key={k}>
-          <input type="checkbox" checked={now[k]} onChange={(e) => void run(() => api("PUT", "/me/notifications", { ...now, [k]: e.target.checked }), e.target.checked ? `You get mail about ${label.toLowerCase()}.` : `No more mail about ${label.toLowerCase()}.`)} />
+          <input type="checkbox" checked={now[k] !== false} onChange={(e) => void run(() => api("PUT", "/me/notifications", { ...now, [k]: e.target.checked }), e.target.checked ? `You get mail about ${label.toLowerCase()}.` : `No more mail about ${label.toLowerCase()}.`)} />
           <span>{label}<span className="muted"> · {what}</span></span>
         </label>
       ))}

@@ -25,6 +25,7 @@ The key is the webhook's secret (`whsec_...`), shown once. Reject old timestamps
 | `backup.failed` | The last backup of a database failed. Over with the next good one |
 | `backup.skipped` | A scheduled backup was due, and the database has as many as the plan allows |
 | `database.down` | A database cannot start |
+| `check.found` | A [check](checks.md) found something, or could not run. `check` says which: each opens and ends on its own |
 | `storage.near`, `storage.full` | The organization's storage is over 80%, or at the limit. The end of `storage.near` is not sent |
 
 `GET /v1/alerts` lists the problems open now. Owners and admins are [mailed](../reference/operating.md#mail-about-problems) about the same.

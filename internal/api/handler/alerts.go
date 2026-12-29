@@ -29,7 +29,7 @@ func (s *Server) ListAlerts(ctx context.Context, _ gen.ListAlertsRequestObject) 
 		if a.DatabaseID == "" && p.dbs != nil || a.DatabaseID != "" && !p.mayUse(a.DatabaseID) || full && a.Kind == store.AlertStorageNear {
 			continue
 		}
-		x := gen.Alert{Kind: gen.AlertKind(a.Kind), OpenTime: a.OpenedAt}
+		x := gen.Alert{Kind: gen.AlertKind(a.Kind.Public()), OpenTime: a.OpenedAt}
 		var name string
 
 		if a.DatabaseID == "" {
@@ -68,8 +68,9 @@ func (s *Server) GetNotifications(ctx context.Context, _ gen.GetNotificationsReq
 		return nil, err
 	}
 	on := func(t store.Topic) bool { return !slices.Contains(muted, t) }
+	documents := on(store.TopicDocuments)
 
-	return gen.GetNotifications200JSONResponse{Usage: on(store.TopicUsage), Backups: on(store.TopicBackups), Databases: on(store.TopicDatabases)}, nil
+	return gen.GetNotifications200JSONResponse{Usage: on(store.TopicUsage), Backups: on(store.TopicBackups), Databases: on(store.TopicDatabases), Documents: &documents}, nil
 }
 
 func (s *Server) SetNotifications(ctx context.Context, req gen.SetNotificationsRequestObject) (gen.SetNotificationsResponseObject, error) {
@@ -87,6 +88,20 @@ func (s *Server) SetNotifications(ctx context.Context, req gen.SetNotificationsR
 		if !on {
 			muted = append(muted, t)
 		}
+	}
+
+	// Left out by who does not know of it: it stays as it is.
+	if req.Body.Documents == nil {
+		was, err := s.cfg.Store.ListMutedTopics(ctx, p.UserID)
+		if err != nil {
+			return nil, err
+		}
+		on := !slices.Contains(was, store.TopicDocuments)
+		req.Body.Documents = &on
+	}
+
+	if !*req.Body.Documents {
+		muted = append(muted, store.TopicDocuments)
 	}
 
 	if err := s.cfg.Store.Tx(ctx, func(tx store.Store) error { return tx.SetMutedTopics(ctx, p.UserID, muted) }); err != nil {

@@ -13,7 +13,11 @@ import (
 )
 
 func event(a store.Alert) map[string]any {
-	ev := map[string]any{"kind": a.Kind, "detail": a.Detail}
+	ev := map[string]any{"kind": a.Kind.Public(), "detail": a.Detail}
+	if id, ok := a.Kind.Check(); ok {
+		ev["check"] = id
+	}
+
 	if a.DatabaseID != "" {
 		ev["database_id"] = a.DatabaseID
 	}
@@ -52,6 +56,11 @@ type Text struct {
 
 // Describe words a problem; name is the database's, or the organization's.
 func Describe(kind store.AlertKind, name string) Text {
+	if _, ok := kind.Check(); ok {
+		return Text{store.TopicDocuments, fmt.Sprintf("A check of %s found something", name), "The database's Checks tab in the console lists it, and marquire db checks does.",
+			fmt.Sprintf("A check of %s finds nothing any more", name), "It is clean again."}
+	}
+
 	switch kind {
 	case store.AlertBackupFailed:
 		return Text{store.TopicBackups, fmt.Sprintf("The last backup of %s failed", name), "A backup on a schedule is tried again when the next one is due. You can also take one now.",

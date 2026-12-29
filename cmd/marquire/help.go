@@ -82,6 +82,8 @@ func commandGroups() []commandGroup {
 				{name: "unprotect", args: "<db>", about: "allow them again"},
 				{name: "require-review", args: "<db>", about: "merge only what was approved", flags: dbFlags("require-review")},
 				{name: "no-require-review", args: "<db>", about: "merge without approval"},
+				{name: "checks", args: "<db> [-run] | <db> add|rm <check|saved query>", about: "find broken links and the like; fails if something is found",
+					more: "  (nothing)           what each check found last\n  -run                run them all now; on a branch, for the branch\n  add <check>         broken-links, unlinked, no-heading, no-tags, or a saved query that is shared\n  -every day|week|manual  with add: how often it runs by itself (default day)\n  rm <check>          remove one"},
 				{name: "insights", args: "<db>", about: "show the statements that cost the most", flags: dbFlags("insights")},
 				{name: "searches", args: "<db>", about: "show what was searched for", flags: dbFlags("searches")},
 				{name: "search-log", args: "<db> on|off", about: "keep what is searched for; off deletes it"},

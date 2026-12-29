@@ -10,6 +10,7 @@
   - [Organizations and Members](guides/organizations.md)
   - [Tokens and Scopes](guides/tokens.md)
   - [Branches](guides/branches.md)
+  - [Checks](guides/checks.md)
   - [Query insights](guides/insights.md)
   - [Web console](guides/console.md)
   - [HTTP API and Clients](guides/api.md)

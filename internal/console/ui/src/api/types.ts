@@ -68,8 +68,8 @@ export interface Usage {
 
 export interface AuditEvent { time: string; action: string; actor: string; target: string; detail?: string }
 
-export interface Alert { kind: "backup.failed" | "backup.skipped" | "database.down" | "storage.near" | "storage.full"; database_id?: string; title: string; detail: string; open_time: string }
-export interface Notifications { usage: boolean; backups: boolean; databases: boolean }
+export interface Alert { kind: "backup.failed" | "backup.skipped" | "database.down" | "storage.near" | "storage.full" | "check.found"; database_id?: string; title: string; detail: string; open_time: string }
+export interface Notifications { usage: boolean; backups: boolean; databases: boolean; documents?: boolean }
 
 export interface Backup { id: string; state: string; create_time: string; bytes?: number | null }
 export interface BackupPolicy { enabled: boolean; interval_seconds: number; retain: number; update_time?: string }
@@ -117,6 +117,8 @@ export interface ImportResult {
 }
 
 export interface Insight { shape_id: string; shape: string; queries: number; errors: number; total_ms: number; avg_ms: number; max_ms: number; bytes_out: number }
+export type CheckEvery = "day" | "week" | "manual";
+export interface Check { id: string; name: string; every: CheckEvery; state: "never_run" | "passed" | "found" | "failed"; found: number; rows: Record<string, unknown>[]; detail?: string; run_time?: string; next_run_time?: string }
 export type Visibility = "private" | "organization";
 export interface SavedQuery { id: string; name: string; query: string; visibility: Visibility; mine: boolean; author?: string; create_time: string; update_time: string }
 export interface SearchReport { enabled: boolean; from: string; to: string; retention_days: number; items: { query: string; searches: number; empty: number }[] }

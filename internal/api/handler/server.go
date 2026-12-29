@@ -6,6 +6,7 @@ package handler
 
 import (
 	"errors"
+	"github.com/harehare/marquire/internal/checks"
 	"github.com/harehare/marquire/internal/ids"
 	"log/slog"
 	"net/http"
@@ -50,6 +51,8 @@ type Config struct {
 	// Issuer is the name authenticator apps show for the TOTP entry.
 	Issuer string
 	Logger *slog.Logger
+	// Checks runs the checks of databases when someone asks; nil means it cannot.
+	Checks *checks.Runner
 	// ExportDir is where backup exports uploaded by agents are kept. Empty disables exports.
 	ExportDir string
 	// AllowPrivateWebhooks lets webhooks use http and local addresses. For development only.

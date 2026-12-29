@@ -23,9 +23,10 @@ const (
 	TopicUsage     Topic = "usage"
 	TopicBackups   Topic = "backups"
 	TopicDatabases Topic = "databases"
+	TopicDocuments Topic = "documents"
 )
 
-var Topics = []Topic{TopicUsage, TopicBackups, TopicDatabases}
+var Topics = []Topic{TopicUsage, TopicBackups, TopicDatabases, TopicDocuments}
 
 // Alert is a problem an organization has. There is at most one of a kind for a database.
 type Alert struct {

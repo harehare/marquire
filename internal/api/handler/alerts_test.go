@@ -54,16 +54,17 @@ func TestAlertsAreTheOrganizationsOwn(t *testing.T) {
 func TestNotificationsAreChosenInASession(t *testing.T) {
 	e := newEnv(t)
 	u := e.verifiedUser("a@example.com")
-	get := func() (n gen.Notifications) {
+	is := func(usage, backups, databases, documents bool) {
 		t.Helper()
+		var n gen.Notifications
 		e.do("GET", "/me/notifications", u.Token, nil).decode(t, &n)
 
-		return n
+		if n.Documents == nil || n.Usage != usage || n.Backups != backups || n.Databases != databases || *n.Documents != documents {
+			t.Fatalf("%+v", n)
+		}
 	}
+	is(true, true, true, true)
 
-	if get() != (gen.Notifications{Usage: true, Backups: true, Databases: true}) {
-		t.Fatalf("%+v", get())
-	}
 	want := map[string]any{"usage": true, "backups": false, "databases": true}
 	problem(t, e.do("PUT", "/me/notifications", u.Token, want), 403, "forbidden")
 
@@ -76,7 +77,13 @@ func TestNotificationsAreChosenInASession(t *testing.T) {
 		t.Fatalf("%d %s", r.Status, r.Body)
 	}
 
-	if get() != (gen.Notifications{Usage: true, Databases: true}) {
-		t.Fatalf("%+v", get())
+	is(true, false, true, true)
+
+	// A client that does not know of documents leaves them as they are.
+	for _, body := range []map[string]any{{"usage": true, "backups": true, "databases": true, "documents": false}, {"usage": false, "backups": true, "databases": true}} {
+		if r := e.do("PUT", "/me/notifications", e.session(u), body); r.Status != 200 {
+			t.Fatalf("%d %s", r.Status, r.Body)
+		}
 	}
+	is(false, true, true, false)
 }

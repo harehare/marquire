@@ -942,8 +942,20 @@ type Store interface {
 	GetSavedQuery(ctx context.Context, dbID ids.DatabaseID, id string) (SavedQuery, error)
 	// ListSavedQueries lists the user's own and the shared ones, by name.
 	ListSavedQueries(ctx context.Context, dbID ids.DatabaseID, userID string) ([]SavedQuery, error)
+	// UpdateSavedQuery also drops the check that runs the query, if it is not shared any more.
 	UpdateSavedQuery(ctx context.Context, q SavedQuery) error
+	// DeleteSavedQuery deletes the check that runs it, too.
 	DeleteSavedQuery(ctx context.Context, id string) error
+	// PutCheck adds a check, or changes when it runs.
+	PutCheck(ctx context.Context, c Check) error
+	GetCheck(ctx context.Context, dbID ids.DatabaseID, id string) (Check, error)
+	ListChecks(ctx context.Context, dbID ids.DatabaseID) ([]Check, error)
+	DeleteCheck(ctx context.Context, dbID ids.DatabaseID, id string) error
+	// ListDueChecks lists checks to run by now, of active databases of organizations not suspended.
+	ListDueChecks(ctx context.Context, now time.Time, limit int) ([]Check, error)
+	// ClaimCheck moves the next run of a check, unless someone else has moved it since it was read.
+	ClaimCheck(ctx context.Context, c Check, next time.Time) (bool, error)
+	SetCheckResult(ctx context.Context, dbID ids.DatabaseID, id string, r CheckResult) error
 	CreateCITrust(ctx context.Context, t CITrust) error
 	// GetCITrust returns it whatever its organization.
 	GetCITrust(ctx context.Context, id string) (CITrust, error)

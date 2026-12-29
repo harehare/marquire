@@ -15,6 +15,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | `db merge <branch>` | Publish a branch on the database it was made from, by document path. A conflict merges nothing and lists the paths: [branches](../guides/branches.md#merge-a-branch-and-reset-it) |
 | `db reset <branch> [-to-fork]` | Throw a branch's changes away: back to its source as it is, or to where it was cut |
 | `db protect <db>`, `db unprotect <db>` | Refuse (or allow again) every direct write to a database and its deletion; it changes by merging a branch: [branches](../guides/branches.md#protect-a-database) |
+| `db checks <db> [-run]`, `db checks <db> add\|rm <check>` | Find broken links and the like, by themselves or now; exits with 1 if something is found: [checks](../guides/checks.md) |
 | `db compact <db>` | Reclaim the dead space in the store. The database is stopped meanwhile: [operating](../reference/operating.md#dead-space) |
 | `db insights <db> [-sort total_time\|count\|max_time\|errors\|bytes_out] [-days 7] [-n 20]` | What the database was asked, by the shape of the statement: [insights](../guides/insights.md) |
 | `db search-log <db> on\|off` | Keep what is searched for in the database (off by default; turning it off deletes it): [search log](../guides/insights.md#what-people-search-for) |

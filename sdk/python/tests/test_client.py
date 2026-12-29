@@ -192,6 +192,8 @@ class ClientTest(unittest.TestCase):
             (lambda: c.set_member_access("o", "read"), "PUT", "/v1/orgs/o/member-access", {"access": "read"}),
             (lambda: c.set_database_access("d", "u", "none"), "PUT", "/v1/databases/d/access/u", {"access": "none"}),
             (lambda: c.reset_database_access("d", "u"), "DELETE", "/v1/databases/d/access/u", None),
+            (lambda: c.set_check("d", "no-tags", "week"), "PUT", "/v1/databases/d/checks/no-tags", {"every": "week"}),
+            (lambda: c.delete_check("d", "no-tags"), "DELETE", "/v1/databases/d/checks/no-tags", None),
             (lambda: c.set_ip_allowlist("o", ["::1"]), "PUT", "/v1/orgs/o/ip-allowlist", {"cidrs": ["::1"]}),
             (lambda: c.audit_log("o", action="token."), "GET", "/v1/orgs/o/audit-log?page_size=50&action=token.", None),
             (lambda: c.list_operations("d"), "GET", "/v1/operations?page_size=50&target=databases%2Fd", None),
