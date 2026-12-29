@@ -161,6 +161,13 @@ func (s *Store) moved(res sql.Result, err error) error {
 }
 
 func (s *Store) ReportInstance(ctx context.Context, id ids.DatabaseID, agentID string, r store.InstanceReport, at time.Time) error {
+	// One transaction: a reader that sees the new phase sees the reading sent with it.
+	return s.Tx(ctx, func(tx store.Store) error {
+		return tx.(*Store).reportInstance(ctx, id, agentID, r, at)
+	})
+}
+
+func (s *Store) reportInstance(ctx context.Context, id ids.DatabaseID, agentID string, r store.InstanceReport, at time.Time) error {
 	// Waiters are signalled only when what they look at differs. Every agent is woken by a
 	// signal, and most reports only say that nothing has changed.
 	res, err := s.execChange(ctx, `UPDATE instances SET observed_generation = ?, observed_key_epoch = ?, phase = ?, addr = ?, message = ?, reported_at = ?
