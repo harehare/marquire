@@ -7,6 +7,7 @@ import { useConfirm } from "../../components/dialog";
 import { Note, cx } from "../../components/ui";
 import { num, plural } from "../../lib/format";
 import { useAction } from "../../lib/hooks";
+import { mayWrite } from "../../lib/roles";
 import { AddDocuments } from "./add-documents";
 import { DocumentTree } from "./document-tree";
 import { DocumentView } from "./document-view";
@@ -24,7 +25,7 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
   const { path, at, open } = useOpenDocument();
   const [adding, setAdding] = useState(false);
   const [history, setHistory] = useState(false);
-  const kept = !!d.config?.document_history, writable = !off && !d.config?.protected && !d.config?.require_review;
+  const kept = !!d.config?.document_history, may = mayWrite(d), writable = !off && may && !d.config?.protected && !d.config?.require_review;
   const reader = useRef<HTMLDivElement>(null);
 
   // On a narrow screen the document takes the place of the list, whose foot may be far below.
@@ -54,9 +55,10 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
           <input type="search" placeholder="Filter by path, title or #tag" aria-label="filter documents" autoComplete="off" value={filter} onChange={(e) => onFilter(e.target.value)} />
         </span>
         <button className="secondary" type="button" disabled={off} onClick={() => void changed()}>Refresh</button>
-        {!empty && <button className={adding ? "secondary" : "primary"} type="button" aria-expanded={adding} disabled={off} onClick={() => setAdding(!adding)}>{adding ? "Done adding" : "Add documents"}</button>}
+        {!empty && may && <button className={adding ? "secondary" : "primary"} type="button" aria-expanded={adding} disabled={off} onClick={() => setAdding(!adding)}>{adding ? "Done adding" : "Add documents"}</button>}
       </div>
-      {(adding || empty || off) && <AddDocuments d={d} off={off} docs={all} changed={added} onSaved={(p) => { setAdding(false); open(p); }} />}
+      {!may && empty && <div className="empty">This database has no documents yet.</div>}
+      {may && (adding || empty || off) && <AddDocuments d={d} off={off} docs={all} changed={added} onSaved={(p) => { setAdding(false); open(p); }} />}
       {docs.isError && <Note kind="error">{docs.error.message}</Note>}
       {docs.isFetching && !all && <div className="muted" role="status">Loading…</div>}
       {all && !empty && (
@@ -70,7 +72,7 @@ export function DocumentsPanel({ d, active, filter, onFilter }: { d: Database; a
               <>
                 <button className="link docs-back" type="button" onClick={() => open(null)}>← All documents</button>
                 <DocumentView key={path} id={d.id} path={path} at={at} onOpen={open} onTag={(t) => onFilter("#" + t)}
-                  actions={<>{kept && <button className="secondary small" type="button" disabled={off} onClick={() => setHistory(true)}>History</button>}<button className="danger small" type="button" disabled={off} aria-label={"delete " + path} onClick={() => void remove(path)}>Delete</button></>} />
+                  actions={<>{kept && <button className="secondary small" type="button" disabled={off} onClick={() => setHistory(true)}>History</button>}{may && <button className="danger small" type="button" disabled={off} aria-label={"delete " + path} onClick={() => void remove(path)}>Delete</button>}</>} />
                 {history && <HistoryDialog id={d.id} path={path} can={writable} onRestored={() => void changed()} onClose={() => setHistory(false)} />}
               </>
             ) : <div className="empty">Choose a document to read it.</div>}

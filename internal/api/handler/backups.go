@@ -148,6 +148,10 @@ func (s *Server) GetBackup(ctx context.Context, req gen.GetBackupRequestObject) 
 		return nil, err
 	}
 
+	if !p.mayUse(b.DatabaseID) {
+		return nil, errNotFound("backup")
+	}
+
 	return gen.GetBackup200JSONResponse(toBackup(b)), nil
 }
 

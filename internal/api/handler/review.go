@@ -57,7 +57,7 @@ func openReview(ctx context.Context, st store.Store, orgID ids.OrgID, branch ids
 
 // approved says whether the branch as it is now may be merged into base on the strength of the
 // review. Whoever approved it must still be one who could: a member of the organization, not
-// suspended, and an owner or admin if base asks for that.
+// suspended, let to change the database, and an owner or admin if base asks for that.
 func approved(ctx context.Context, st store.Store, r store.Review, base store.Database) (bool, error) {
 	if !r.Approved() {
 		return false, nil
@@ -75,7 +75,13 @@ func approved(ctx context.Context, st store.Store, r store.Review, base store.Da
 		return false, err
 	}
 
-	return !u.Suspended && (!base.Config.AdminsReview() || m.Role != store.RoleMember), nil
+	if u.Suspended || base.Config.AdminsReview() && m.Role == store.RoleMember {
+		return false, nil
+	}
+
+	a, err := memberAccess(ctx, st, r.OrgID, m.UserID, m.Role, r.BranchID)
+
+	return a == store.AccessWrite, err
 }
 
 func (s *Server) toReview(ctx context.Context, st store.Store, r store.Review) (gen.Review, error) {

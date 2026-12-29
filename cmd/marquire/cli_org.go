@@ -98,7 +98,7 @@ func orgID(ctx context.Context, c *client.Client) (string, error) {
 
 func memberCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: marquire member ls | role <email|user-id> member|admin|owner | rm <email|user-id>")
+		return errors.New("usage: marquire member ls | role <email|user-id> member|admin|owner | rm <email|user-id> | access [none|read|write]")
 	}
 
 	c, err := api()
@@ -131,6 +131,21 @@ func memberCmd(args []string) error {
 		}
 
 		return w.Flush()
+	case "access":
+		switch len(args) {
+		case 1:
+			me, err := c.Me(ctx)
+			if err != nil {
+				return err
+			}
+			say(me.Org.MemberAccess)
+
+			return nil
+		case 2:
+			return done(c.SetMemberAccess(ctx, org, args[1]), "members have %s access to databases, unless they were given their own", args[1])
+		}
+
+		return errors.New("usage: marquire member access [none|read|write]")
 	case "role":
 		if len(args) != 3 {
 			return errors.New("usage: marquire member role <email|user-id> member|admin|owner")

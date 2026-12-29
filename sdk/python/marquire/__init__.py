@@ -627,6 +627,22 @@ class Marquire:
     def set_member_role(self, org_id: str, user_id: str, role: str) -> dict:
         return self._request("PATCH", f"/v1/orgs/{org_id}/members/{user_id}", {"role": role})[0]
 
+    def set_member_access(self, org_id: str, access: str) -> None:
+        """What members may do with databases they have no access of their own to: none, read or write."""
+        self._request("PUT", f"/v1/orgs/{org_id}/member-access", {"access": access})
+
+    def list_database_access(self, database_id: str) -> list[dict]:
+        """What each member may do with a database. Needs org:admin."""
+        return self._request("GET", f"/v1/databases/{database_id}/access")[0]["items"]
+
+    def set_database_access(self, database_id: str, user_id: str, access: str) -> dict:
+        """Gives a member an access of their own: none, read or write."""
+        return self._request("PUT", f"/v1/databases/{database_id}/access/{user_id}", {"access": access})[0]
+
+    def reset_database_access(self, database_id: str, user_id: str) -> None:
+        """Takes it back, which leaves them the organization's default."""
+        self._request("DELETE", f"/v1/databases/{database_id}/access/{user_id}")
+
     def get_ip_allowlist(self, org_id: str) -> dict:
         """{"cidrs", "your_ip"}. Needs org:admin."""
         return self._request("GET", f"/v1/orgs/{org_id}/ip-allowlist")[0]

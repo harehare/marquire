@@ -49,10 +49,50 @@ type principal struct {
 	cidrs []string
 	// dbs is the set of databases a limited token may use; nil means every database of the org.
 	dbs map[ids.DatabaseID]bool
+	// memberAccess is what a member may do with a database that given does not name.
+	memberAccess store.Access
+	given        map[ids.DatabaseID]store.Access
+	// readOnly is set on what onDatabase returns for a database the caller may only read.
+	readOnly bool
 }
 
-// mayUse reports whether the caller may act on database id.
-func (p *principal) mayUse(id ids.DatabaseID) bool { return p.dbs == nil || p.dbs[id] }
+// tokenReaches reports whether the token is not limited to databases other than id.
+func (p *principal) tokenReaches(id ids.DatabaseID) bool { return p.dbs == nil || p.dbs[id] }
+
+// access is what the caller may do with database id, short of what the token's scopes leave out.
+func (p *principal) access(id ids.DatabaseID) store.Access {
+	switch {
+	case !p.tokenReaches(id):
+		return store.AccessNone
+	case p.manages():
+		return store.AccessWrite
+	}
+
+	if a, ok := p.given[id]; ok {
+		return a
+	}
+
+	return p.memberAccess
+}
+
+// mayUse reports whether the caller may at least read database id.
+func (p *principal) mayUse(id ids.DatabaseID) bool { return p.access(id) != store.AccessNone }
+
+// onDatabase is the caller as far as database id goes: without the scopes to change it if they may
+// only read it, and nil if it is not to exist for them.
+func (p *principal) onDatabase(id ids.DatabaseID) *principal {
+	switch p.access(id) {
+	case store.AccessWrite:
+		return p
+	case store.AccessRead:
+		q := *p
+		q.readOnly, q.scopes = true, map[string]bool{string(gen.DbRead): p.has(gen.DbRead)}
+
+		return &q
+	}
+
+	return nil
+}
 
 type (
 	principalKey struct{}
@@ -191,10 +231,18 @@ func need(ctx context.Context, scope gen.Scope) (*principal, error) {
 	}
 
 	if !p.has(scope) {
+		if p.readOnly && scope == gen.DbWrite {
+			return nil, errReadOnly()
+		}
+
 		return nil, errForbidden("token lacks scope " + string(scope))
 	}
 
 	return p, nil
+}
+
+func errReadOnly() *Error {
+	return errForbidden("you may only read this database; an owner or admin of the organization can let you change it")
 }
 
 // needUser returns the caller; with verified set, the caller's email must be confirmed.
@@ -292,6 +340,13 @@ func (s *Server) authenticate(r *http.Request) (*principal, *Error) {
 
 		if allowed[sc] {
 			p.scopes[sc] = true
+		}
+	}
+
+	p.memberAccess = h.MemberAccess
+	if h.OwnAccess && !p.manages() {
+		if p.given, err = s.cfg.Store.ListDatabaseAccess(ctx, t.OrgID, t.UserID); err != nil {
+			return nil, s.unavailable(ctx, err)
 		}
 	}
 

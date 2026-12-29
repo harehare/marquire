@@ -11,6 +11,7 @@ import { Badge, LoadError, Table } from "../../components/ui";
 import { DB_NAME_PATTERN, fmt, human } from "../../lib/format";
 import { download } from "../../lib/table";
 import { useAction } from "../../lib/hooks";
+import { mayWrite } from "../../lib/roles";
 import { orgPath } from "../../routes";
 
 const INTERVALS: [number, string][] = [[3600, "every hour"], [6 * 3600, "every 6 hours"], [12 * 3600, "every 12 hours"], [86400, "every day"], [7 * 86400, "every week"]];
@@ -94,7 +95,7 @@ export function BackupsPanel({ d, restoring, onRestore }: { d: Database; restori
   const run = useAction();
   const { say } = useFlash();
   const ask = useConfirm();
-  const unverified = !me.user.email_verified;
+  const barred = !me.user.email_verified || !mayWrite(d);
   const pending = (list?: Backup[]) => list?.some((b) => b.state === "pending");
   const backups = useQuery({
     queryKey: ["backups", d.id], queryFn: () => api<List<Backup>>("GET", `/databases/${d.id}/backups?page_size=100`),
@@ -114,7 +115,7 @@ export function BackupsPanel({ d, restoring, onRestore }: { d: Database; restori
       {restoring && <RestoreCard d={d} backup={restoring} onDone={() => onRestore(null)} />}
       <h2>Backups</h2>
       <div className="card">
-        <button className="primary" disabled={d.state !== "active" || unverified} onClick={() => void run(() => api("POST", `/databases/${d.id}/backups`, {}, idempotencyKey()), "Backup started.")}>Back up now</button>
+        <button className="primary" disabled={d.state !== "active" || barred} onClick={() => void run(() => api("POST", `/databases/${d.id}/backups`, {}, idempotencyKey()), "Backup started.")}>Back up now</button>
         {items.length ? (
           <Table className="gap-top" head={["Created", "State", "Size", ""]}>
             {items.map((b) => (
@@ -123,7 +124,7 @@ export function BackupsPanel({ d, restoring, onRestore }: { d: Database; restori
                 <td><Badge state={b.state} /></td>
                 <td>{b.bytes == null ? "—" : human(b.bytes)}</td>
                 <td className="actions">
-                  {b.state === "available" && <button className="secondary small" disabled={unverified} onClick={() => onRestore(b.id)}>Restore</button>}{" "}
+                  {b.state === "available" && <button className="secondary small" disabled={barred} onClick={() => onRestore(b.id)}>Restore</button>}{" "}
                   {b.state === "available" && (
                     <button className="secondary small" onClick={() => void run(async () => {
                       say("ok", "Preparing the download. Large backups take a while.");
@@ -131,7 +132,7 @@ export function BackupsPanel({ d, restoring, onRestore }: { d: Database; restori
                       say("ok", "Downloaded. Unpack it and restore with mq-db restore --from <folder> --output store.mq-db.");
                     })}>Download</button>
                   )}{" "}
-                  <button className="danger small" onClick={async () => {
+                  <button className="danger small" disabled={!mayWrite(d)} onClick={async () => {
                     if (await ask("Delete this backup?", `The backup of ${fmt(b.create_time)} is removed. This cannot be undone.`, "Delete backup")) await run(() => api("DELETE", "/backups/" + b.id), "Backup deleted.");
                   }}>Delete</button>
                 </td>

@@ -117,6 +117,36 @@ func TestSessionsAreListedAndSignedOut(t *testing.T) {
 	wantErr(t, err, "unknown session command")
 }
 
+func TestAccessOfMembers(t *testing.T) {
+	s := startService(t)
+	ctx := t.Context()
+	mustDB(t, "create", "docs")
+
+	if out, _, err := run(t, memberCmd, "access"); err != nil || strings.TrimSpace(out) != "write" {
+		t.Fatalf("member access: %q %v", out, err)
+	}
+
+	if _, _, err := run(t, memberCmd, "access", "read"); err != nil {
+		t.Fatal(err)
+	}
+
+	me, err := s.c.Me(ctx)
+	if err != nil || me.Org.MemberAccess != client.AccessRead {
+		t.Fatalf("%+v %v", me.Org, err)
+	}
+
+	if out := mustDB(t, "access", "docs"); !strings.Contains(out, "user@example.com") || !strings.Contains(out, "the role") {
+		t.Fatalf("db access: %q", out)
+	}
+
+	// An owner may change every database, whatever is asked for.
+	_, _, err = db(t, "access", "docs", "user@example.com", "read")
+	wantErr(t, err, "owner")
+
+	_, _, err = db(t, "access")
+	wantErr(t, err, "usage: marquire db access")
+}
+
 func TestMembersAndInvitations(t *testing.T) {
 	startService(t)
 

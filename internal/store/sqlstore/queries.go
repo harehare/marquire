@@ -254,7 +254,7 @@ func (s *Store) GetOrg(ctx context.Context, id ids.OrgID) (store.Org, error) {
 	var o store.Org
 	var created int64
 	var cidrs, overrides string
-	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa, require_sso, suspended, limit_overrides FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA, &o.RequireSSO, &o.Suspended, &overrides)
+	err := s.queryRow(ctx, `SELECT id, name, plan, created_at, allowed_cidrs, require_mfa, require_sso, suspended, limit_overrides, member_access FROM orgs WHERE id = ?`, id).Scan(&o.ID, &o.Name, &o.Plan, &created, &cidrs, &o.RequireMFA, &o.RequireSSO, &o.Suspended, &overrides, &o.MemberAccess)
 	o.CreatedAt = fromMicros(created)
 	o.LimitOverrides = decodeOverrides(overrides)
 	if cidrs != "" {
@@ -432,6 +432,10 @@ func (s *Store) DeleteMembership(ctx context.Context, orgID ids.OrgID, userID st
 		return err
 	}
 
+	if _, err := s.exec(ctx, `DELETE FROM database_access WHERE org_id = ? AND user_id = ?`, orgID, userID); err != nil {
+		return err
+	}
+
 	return s.one(ctx, `DELETE FROM memberships WHERE org_id = ? AND user_id = ?`, orgID, userID)
 }
 
@@ -560,14 +564,15 @@ func (s *Store) GetTokenHolder(ctx context.Context, prefix string) (store.TokenH
 
 	row := s.queryRow(ctx, `SELECT t.`+strings.ReplaceAll(tokenCols, ", ", ", t.")+`,
 			m.role, u.email_verified_at IS NOT NULL, u.mfa_enabled_at IS NOT NULL, u.suspended,
-			o.allowed_cidrs, o.require_mfa, o.require_sso, o.suspended
+			o.allowed_cidrs, o.require_mfa, o.require_sso, o.suspended, o.member_access,
+			EXISTS (SELECT 1 FROM database_access x WHERE x.org_id = t.org_id AND x.user_id = t.user_id)
 		FROM tokens t
 		JOIN users u ON u.id = t.user_id
 		JOIN memberships m ON m.org_id = t.org_id AND m.user_id = t.user_id
 		JOIN orgs o ON o.id = t.org_id
 		WHERE t.prefix = ?`, prefix)
 
-	h.Token, err = scanToken(withMore{row, []any{&h.Role, &h.Verified, &h.MFA, &h.UserSuspended, &cidrs, &h.RequireMFA, &h.RequireSSO, &h.OrgSuspended}})
+	h.Token, err = scanToken(withMore{row, []any{&h.Role, &h.Verified, &h.MFA, &h.UserSuspended, &cidrs, &h.RequireMFA, &h.RequireSSO, &h.OrgSuspended, &h.MemberAccess, &h.OwnAccess}})
 	if cidrs != "" {
 		h.AllowedCIDRs = strings.Split(cidrs, ",")
 	}
@@ -808,8 +813,15 @@ func (s *Store) CountDatabases(ctx context.Context, orgID ids.OrgID) (int, error
 }
 
 func (s *Store) PromoteBranch(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID, at time.Time) error {
-	return s.one(ctx, `UPDATE databases SET branched_from = '', expires_at = NULL, version = version + 1, updated_at = ?
-		WHERE id = ? AND org_id = ? AND branched_from <> '' AND deleted_at IS NULL`, micros(at), id, orgID)
+	return s.Tx(ctx, func(tx store.Store) error {
+		// It followed its source until now. From here on it is on its own, starting from the same.
+		if err := tx.CopyDatabaseAccess(ctx, orgID, id, id, at); err != nil {
+			return err
+		}
+
+		return tx.(*Store).one(ctx, `UPDATE databases SET branched_from = '', expires_at = NULL, version = version + 1, updated_at = ?
+			WHERE id = ? AND org_id = ? AND branched_from <> '' AND deleted_at IS NULL`, micros(at), id, orgID)
+	})
 }
 
 func (s *Store) CountBranches(ctx context.Context, orgID ids.OrgID) (int, error) {

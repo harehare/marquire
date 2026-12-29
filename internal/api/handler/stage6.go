@@ -282,6 +282,10 @@ func (s *Server) RestoreDatabase(ctx context.Context, req gen.RestoreDatabaseReq
 		} else if err != nil {
 			return operationResult{}, err
 		}
+		// Whom the source is closed to must not read it here.
+		if err := tx.CopyDatabaseAccess(ctx, p.OrgID, src.ID, d.ID, now); err != nil {
+			return operationResult{}, err
+		}
 
 		op := newOperation(ctx, p.OrgID, store.OpRestoreDatabase, d.ID.Resource(), d.ID.Resource(), now)
 		if err := s.audit(ctx, tx, p.OrgID, p.UserID, store.AuditDatabaseRestore, d.ID.Resource(), "from backups/"+bk.ID+" of databases/"+string(src.ID)); err != nil {

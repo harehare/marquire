@@ -111,7 +111,7 @@ func (s *Server) DecideAuthorizationRequest(ctx context.Context, r gen.DecideAut
 	var databases []string
 	if r.Body.DatabaseIds != nil {
 		for _, id := range *r.Body.DatabaseIds {
-			if _, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, ids.DatabaseID(id)); errors.Is(err, store.ErrNotFound) {
+			if _, err := s.cfg.Store.GetDatabase(ctx, p.OrgID, ids.DatabaseID(id)); errors.Is(err, store.ErrNotFound) || !p.mayUse(ids.DatabaseID(id)) {
 				return nil, errInvalid("database_ids", "no such database: "+id)
 			} else if err != nil {
 				return nil, err

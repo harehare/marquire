@@ -69,6 +69,7 @@ What is particular to mq-db (its arguments, output and files) is behind the `eng
 ## 7. Security model
 
 - Tokens are `mqr_<prefix>_<secret>`. Only a hash (HMAC-SHA-256 with the pepper) is stored, and the pepper can be rotated. Effective scopes are the token's scopes intersected with the role, checked on every request.
+- What a member may do with a database is the row for them in `database_access`, or else `orgs.member_access`; it is read with the token, on every request. For a path under `/databases/{id}` the API middleware checks it before any handler runs, and narrows the caller to reading or answers `404`. The other routes check it themselves. The gateway does the same, and gives a reader mq-db's reader key, so mq-db itself refuses the writes in their SQL.
 - People can sign in with GitHub or Google (authorization code flow with PKCE). The provider proves an address; MFA still applies, and an unconfirmed registration of that address is taken over, not trusted.
 - Signing in makes a session: a token that records the client and address, is listed under `GET /sessions` and can be ended one by one or all at once. Log out ends it on the server.
 - The console's session token is in an `HttpOnly`, `SameSite=Strict` cookie, one for each session, which ends with the browser. A tab keeps only the session's ID and sends it as `X-Marquire-Session`; `internal/browserauth` puts the matching cookie's token in `Authorization` at the edge. Without that header, or from another origin, the cookie does nothing. No answer to the console contains a session's token.

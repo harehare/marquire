@@ -8,6 +8,7 @@ import { useMe } from "../../auth/session";
 import { AlertNotices } from "../../components/alerts";
 import { Badge, CopyButton, LoadError, Loading, Note, PageHead, Tabs, useHashTab, useTitle, BranchBadge } from "../../components/ui";
 import { fmt, human, isNew, num } from "../../lib/format";
+import { mayWrite } from "../../lib/roles";
 import { databasePath } from "../../routes";
 import { MAX_LISTED, useDocs } from "../../api/docs";
 import { patchDatabase } from "./actions";
@@ -69,6 +70,7 @@ function DatabaseView({ id }: { id: string }) {
           Changes here do not reach it{d.branch.shares_pages ? " until you merge" : ""}. It is deleted by itself on {fmt(d.branch.expire_time)}.
         </div>
       )}
+      {!mayWrite(d) && <div className="notice">You can read this database, not change it. An owner or admin of {me.org.name} can give you more.</div>}
       <AlertNotices database={d.id} />
       <div className="card grid meta">
         <div><div className="muted">ID</div><div className="idline"><code>{d.id}</code><CopyButton text={d.id} /></div></div>
@@ -82,10 +84,10 @@ function DatabaseView({ id }: { id: string }) {
           <div><div className="muted">Restored from</div><code>{d.restored_from.backup_id.slice(0, 8)}…</code> of <Link to={databasePath(me.org.id, d.restored_from.database_id)}>{d.restored_from.database_id.slice(0, 8)}…</Link></div>
         )}
       </div>
-      {active && steps === "shown" && tab === "overview" && <FirstSteps d={d} documents={docs.data?.length ?? 0} onTab={setTab} onHide={() => setSteps("hidden")} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
+      {active && mayWrite(d) && steps === "shown" && tab === "overview" && <FirstSteps d={d} documents={docs.data?.length ?? 0} onTab={setTab} onHide={() => setSteps("hidden")} onQuery={(q) => { setTab("query"); setInjected({ text: q, n: Date.now() }); }} />}
       <div>
         <Tabs tabs={DATABASE_TABS} tab={tab} onTab={setTab} />
-        {empty && (tab === "query" || tab === "search") && <Note>This database has no documents yet. <button className="link" type="button" onClick={() => setTab("documents")}>Add documents</button></Note>}
+        {empty && (tab === "query" || tab === "search") && <Note>This database has no documents yet. <button className="link" type="button" hidden={!mayWrite(d)} onClick={() => setTab("documents")}>Add documents</button></Note>}
         {DATABASE_TABS.map(([k]) => (
           <div key={k} className="tabpanel" role="tabpanel" id={"panel-" + k} aria-labelledby={"tab-" + k} hidden={tab !== k}>
             {k === "overview" && <>{active && !empty && <MetricsCard d={d} active={tab === k} />}<OverviewPanel d={d} active={tab === k} onTag={(t) => { setFilter("#" + t); setTab("documents"); }} /></>}

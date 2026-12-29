@@ -48,6 +48,13 @@ func (s *Server) secure(next http.Handler) http.Handler {
 				writeProblem(w, r, e)
 				return
 			}
+
+			if strings.HasPrefix(route.Path, "/databases/{id}") {
+				if p = p.onDatabase(ids.DatabaseID(params["id"])); p == nil {
+					writeProblem(w, r, errNotFound("database"))
+					return
+				}
+			}
 			ctx = withPrincipal(ctx, p)
 		}
 		// A client may name a type for a body it does not send; where the body is optional, that

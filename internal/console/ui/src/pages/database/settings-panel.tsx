@@ -8,7 +8,9 @@ import { useConfirm } from "../../components/dialog";
 import { Setting } from "../../components/ui";
 import { fmt } from "../../lib/format";
 import { useAction } from "../../lib/hooks";
+import { mayWrite } from "../../lib/roles";
 import { orgPath } from "../../routes";
+import { MembersAccess } from "./access-card";
 import { deleteDatabase, patchDatabase } from "./actions";
 
 type Config = NonNullable<Database["config"]>;
@@ -16,7 +18,7 @@ type Config = NonNullable<Database["config"]>;
 function useConfig(d: Database) {
   const run = useAction();
   const me = useMe();
-  return { can: d.state === "active" && me.user.email_verified, admin: me.role !== "member", set: (config: Config, ok: string) => void run(() => patchDatabase(d.id, { config }), ok) };
+  return { can: d.state === "active" && me.user.email_verified && mayWrite(d), admin: me.role !== "member", set: (config: Config, ok: string) => void run(() => patchDatabase(d.id, { config }), ok) };
 }
 
 // 0 keeps it running, which the plan limits.
@@ -121,7 +123,7 @@ function Compact({ d }: { d: Database }) {
   const [sure, setSure] = useState(false);
   return (
     <Setting title="Compact" control={!sure
-      ? <button className="secondary" type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Compact…</button>
+      ? <button className="secondary" type="button" disabled={d.state !== "active" || !mayWrite(d)} onClick={() => setSure(true)}>Compact…</button>
       : <>
           <button type="button" className="primary" onClick={async () => {
             if (await run(() => api("POST", `/databases/${d.id}/compact`, undefined, idempotencyKey()), "Compacting started. The database is stopped until it is done.")) setSure(false);
@@ -139,7 +141,7 @@ function Detach({ d }: { d: Database }) {
   const [sure, setSure] = useState(false);
   return (
     <Setting title="Make standalone" control={!sure
-      ? <button className="secondary" type="button" disabled={d.state !== "active"} onClick={() => setSure(true)}>Make standalone…</button>
+      ? <button className="secondary" type="button" disabled={d.state !== "active" || !mayWrite(d)} onClick={() => setSure(true)}>Make standalone…</button>
       : <>
           <button type="button" className="primary" onClick={async () => {
             if (await run(() => api("POST", `/databases/${d.id}/detach`, undefined, idempotencyKey()), "Started. The branch is stopped until it is done.")) setSure(false);
@@ -164,7 +166,7 @@ function Delete({ d }: { d: Database }) {
     if (await run(() => deleteDatabase(d.id), `Deleting ${d.name}…`)) navigate(orgPath(me.org.id, "/databases"));
   };
   return (
-    <Setting title="Delete" control={<button className="danger" type="button" aria-label={"Delete database " + d.name} disabled={d.state === "deleting" || locked || !me.user.email_verified} onClick={() => void remove()}>Delete database</button>}>
+    <Setting title="Delete" control={<button className="danger" type="button" aria-label={"Delete database " + d.name} disabled={d.state === "deleting" || locked || !me.user.email_verified || !mayWrite(d)} onClick={() => void remove()}>Delete database</button>}>
       {locked ? "Turn off protection and review first." : "It stops serving at once. Where this service keeps deleted databases, it can be brought back for a while from the list of databases."}
     </Setting>
   );
@@ -179,6 +181,7 @@ export function SettingsPanel({ d }: { d: Database }) {
       <div className="card settings"><Scaling d={d} /><Replication d={d} /><SemanticSearch d={d} /><DocumentHistory d={d} /></div>
       <h2>Who may change it</h2>
       <div className="card settings"><Protection d={d} /><ReviewRequirement d={d} /></div>
+      {admin && <MembersAccess d={d} />}
       <h2>Maintenance</h2>
       <div className="card settings">{d.branch?.shares_pages ? <Detach d={d} /> : <Compact d={d} />}<Delete d={d} /></div>
     </>

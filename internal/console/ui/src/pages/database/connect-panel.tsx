@@ -5,6 +5,7 @@ import { Scope, type Database, type TokenResult } from "../../api/types";
 import { useMe } from "../../auth/session";
 import { CopyButton, Note } from "../../components/ui";
 import { stamp } from "../../lib/format";
+import { mayWrite } from "../../lib/roles";
 
 function snippets(d: Database): Record<string, [string, string][]> {
   const base = `${location.origin}/v1/databases/${d.id}`;
@@ -51,7 +52,7 @@ export function ConnectPanel({ d }: { d: Database }) {
           <label>New token for this database
             <select aria-label="access" value={level} onChange={(e) => setLevel(e.target.value)}>
               <option value="read">Read only</option>
-              <option value="write">Read and write documents</option>
+              <option value="write" disabled={!mayWrite(d)}>Read and write documents</option>
             </select>
           </label>
           <button className="primary" type="button" disabled={busy || !me.user.email_verified} onClick={() => void make()}>Create token</button>

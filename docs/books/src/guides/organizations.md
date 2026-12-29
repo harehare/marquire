@@ -6,13 +6,41 @@ An organization has its own databases, members and [limits](../reference/limits.
 
 | | member | admin | owner |
 | --- | --- | --- | --- |
-| Query, and change documents | yes | yes | yes |
-| Create databases and branches, take and restore backups | yes | yes | yes |
+| Query, and change documents | [as given](#access-to-each-database) | yes | yes |
+| Create databases | if the default is `write` | yes | yes |
+| Make branches, take and restore backups | with `write` access | yes | yes |
 | Delete databases and bring them back, rotate keys | | yes | yes |
 | Invite and remove people, and change the settings | | yes | yes |
 | Make and remove owners | | | yes |
 
-Roles are for the whole organization: every member reaches every database in it. To keep people apart, use separate organizations. To narrow what a program reaches, limit its [token](tokens.md).
+Roles are for the whole organization. What a member may do with one database is set apart from them, below. To narrow what a program reaches, limit its [token](tokens.md).
+
+## Access to each database
+
+A member has one of three kinds of access to a database:
+
+| Access | |
+| --- | --- |
+| `write` | Reads and changes it, makes branches and backups |
+| `read` | Queries, searches and reads documents. Every change is refused with `403`, and SQL can only read |
+| `none` | Does not see it: it is in no list or search, and answers `404` |
+
+The organization has a default, which is `write` until you change it. A member can be given another access on a database, more or less than the default. So to let people into chosen databases only, make the default `none` and give them access where they need it:
+
+```sh
+marquire member access none                            # the default; without an argument it is shown
+marquire db access docs teammate@example.com read      # on one database
+marquire db access docs teammate@example.com default   # back to the default
+marquire db access docs                                # who may do what
+```
+
+In the console, the default is under **Settings → Organization → Members**, and the access to one database is in its **Settings** tab. Owners and admins set both, and have `write` on every database themselves.
+
+- **It holds from the next request**, for a member's API tokens, connected applications and CI workflows too. These can do no more than the member can.
+- **Branches follow the database they were made from.** One that is made standalone, and a database restored from a backup, start with the access given on their source.
+- **New databases have the default.** With a default of `read` or `none`, only owners and admins create databases.
+- **Reviews**: only someone with `write` access can approve a branch, and an approval no longer counts once they lose it.
+- The month's totals on the usage page are the whole organization's. The rows of databases a member has no access to are left out.
 
 ## Invite people
 
@@ -37,7 +65,7 @@ Anyone can leave, with **Leave** in the list of members. Leaving or being remove
 
 ## Mail when access changes
 
-Every owner is mailed when someone removes a member or changes a member's role, the single sign-on provider, whether single sign-on or multi-factor authentication is required, or the [allowed addresses](../reference/operating.md). The mail says who did it, when and from which address, and what it was before where that matters. The member it is about gets it too. Leaving by oneself mails nobody. It is sent for changes made with an API token as well, and cannot be turned off. Only confirmed email addresses are mailed.
+Every owner is mailed when someone removes a member or changes a member's role, the default access to databases, the single sign-on provider, whether single sign-on or multi-factor authentication is required, or the [allowed addresses](../reference/operating.md). The mail says who did it, when and from which address, and what it was before where that matters. The member it is about gets it too. Leaving by oneself mails nobody. It is sent for changes made with an API token as well, and cannot be turned off. Only confirmed email addresses are mailed. A change to one member's access to one database is not mailed: it is in the organization's activity (`database.access`).
 
 ## Rename or delete an organization
 

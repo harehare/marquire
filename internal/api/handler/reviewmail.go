@@ -61,6 +61,13 @@ func (s *Server) mailReviewers(ctx context.Context, orgID ids.OrgID, r gen.Revie
 				if m.Email == r.RequestedBy || slices.Contains(r.ChangedBy, m.Email) || (base.Config.AdminsReview() && m.Role == store.RoleMember) {
 					continue // they could not approve it
 				}
+
+				if a, err := memberAccess(ctx, s.cfg.Store, orgID, m.UserID, m.Role, base.ID); err != nil {
+					s.cfg.Logger.ErrorContext(ctx, "review mail", slog.Any("err", err))
+					return
+				} else if a != store.AccessWrite {
+					continue
+				}
 				s.notify(ctx, m.Email, "Review requested: "+r.Branch, body)
 			}
 

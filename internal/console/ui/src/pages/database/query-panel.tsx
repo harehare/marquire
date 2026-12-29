@@ -10,6 +10,7 @@ import { ResultTable } from "../../components/result-table";
 import { SqlEditor, type SqlEditorHandle } from "../../components/sql-editor";
 import { CopyButton, Note } from "../../components/ui";
 import { useAction } from "../../lib/hooks";
+import { mayWrite } from "../../lib/roles";
 import { errorOffset, SQL_BUILTIN_TABLES, type Schema } from "../../lib/sql";
 import { ago, millis } from "../../lib/format";
 import { mem } from "../../lib/storage";
@@ -32,6 +33,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
   const navigate = useNavigate();
   const wanted = useSearchParams()[0].get("saved");
   const off = d.state !== "active" || !me.user.email_verified;
+  const fixed = off || !mayWrite(d); // saving a query is a write
   const hk = `marquire.history.${d.id}`;
   const editor = useRef<SqlEditorHandle>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -129,8 +131,8 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
                 <span className="muted">{open.mine ? (open.visibility === "organization" ? `Shared with ${me.org.name}` : "Only you can see it") : `Shared by ${open.author ?? "a former member"}`}{text !== open.query && " · edited"}</span>
               </div>
               {open.visibility === "organization" && <CopyButton label="Copy link" text={() => `${location.origin}${location.pathname}?saved=${open.id}#query`} />}
-              {open.mine && <button className="secondary small" type="button" disabled={off} onClick={() => setDialog("change")}>Name and sharing…</button>}
-              {(open.mine || me.role !== "member") && <button className="danger small" type="button" disabled={off} onClick={() => void remove(open)}>Delete</button>}
+              {open.mine && <button className="secondary small" type="button" disabled={fixed} onClick={() => setDialog("change")}>Name and sharing…</button>}
+              {(open.mine || me.role !== "member") && <button className="danger small" type="button" disabled={fixed} onClick={() => void remove(open)}>Delete</button>}
             </div>
           )}
           <SqlEditor ref={editor} value={text} onChange={setText} tables={tables} onRun={() => void run()} />
@@ -139,8 +141,8 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
             <button className="primary" type="button" disabled={off || running || !text.trim()} onClick={() => void run()}>{running ? "Running…" : "Run"}</button>
             {running && <button className="secondary" type="button" onClick={() => abort.current?.abort()}>Cancel</button>}
             <span className="muted grow" title="⌘/Ctrl+Enter runs the selected text, or the whole query. Ctrl+Space opens suggestions; Tab or Enter accepts one.">⌘/Ctrl+Enter</span>
-            {open?.mine && <button className="secondary" type="button" disabled={off || !text.trim() || text === open.query} onClick={() => void act(() => api("PATCH", path, { query: text }), `Saved ${open.name}.`)}>Save changes</button>}
-            <button className="secondary" type="button" disabled={off || !text.trim()} onClick={() => setDialog("new")}>{open ? "Save as new…" : "Save…"}</button>
+            {open?.mine && <button className="secondary" type="button" disabled={fixed || !text.trim() || text === open.query} onClick={() => void act(() => api("PATCH", path, { query: text }), `Saved ${open.name}.`)}>Save changes</button>}
+            <button className="secondary" type="button" disabled={fixed || !text.trim()} onClick={() => setDialog("new")}>{open ? "Save as new…" : "Save…"}</button>
           </div>
         </div>
         <div className={"card result" + (running ? " busy" : "")} aria-busy={running}>
@@ -152,7 +154,7 @@ export function QueryPanel({ d, active, injected }: { d: Database; active: boole
         </div>
         <div className="card side">
           <SchemaList id={d.id} active={active && !off} onInsert={(t) => editor.current?.insert(t)} onColumns={(s) => setTables((x) => ({ ...x, ...s }))} />
-          <SavedQueries id={d.id} active={active} off={off} current={openId ?? undefined} onOpen={openSaved} onLoad={loadText} />
+          <SavedQueries id={d.id} active={active} off={fixed} current={openId ?? undefined} onOpen={openSaved} onLoad={loadText} />
           {history.length > 0 && (
             <div>
               <div className="side-top"><h2 className="sub">History</h2><button className="link" type="button" onClick={() => { mem.set(hk, []); setHistory([]); }}>Clear</button></div>

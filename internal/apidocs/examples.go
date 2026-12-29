@@ -37,20 +37,22 @@ var exampleValues = map[string]any{
 
 // Bodies written by hand: what the schema alone gives would be a bad thing to copy.
 var exampleBodies = map[string]map[string]any{
-	"/databases/{id}/search":          {"query": "rollback", "limit": 20},
-	"/databases/{id}/sql/transaction": {"statements": []any{"UPDATE settings SET value = 'on' WHERE name = 'beta'"}},
-	"/databases/{id}/merge":           {},
-	"/databases/{id}/reset":           {},
-	"/databases/{id}/rotate-key":      {},
-	"/databases/{id}/undelete":        {},
-	"/databases/{id}/backup-policy":   {"enabled": true, "interval_seconds": 86400, "retain": 7},
-	"/databases/{id}/review":          {"title": "Rewrite the setup guide"},
-	"/orgs/{id}/invitations":          {"email": "you@example.com", "role": "member"},
-	"/orgs/{id}/members/{user_id}":    {"role": "admin"},
-	"/orgs/{id}/ip-allowlist":         {"cidrs": []any{"203.0.113.0/24"}},
-	"/orgs/{id}/sso":                  {"issuer": "https://id.example.com", "client_id": "CLIENT_ID"},
-	"/orgs/{id}/delete":               {"confirm_name": "docs"},
-	"/me/delete":                      {"confirm_email": "you@example.com"},
+	"/databases/{id}/search":           {"query": "rollback", "limit": 20},
+	"/databases/{id}/sql/transaction":  {"statements": []any{"UPDATE settings SET value = 'on' WHERE name = 'beta'"}},
+	"/databases/{id}/merge":            {},
+	"/databases/{id}/reset":            {},
+	"/databases/{id}/rotate-key":       {},
+	"/databases/{id}/undelete":         {},
+	"/databases/{id}/backup-policy":    {"enabled": true, "interval_seconds": 86400, "retain": 7},
+	"/databases/{id}/review":           {"title": "Rewrite the setup guide"},
+	"/databases/{id}/access/{user_id}": {"access": "read"},
+	"/orgs/{id}/member-access":         {"access": "read"},
+	"/orgs/{id}/invitations":           {"email": "you@example.com", "role": "member"},
+	"/orgs/{id}/members/{user_id}":     {"role": "admin"},
+	"/orgs/{id}/ip-allowlist":          {"cidrs": []any{"203.0.113.0/24"}},
+	"/orgs/{id}/sso":                   {"issuer": "https://id.example.com", "client_id": "CLIENT_ID"},
+	"/orgs/{id}/delete":                {"confirm_name": "docs"},
+	"/me/delete":                       {"confirm_email": "you@example.com"},
 }
 
 // placeholder names a path parameter: the {id} of /databases/{id} is DATABASE_ID.

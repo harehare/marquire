@@ -19,7 +19,7 @@ marquire invite create teammate@example.com -role member
 marquire upload myproject ./docs
 ```
 
-Every member of the organization can read and write every database in it. To narrow what an assistant or a CI job can reach, limit its [token](tokens.md) to one database. To keep people apart, use separate organizations.
+Every member of the organization can read and write every database in it, unless you [set their access](organizations.md#access-to-each-database): for all of them, or for one person on one database. To narrow what an assistant or a CI job can reach, limit its [token](tokens.md) to one database.
 
 The free plan allows 3 databases and 3 members: see [plan limits](../reference/limits.md).
 

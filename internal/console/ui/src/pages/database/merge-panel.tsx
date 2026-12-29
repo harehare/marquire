@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, idempotencyKey } from "../../api/client";
 import type { Database } from "../../api/types";
 import { useAction } from "../../lib/hooks";
+import { mayWrite } from "../../lib/roles";
 import { useMe } from "../../auth/session";
 import { diffDatabases, diffIsEmpty, type Diff } from "../../lib/diff";
 import { diffDocument, hunks } from "../../lib/docdiff";
@@ -95,7 +96,7 @@ export function MergePanel({ d }: { d: Database }) {
   const act = useAction();
   const me = useMe();
   const [asking, setAsking] = useState<"" | "merge" | "reset" | "fork" | "revert">("");
-  const can = d.state === "active" && me.user.email_verified;
+  const can = d.state === "active" && me.user.email_verified && mayWrite(d);
   const review = useReview(d.id).data;
   const source = useQuery({
     queryKey: ["database", d.branch?.database_id], enabled: !!d.branch, retry: false,

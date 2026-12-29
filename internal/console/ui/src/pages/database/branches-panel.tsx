@@ -7,6 +7,7 @@ import { useMe } from "../../auth/session";
 import { Badge, Table } from "../../components/ui";
 import { DB_NAME_PATTERN, fmt } from "../../lib/format";
 import { useAction } from "../../lib/hooks";
+import { mayWrite } from "../../lib/roles";
 import { databasePath, orgPath } from "../../routes";
 import { MergePanel } from "./merge-panel";
 
@@ -37,7 +38,7 @@ function NewBranch({ d }: { d: Database }) {
               {TTL_CHOICES.map(([s, t]) => <option key={s} value={s}>{t}</option>)}
             </select>
           </label>
-          <button className="primary" type="submit" disabled={d.state !== "active" || !me.user.email_verified}>Create branch</button>
+          <button className="primary" type="submit" disabled={d.state !== "active" || !me.user.email_verified || !mayWrite(d)}>Create branch</button>
         </form>
       </div>
     </div>

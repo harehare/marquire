@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, ApiError } from "../api/client";
-import type { AuditEvent, Delivery, Identity, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSso, OrgSummary, Webhook } from "../api/types";
+import type { Access, AuditEvent, Delivery, Identity, Invitation, IpAllowlist, List, MaintenanceWindow, Member, Org, OrgSso, OrgSummary, Webhook } from "../api/types";
 import { useOrgs } from "../api/hooks";
 import { useMe, useSession } from "../auth/session";
 import { LimitNotices } from "../components/charts";
@@ -11,7 +11,7 @@ import { Badge, LoadError, Loading, Meter, PageHead, Table, Tabs, useHashTab, us
 import { ago, fmt, human, plural, shortIds } from "../lib/format";
 import { activityText } from "../lib/activity";
 import { useAction } from "../lib/hooks";
-import { aRole, ROLE_HELP, rolesFor } from "../lib/roles";
+import { ACCESS, aRole, ROLE_HELP, rolesFor } from "../lib/roles";
 import { orgPath } from "../routes";
 import { useChecked } from "./settings";
 
@@ -257,6 +257,25 @@ function Members({ o, canAdmin }: { o: Org; canAdmin: boolean }) {
           </div>
         </div>
       )}
+    </>
+  );
+}
+
+// What members may do with the databases on which they were given nothing else.
+function MemberAccess({ o }: { o: Org }) {
+  const run = useAction();
+  return (
+    <>
+      <h2>Access to databases</h2>
+      <div className="card">
+        <label>Members, by default
+          <select aria-label="default access of members" value={o.member_access ?? "write"}
+            onChange={(e) => void run(() => api("PUT", `/orgs/${o.id}/member-access`, { access: e.target.value }), "The default access is changed.")}>
+            {(Object.entries(ACCESS) as [Access, string][]).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+        <p className="muted gap-top">For every database, new ones too, unless a member is given another access in the database's settings. It holds from the next request, for their tokens and applications as well. With anything but “{ACCESS.write}”, only owners and admins create databases.</p>
+      </div>
     </>
   );
 }
@@ -527,7 +546,7 @@ export function OrganizationPage() {
       </div>
       <Tabs tabs={tabs} tab={tab} onTab={setTab} />
       <div className="tabpanel" role="tabpanel" id={"panel-" + tab} aria-labelledby={"tab-" + tab}>
-        {tab === "members" && <><Members o={o} canAdmin={canAdmin} /><YourOrganizations current={o.id} /></>}
+        {tab === "members" && <><Members o={o} canAdmin={canAdmin} />{canAdmin && <MemberAccess o={o} />}<YourOrganizations current={o.id} /></>}
         {tab === "security" && <><RequireMfa o={o} /><SingleSignOn o={o} /><AllowedAddresses o={o} /></>}
         {tab === "maintenance" && <WindowCard o={o} />}
         {tab === "webhooks" && <Webhooks o={o} />}

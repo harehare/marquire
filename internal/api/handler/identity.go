@@ -42,7 +42,14 @@ func toUser(u store.User) gen.User {
 
 func toOrg(o store.Org, role store.Role) gen.Org {
 	r := gen.Role(role)
-	return gen.Org{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Role: &r, Suspended: &o.Suspended, CreateTime: o.CreatedAt}
+	out := gen.Org{Id: string(o.ID), Name: o.Name, Plan: o.Plan, Role: &r, Suspended: &o.Suspended, CreateTime: o.CreatedAt}
+
+	if o.MemberAccess != "" { // it was read with the rest
+		a := gen.Access(o.MemberAccess)
+		out.MemberAccess = &a
+	}
+
+	return out
 }
 
 // orgDetail adds the plan's limits and the org's current usage.

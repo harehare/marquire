@@ -7,7 +7,11 @@ export interface Limits { max_databases: number; max_backups_per_database?: numb
 export type LimitOverrides = Partial<Limits>;
 export interface AdminPlan { name: string; limits: Limits }
 export interface OrgUsage { databases: number; members: number; tokens: number; queries_this_month: number; storage_bytes: number }
-export interface Org { id: string; name: string; plan: string; suspended?: boolean; usage: OrgUsage; limits: Limits }
+export interface Org { id: string; name: string; plan: string; suspended?: boolean; usage: OrgUsage; limits: Limits; member_access?: Access }
+// What a member may do with a database; owners and admins may change every one.
+export type Access = "none" | "read" | "write";
+// own: given on this database, not the organization's default or the role's.
+export interface MemberDatabaseAccess { user_id: string; email: string; role: string; access: Access; own: boolean }
 export interface OrgSummary { id: string; name: string; role: string }
 
 export interface Me {
@@ -28,6 +32,7 @@ export interface Database {
   id: string;
   name: string;
   state: DatabaseState;
+  access?: Access; // the caller's own
   mqdb_version: string;
   create_time: string;
   delete_time?: string;

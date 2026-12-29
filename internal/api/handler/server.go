@@ -243,8 +243,14 @@ func (c Caller) Author() string {
 // Can reports whether the caller holds scope (token scopes within the role's limit).
 func (c Caller) Can(scope gen.Scope) bool { return c.p.has(scope) }
 
-// CanUseDatabase reports whether the caller's token reaches database id (a limited token does not reach others).
+// CanUseDatabase reports whether database id is there for the caller: their token reaches it, and
+// their organization lets them at least read it.
 func (c Caller) CanUseDatabase(id ids.DatabaseID) bool { return c.p.mayUse(id) }
+
+// CanWriteDatabase reports whether their organization also lets them change it.
+func (c Caller) CanWriteDatabase(id ids.DatabaseID) bool {
+	return c.p.access(id) == store.AccessWrite
+}
 
 // Authenticate checks the Authorization header. On failure it has already written the
 // problem+json response and returns false.

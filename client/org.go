@@ -14,6 +14,9 @@ type Org struct {
 	Name string `json:"name"`
 	Plan string `json:"plan"`
 	Role string `json:"role,omitempty"`
+	// MemberAccess is what members may do with a database on which they were given no access of
+	// their own. Me tells it; the list of organizations does not.
+	MemberAccess string `json:"member_access,omitempty"`
 }
 
 type Member struct {

@@ -60,9 +60,15 @@ export interface Database {
   /** Set on a deleted database: when it was deleted, and when it is removed for good. */
   delete_time?: string; purge_time?: string;
   mqdb_version: string; create_time: string; config?: DatabaseConfig;
+  /** What the caller may do with it as a member of the organization. A token's scopes can allow less. */
+  access?: Access;
   /** Set on a branch: the database it was copied from, and when it is deleted. */
   branch?: { database_id: string; expire_time: string; shares_pages?: boolean };
 }
+/** What a member may do with a database. Owners and admins may change every one. */
+export type Access = "none" | "read" | "write";
+/** `own`: given to them on this database, not the organization's default or that of an owner or admin. */
+export interface DatabaseAccess { user_id: string; email: string; role: string; access: Access; own: boolean }
 /** One shape of statement a database was asked: its text with literals replaced by ?, and how it fared. */
 export interface Insight {
   shape_id: string; shape: string; queries: number; errors: number;
@@ -624,6 +630,26 @@ export class Marquire {
   /** Deletes an organization without databases for good. Takes a session of an owner, and the organization's name. */
   async deleteOrg(orgId: string, name: string): Promise<void> {
     await this.request("POST", `/v1/orgs/${orgId}/delete`, { confirm_name: name });
+  }
+
+  /** What members may do with databases they have no access of their own to, later ones among them. */
+  async setMemberAccess(orgId: string, access: Access): Promise<void> {
+    await this.request("PUT", `/v1/orgs/${orgId}/member-access`, { access });
+  }
+
+  /** What each member may do with a database. Needs org:admin. */
+  async listDatabaseAccess(databaseId: string): Promise<DatabaseAccess[]> {
+    return (await this.request<{ items: DatabaseAccess[] }>("GET", `/v1/databases/${databaseId}/access`)).data.items;
+  }
+
+  /** Gives a member an access of their own to a database, before the organization's default. */
+  async setDatabaseAccess(databaseId: string, userId: string, access: Access): Promise<DatabaseAccess> {
+    return (await this.request<DatabaseAccess>("PUT", `/v1/databases/${databaseId}/access/${userId}`, { access })).data;
+  }
+
+  /** Takes it back, which leaves the member the organization's default. */
+  async resetDatabaseAccess(databaseId: string, userId: string): Promise<void> {
+    await this.request("DELETE", `/v1/databases/${databaseId}/access/${userId}`);
   }
 
   /** The addresses the organization accepts requests from. Needs org:admin. */

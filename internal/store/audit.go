@@ -54,6 +54,8 @@ const (
 	AuditSessionCreate              AuditAction = "session.create"
 	AuditSessionRevoke              AuditAction = "session.revoke"
 	AuditSessionRevokeOthers        AuditAction = "session.revoke_others"
+	AuditOrgMemberAccess            AuditAction = "org.member_access"
+	AuditDatabaseAccess             AuditAction = "database.access"
 	AuditDatabaseCreate             AuditAction = "database.create"
 	AuditDatabaseUpdate             AuditAction = "database.update"
 	AuditDatabaseTakeover           AuditAction = "database.takeover"

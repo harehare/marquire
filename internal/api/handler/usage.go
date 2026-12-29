@@ -64,10 +64,14 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 	var total store.UsageRow
 
 	for _, r := range rows {
-		if req.Params.DatabaseId != nil && r.DatabaseID != ids.DatabaseID(*req.Params.DatabaseId) {
+		if req.Params.DatabaseId != nil && (r.DatabaseID != ids.DatabaseID(*req.Params.DatabaseId) || !p.mayUse(r.DatabaseID)) {
 			continue
 		}
-		add(byDB, string(r.DatabaseID), r)
+		// The totals are the organization's, which its limits are about; what a database the caller
+		// may not see did is in them, but not told apart.
+		if p.mayUse(r.DatabaseID) {
+			add(byDB, string(r.DatabaseID), r)
+		}
 		add(byDay, r.Day, r)
 		total.Queries += r.Queries
 		total.Errors += r.Errors
@@ -87,7 +91,7 @@ func (s *Server) GetUsage(ctx context.Context, req gen.GetUsageRequestObject) (g
 	size := map[string]store.Instance{}
 
 	for _, in := range insts {
-		if req.Params.DatabaseId == nil || in.DatabaseID == ids.DatabaseID(*req.Params.DatabaseId) {
+		if p.mayUse(in.DatabaseID) && (req.Params.DatabaseId == nil || in.DatabaseID == ids.DatabaseID(*req.Params.DatabaseId)) {
 			size[string(in.DatabaseID)] = in
 			if byDB[string(in.DatabaseID)] == nil {
 				byDB[string(in.DatabaseID)] = &store.UsageRow{}

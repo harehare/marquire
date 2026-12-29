@@ -26,7 +26,7 @@ func (s *Server) ListAlerts(ctx context.Context, _ gen.ListAlertsRequestObject) 
 	full := slices.ContainsFunc(all, func(a store.Alert) bool { return a.Kind == store.AlertStorageFull })
 
 	for _, a := range all {
-		if !p.mayUse(a.DatabaseID) || full && a.Kind == store.AlertStorageNear {
+		if a.DatabaseID == "" && p.dbs != nil || a.DatabaseID != "" && !p.mayUse(a.DatabaseID) || full && a.Kind == store.AlertStorageNear {
 			continue
 		}
 		x := gen.Alert{Kind: gen.AlertKind(a.Kind), OpenTime: a.OpenedAt}

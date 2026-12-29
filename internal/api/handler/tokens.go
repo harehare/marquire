@@ -145,7 +145,8 @@ func (s *Server) CreateToken(ctx context.Context, req gen.CreateTokenRequestObje
 		}
 
 		for _, id := range *req.Body.DatabaseIds {
-			if !p.mayUse(ids.DatabaseID(id)) {
+			// What the member may do with it in another organization is looked at when the token is used.
+			if !p.tokenReaches(ids.DatabaseID(id)) || orgID == p.OrgID && !p.mayUse(ids.DatabaseID(id)) {
 				return nil, errForbidden("this token cannot reach database " + id)
 			}
 
@@ -276,7 +277,7 @@ func (s *Server) RotateToken(ctx context.Context, req gen.RotateTokenRequestObje
 			}
 		}
 
-		if p.dbs != nil && (len(old.DatabaseIDs) == 0 || slices.ContainsFunc(old.DatabaseIDs, func(id ids.DatabaseID) bool { return !p.mayUse(id) })) {
+		if p.dbs != nil && (len(old.DatabaseIDs) == 0 || slices.ContainsFunc(old.DatabaseIDs, func(id ids.DatabaseID) bool { return !p.tokenReaches(id) })) {
 			return errForbidden("the token to rotate reaches databases this one does not")
 		}
 

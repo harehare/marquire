@@ -16,7 +16,7 @@ const dbs = { items: [{ id: "d1", name: "notes", state: "active", mqdb_version: 
 
 function mockApi(extra: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = Object.defineProperties({
-    "GET /config.json": {}, "GET /v1/oauth/providers": { items: [] }, "GET /v1/me": me, "GET /v1/databases": dbs,
+    "GET /config.json": {}, "GET /v1/oauth/providers": { items: [] }, "GET /v1/me": me, "GET /v1/databases": dbs, "GET /v1/databases/d1/access": { items: [] },
     "GET /v1/usage": { month: "2026-12", queries_limit: 1000, days: [], totals: { queries: 3, errors: 0, bytes_out: 0, running_seconds: 0 }, databases: [{ database_id: "d1", document_count: 2, size_bytes: 2048, queries: 3, errors: 0, bytes_out: 0, running_seconds: 0 }] },
   } as Record<string, unknown>, Object.getOwnPropertyDescriptors(extra));
   const calls: string[] = [];
@@ -781,6 +781,55 @@ describe("console", () => {
     // Not linked by this administrator yet: requiring it could lock them out.
     expect(await screen.findByRole("button", { name: "Require it" })).toBeDisabled();
     expect(calls).not.toContain("PUT /v1/orgs/o1/sso/requirement");
+  });
+
+  it("lets an administrator set what members may do with a database, and by default", async () => {
+    sessionStorage.setItem("marquire.session", "s3");
+    const org = { ...me.org, member_access: "read" };
+    const calls = mockApi({
+      "GET /v1/me": { ...me, org }, "GET /v1/orgs/o1": org, "GET /v1/orgs": { items: [{ id: "o1", name: "acme", role: "owner" }] }, "GET /v1/orgs/o1/members": { items: [] },
+      "GET /v1/databases/d1": { ...dbs.items[0], access: "write" },
+      "GET /v1/databases/d1/access": { items: [{ user_id: "u1", email: "a@example.com", role: "owner", access: "write", own: false }, { user_id: "u2", email: "b@example.com", role: "member", access: "none", own: true }] },
+      "PUT /v1/databases/d1/access/u2": {}, "DELETE /v1/databases/d1/access/u2": {}, "PUT /v1/orgs/o1/member-access": {},
+    });
+    const page = mount("/databases/d1#settings");
+    const access = await screen.findByRole("combobox", { name: "access of b@example.com" });
+    expect(access).toHaveValue("none");
+    expect(screen.queryByRole("combobox", { name: "access of a@example.com" })).toBeNull();
+    await userEvent.selectOptions(access, "Read and write");
+    await waitFor(() => expect(calls).toContain("PUT /v1/databases/d1/access/u2"));
+    await userEvent.selectOptions(access, "Default (read only)");
+    await waitFor(() => expect(calls).toContain("DELETE /v1/databases/d1/access/u2"));
+    page.unmount();
+    mount("/orgs/o1/settings/organization");
+    const usual = await screen.findByRole("combobox", { name: "default access of members" });
+    expect(usual).toHaveValue("read");
+    await userEvent.selectOptions(usual, "No access");
+    await waitFor(() => expect(calls).toContain("PUT /v1/orgs/o1/member-access"));
+  });
+
+  it("offers one who may only read nothing that writes", async () => {
+    sessionStorage.setItem("marquire.session", "s3");
+    const d = { ...dbs.items[0], access: "read" };
+    mockApi({
+      "GET /v1/me": { ...me, role: "member", org: { ...me.org, member_access: "read" } }, "GET /v1/databases": { items: [d] }, "GET /v1/databases/d1": d,
+      "GET /v1/databases/d1/backups": { items: [] }, "GET /v1/databases/d1/backup-policy": { enabled: false, interval_seconds: 86400, retain: 7 },
+      "POST /v1/databases/d1/sql": [{ path: "a.md", title: "A" }],
+    });
+    const page = mount("/databases/d1#query");
+    expect(await screen.findByText(/You can read this database, not change it/)).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Query" }), "SELECT 1");
+    expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save…" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("tab", { name: "Documents" }));
+    await screen.findByText(/^1 document$/);
+    expect(screen.queryByRole("button", { name: "Add documents" })).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Backups" }));
+    expect(await screen.findByRole("button", { name: "Back up now" })).toBeDisabled();
+    page.unmount();
+    mount("/databases");
+    expect(await screen.findByText("Read only")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create database" })).toBeNull();
   });
 
   it("goes to an organization's provider from the log-in screen", async () => {

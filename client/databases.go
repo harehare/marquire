@@ -14,6 +14,9 @@ type Database struct {
 	MqdbVersion string         `json:"mqdb_version"`
 	Config      DatabaseConfig `json:"config"`
 	CreateTime  string         `json:"create_time"`
+	// Access is what the caller may do with it as a member of the organization: AccessRead or
+	// AccessWrite. The scopes of a token can allow less.
+	Access string `json:"access,omitempty"`
 	// DeleteTime and PurgeTime are set on a deleted database: when it was deleted, and when it
 	// is removed for good.
 	DeleteTime string `json:"delete_time,omitempty"`

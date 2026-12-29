@@ -18,7 +18,7 @@ func (s *Store) DeleteUser(ctx context.Context, userID, email string) error {
 		return err
 	}
 
-	for _, table := range []string{"oauth_grants", "tokens", "memberships", "recovery_codes", "email_tokens", "identities", "ci_trusts", "branch_writers", "notification_mutes"} {
+	for _, table := range []string{"oauth_grants", "tokens", "memberships", "recovery_codes", "email_tokens", "identities", "ci_trusts", "branch_writers", "notification_mutes", "database_access"} {
 		if _, err := s.exec(ctx, `DELETE FROM `+table+` WHERE user_id = ?`, userID); err != nil {
 			return err
 		}
@@ -60,7 +60,7 @@ func (s *Store) RetireOrg(ctx context.Context, orgID ids.OrgID) error {
 		return err
 	}
 
-	for _, table := range []string{"oauth_grants", "webhooks", "backup_policies", "maintenance_windows", "invitations", "usage_alerts", "alerts", "idempotency_keys", "tokens", "saved_queries", "org_sso", "ci_trusts", "memberships"} {
+	for _, table := range []string{"oauth_grants", "webhooks", "backup_policies", "maintenance_windows", "invitations", "usage_alerts", "alerts", "idempotency_keys", "tokens", "saved_queries", "org_sso", "ci_trusts", "database_access", "memberships"} {
 		if _, err := s.exec(ctx, `DELETE FROM `+table+` WHERE org_id = ?`, orgID); err != nil {
 			return err
 		}

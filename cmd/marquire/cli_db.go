@@ -18,6 +18,7 @@ var dbCommands map[string]func(context.Context, *client.Client, []string) error
 func init() {
 	dbCommands = map[string]func(context.Context, *client.Client, []string) error{
 		"ls":                dbLs,
+		"access":            dbAccess,
 		"create":            dbCreate,
 		"protect":           dbProtect,
 		"unprotect":         dbProtect,

@@ -9,6 +9,12 @@ import (
 	"github.com/harehare/marquire/internal/store"
 )
 
+// operationDatabase is the database an operation is on: each is on one.
+func operationDatabase(o store.Operation) ids.DatabaseID {
+	db, _ := strings.CutPrefix(o.Target, "databases/")
+	return ids.DatabaseID(db)
+}
+
 func (s *Server) ListOperations(ctx context.Context, req gen.ListOperationsRequestObject) (gen.ListOperationsResponseObject, error) {
 	p, err := need(ctx, gen.DbRead)
 	if err != nil {
@@ -27,6 +33,9 @@ func (s *Server) ListOperations(ctx context.Context, req gen.ListOperationsReque
 
 	out := gen.OperationList{Items: make([]gen.Operation, 0, len(items)), NextPageToken: nextToken(next)}
 	for _, o := range items {
+		if !p.mayUse(operationDatabase(o)) {
+			continue
+		}
 		out.Items = append(out.Items, toOperation(o))
 	}
 
@@ -48,7 +57,7 @@ func (s *Server) GetOperation(ctx context.Context, req gen.GetOperationRequestOb
 		return nil, err
 	}
 
-	if db, _ := strings.CutPrefix(o.Target, "databases/"); !p.mayUse(ids.DatabaseID(db)) {
+	if !p.mayUse(operationDatabase(o)) {
 		return nil, errNotFound("operation")
 	}
 
@@ -61,7 +70,20 @@ func (s *Server) CancelOperation(ctx context.Context, req gen.CancelOperationReq
 		return nil, err
 	}
 
-	o, err := s.cfg.Store.CancelOperation(ctx, p.OrgID, req.Id, s.cfg.Now())
+	o, err := s.cfg.Store.GetOperation(ctx, p.OrgID, req.Id)
+	if err == store.ErrNotFound || err == nil && !p.mayUse(operationDatabase(o)) {
+		return nil, errNotFound("operation")
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if p.access(operationDatabase(o)) != store.AccessWrite {
+		return nil, errReadOnly()
+	}
+
+	o, err = s.cfg.Store.CancelOperation(ctx, p.OrgID, req.Id, s.cfg.Now())
 	if err == store.ErrNotFound {
 		return nil, errNotFound("operation")
 	}

@@ -6,6 +6,7 @@ The binary that runs the service is also its client. It saves the URL and a toke
 | --- | --- |
 | `signup`, `login`, `logout`, `whoami` | Your account |
 | `db ls \| create <name> \| rm <db>` | Databases |
+| `db access <db> [<email> none\|read\|write\|default]`, `member access [none\|read\|write]` | What each member may do with a database, and the organization's default: [access](../guides/organizations.md#access-to-each-database) |
 | `db branch <db> <name> [-ttl 72h]` | A branch that deletes itself, starting as the database is now: [branches](../guides/branches.md) |
 | `db detach <branch>` | Keep a branch that shares its source's pages: it becomes a database of its own |
 | `db review ls\|request\|show\|approve\|close`, `db require-review <db>` | [Review a branch before it is merged](../guides/branches.md#review-before-merging) |

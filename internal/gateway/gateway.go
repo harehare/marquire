@@ -35,10 +35,16 @@ type Caller struct {
 	// UserID is whose changes the caller's are; "" when they are not a member's own (a CI workflow).
 	UserID string
 	Can    func(scope gen.Scope) bool
-	// CanUseDatabase is nil for a token that reaches every database of the org.
+	// CanUseDatabase is nil for a caller that reaches every database of the org.
 	CanUseDatabase func(ids.DatabaseID) bool
+	// CanWriteDatabase is nil for a caller that may change every database it reaches.
+	CanWriteDatabase func(ids.DatabaseID) bool
 	// AllowsRequest says whether the organization accepts the address of a request; nil means any.
 	AllowsRequest func(r *http.Request) bool
+}
+
+func (c Caller) mayWrite(id ids.DatabaseID) bool {
+	return c.CanWriteDatabase == nil || c.CanWriteDatabase(id)
 }
 
 // Auth authenticates requests and writes errors in the API's problem+json shape.
@@ -392,7 +398,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rt route) {
 		return
 	}
 
-	if rt.reads || (rt.path == "/sql" && asksReadOnly(r)) {
+	if rt.reads || (rt.path == "/sql" && asksReadOnly(r)) || !caller.mayWrite(id) {
 		caller = readOnly(caller)
 	}
 
@@ -614,6 +620,10 @@ func (g *Gateway) checkDatabase(r *http.Request, rt route, caller Caller, id ids
 	// A limited token cannot tell a database it may not use from one that does not exist.
 	if caller.CanUseDatabase != nil && !caller.CanUseDatabase(id) {
 		return false, db, refuseNotFound
+	}
+
+	if rt.scope != gen.DbRead && !caller.mayWrite(id) {
+		return false, db, &refusal{"forbidden", http.StatusForbidden, problem.Forbidden, "Forbidden", "you may only read this database; an owner or admin of the organization can let you change it", 0}
 	}
 
 	// Scoped to the caller's org: another tenant's database is indistinguishable from a missing one.

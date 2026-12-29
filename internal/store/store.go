@@ -68,6 +68,9 @@ type Org struct {
 	Suspended bool
 	// LimitOverrides are limits an operator set for this organization alone, over its plan's.
 	LimitOverrides plan.Override
+	// MemberAccess is what a member may do with a database on which nobody gave them an access of
+	// their own.
+	MemberAccess Access
 }
 
 type Membership struct {
@@ -93,6 +96,9 @@ type TokenHolder struct {
 	// The organization's.
 	AllowedCIDRs                         []string
 	RequireMFA, RequireSSO, OrgSuspended bool
+	MemberAccess                         Access
+	// OwnAccess says that ListDatabaseAccess has something for them.
+	OwnAccess bool
 }
 
 // Member is a user's membership in an org.
@@ -223,6 +229,15 @@ const (
 	RoleOwner  Role = "owner"
 	RoleAdmin  Role = "admin"
 	RoleMember Role = "member"
+)
+
+// Access is what a member may do with a database. Owners and admins may do anything with every one.
+type Access string
+
+const (
+	AccessNone  Access = "none"
+	AccessRead  Access = "read"
+	AccessWrite Access = "write"
 )
 
 // DatabaseState is where a database is in its life.
@@ -823,6 +838,20 @@ type Store interface {
 	// SessionAddresses lists where the user's sessions, ended ones too, were started and last used.
 	SessionAddresses(ctx context.Context, userID string) ([]string, error)
 	SetOrgAllowedCIDRs(ctx context.Context, orgID ids.OrgID, cidrs []string) error
+	SetOrgMemberAccess(ctx context.Context, orgID ids.OrgID, a Access) error
+
+	// ListDatabaseAccess returns the access a member was given on databases, and on the branches of
+	// those, which follow them. The organization's MemberAccess goes for the rest.
+	ListDatabaseAccess(ctx context.Context, orgID ids.OrgID, userID string) (map[ids.DatabaseID]Access, error)
+	// ListAccessTo returns the access members were given on one database, by user. For a branch it is
+	// that on the database it was made from.
+	ListAccessTo(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID) (map[string]Access, error)
+	// PutDatabaseAccess gives a member an access of their own on a database that is not a branch.
+	PutDatabaseAccess(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID, userID string, a Access, at time.Time) error
+	// DeleteDatabaseAccess takes it back, which leaves MemberAccess; ErrNotFound if there is none.
+	DeleteDatabaseAccess(ctx context.Context, orgID ids.OrgID, id ids.DatabaseID, userID string) error
+	// CopyDatabaseAccess gives members on a database made from another what they have on that one.
+	CopyDatabaseAccess(ctx context.Context, orgID ids.OrgID, from, to ids.DatabaseID, at time.Time) error
 	// LockOrg serializes quota checks for one org until the transaction ends.
 	LockOrg(ctx context.Context, id ids.OrgID) error
 	ListOrgsForUser(ctx context.Context, userID string, p Page) ([]OrgMembership, *Cursor, error)

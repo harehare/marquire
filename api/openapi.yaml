@@ -1017,6 +1017,23 @@ paths:
       responses:
         '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/MfaRequirement'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /orgs/{id}/member-access:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    put:
+      operationId: setMemberAccess
+      tags: [organizations]
+      summary: Set what members may do with databases they were given no access to of their own
+      description: |
+        `write` is how an organization starts. It goes for every database, those made later among them, on which a member
+        has no access of their own (`PUT /databases/{id}/access/{user_id}`). Unless it is `write`, only owners and
+        admins make new databases. Owners and admins reach every database whatever it is. It takes effect on the next
+        request, for every token of the members. `GET /orgs/{id}` tells what it is.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AccessSetting'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/AccessSetting'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /orgs/{id}/sso:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1275,6 +1292,41 @@ paths:
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       responses:
         '202': {$ref: '#/components/responses/OperationAccepted'}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/access:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: listDatabaseAccess
+      tags: [databases]
+      summary: What each member of the organization may do with a database. Owners and admins
+      description: A branch follows the database it was made from.
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/DatabaseAccessList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /databases/{id}/access/{user_id}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: user_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    put:
+      operationId: setDatabaseAccess
+      tags: [databases]
+      summary: Give a member an access of their own to a database
+      description: |
+        It goes before the organization's `member_access`, and takes effect on the next request, for every token of the
+        member. With `none` the database answers 404 to them and is left out of lists. The branches of the database
+        follow it, and cannot be given one of their own (409). Nor can an owner or admin, who reach every database.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AccessSetting'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/MemberDatabaseAccess'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: resetDatabaseAccess
+      tags: [databases]
+      summary: Take a member's own access back, which leaves them the organization's `member_access`
+      responses:
+        '204': {description: Reset}
         default: {$ref: '#/components/responses/Problem'}
   /databases/{id}/wake:
     parameters: [{$ref: '#/components/parameters/Id'}]
@@ -2109,6 +2161,7 @@ components:
         suspended: {type: boolean, description: 'A platform administrator has suspended the organization'}
         limits: {$ref: '#/components/schemas/Limits'}
         usage: {$ref: '#/components/schemas/Usage'}
+        member_access: {allOf: [{$ref: '#/components/schemas/Access'}], description: 'What members may do with a database on which they were given no access of their own. Given by GET of the organization and by /me'}
         create_time: {type: string, format: date-time}
     OrgCreate:
       type: object
@@ -2131,6 +2184,30 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Org'}}
         next_page_token: {type: string}
+    Access:
+      type: string
+      enum: [none, read, write]
+      description: What a member may do with a database
+    AccessSetting:
+      type: object
+      required: [access]
+      additionalProperties: false
+      properties:
+        access: {$ref: '#/components/schemas/Access'}
+    MemberDatabaseAccess:
+      type: object
+      required: [user_id, email, role, access, own]
+      properties:
+        user_id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        access: {$ref: '#/components/schemas/Access'}
+        own: {type: boolean, description: 'Whether it was given to them on this database. Otherwise it is the organization''s `member_access`, or that of an owner or admin'}
+    DatabaseAccessList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/MemberDatabaseAccess'}}
     MfaRequirement:
       type: object
       required: [required]
@@ -2813,6 +2890,7 @@ components:
             state: {type: string, enum: [running, starting, stopped, compacting], description: '`stopped` is scaled to zero: the next query starts it. `compacting` is stopped for a compaction, and refuses queries until it is done'}
             reclaimable_bytes: {type: integer, format: int64, description: 'What a compaction would reclaim, by a trial vacuum of a copy of the store. Absent if never measured, and after a compaction'}
             reclaimable_measured_time: {type: string, format: date-time}
+        access: {allOf: [{$ref: '#/components/schemas/Access'}], description: 'What the caller may do with it as a member of the organization. The scopes of a token can allow less. Given by the list and GET of a database'}
         create_time: {type: string, format: date-time}
         delete_time: {type: string, format: date-time, description: 'Set on a deleted database'}
         purge_time: {type: string, format: date-time, description: 'When a deleted database is removed for good'}

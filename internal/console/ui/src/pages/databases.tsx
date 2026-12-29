@@ -122,6 +122,7 @@ function RecentlyDeleted() {
 export function DatabasesPage() {
   useTitle("Databases");
   const me = useMe();
+  const creates = me.role !== "member" || (me.org.member_access ?? "write") === "write";
   const qc = useQueryClient();
   const dbs = useDatabases();
   const items = dbs.data?.items;
@@ -164,6 +165,7 @@ export function DatabasesPage() {
           <Link className="tile-name" to={databasePath(me.org.id, d.id)}>{d.name}</Link>
           {serving ? <span title={SERVING_HINT[serving]}><Badge state={"serving-" + serving}>{SERVING_LABEL[serving]}</Badge></span> : <Badge state={d.state} />}
         </div>
+        {d.access === "read" && <div className="muted">Read only</div>}
         {d.branch && <div className="tile-source"><BranchBadge /> <span className="muted">of {source ? <Link to={databasePath(me.org.id, source.id)}>{source.name}</Link> : "another database"}</span></div>}
         <div className="muted">{facts}{reclaim}</div>
         <div className="tile-foot muted">
@@ -176,7 +178,7 @@ export function DatabasesPage() {
 
   return (
     <div>
-      <PageHead title="Databases">{list.length ? <CreateForm /> : null}</PageHead>
+      <PageHead title="Databases">{list.length && creates ? <CreateForm /> : null}</PageHead>
       <PageSub>Each database holds Markdown documents that you can query with SQL.</PageSub>
       <LimitNotices org={me.org} />
       <AlertNotices />
@@ -194,6 +196,11 @@ export function DatabasesPage() {
             {recent.data ? <ActivityCard events={recent.data} names={new Map(list.map((d) => [d.id, d.name]))} /> : null}
           </div>
           {queried && <StartCard />}
+        </div>
+      ) : !creates ? (
+        <div className="card">
+          <h2 className="sub">No databases yet</h2>
+          <p className="muted">You see the databases of {me.org.name} that an owner or admin gives you access to.</p>
         </div>
       ) : (
         <div className="card">

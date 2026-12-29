@@ -9,7 +9,7 @@ A token belongs to one user in one organization. It has scopes, an optional expi
 | `db:admin` | Managing databases |
 | `org:admin` | Managing the organization |
 
-What a token can actually do is its scopes intersected with your role, checked on every request.
+What a token can actually do is its scopes intersected with your role and your [access to the database](organizations.md#access-to-each-database), checked on every request.
 
 ```sh
 marquire token create ci -scope db:read -db docs -days 30

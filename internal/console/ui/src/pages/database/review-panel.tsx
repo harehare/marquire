@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { Database } from "../../api/types";
 import { useAction } from "../../lib/hooks";
+import { mayWrite } from "../../lib/roles";
 import { useMe } from "../../auth/session";
 
 export interface Review { branch_id: string; title: string; requested_by: string; revision: number; approved: boolean; approved_by?: string; changed_by: string[]; merging: boolean }
@@ -21,7 +22,7 @@ export function ReviewPanel({ d, preview }: { d: Database; preview: (revision: n
   const me = useMe();
   const client = useQueryClient();
   const q = useReview(d.id);
-  const can = d.state === "active" && me.user.email_verified;
+  const can = d.state === "active" && me.user.email_verified && mayWrite(d);
   const go = async (method: "POST" | "DELETE", path: string, body: unknown, ok: string) => {
     await act(() => api(method, `/databases/${d.id}/review${path}`, body), ok);
     await client.invalidateQueries({ queryKey: ["review", d.id] });

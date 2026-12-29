@@ -62,6 +62,7 @@ func commandGroups() []commandGroup {
 			{name: "db", about: "create, branch, inspect and delete databases", subs: []command{
 				{name: "ls", about: "list the databases and branches"},
 				{name: "create", args: "<name>", about: "make a database", flags: dbFlags("create")},
+				{name: "access", args: "<db> [<email|user-id> none|read|write|default]", about: "show what each member may do with a database, or set it for one"},
 				{name: "rm", args: "[-purge] <db>", about: "delete a database; it can be brought back for a while", more: "  -purge  remove it at once, for good"},
 				{name: "deleted", about: "list what can still be brought back"},
 				{name: "undelete", args: "<id|name> [new name]", about: "bring a deleted database back"},
@@ -114,7 +115,8 @@ func commandGroups() []commandGroup {
 		{"Organization", []command{
 			{name: "org", about: "the organizations you belong to", subs: []command{{name: "ls", about: "list them"}, {name: "create", args: "<name>", about: "make one"},
 				{name: "rename", args: "<new-name>", about: "rename the one you work in"}, {name: "delete", args: "<name>", about: "delete the one you work in, once it has no databases"}}},
-			{name: "member", about: "who is in the organization", subs: []command{{name: "ls", about: "list the members"}, {name: "role", args: "<email|user-id> member|admin|owner", about: "change what one may do"}, {name: "rm", args: "<email|user-id>", about: "remove one"}}},
+			{name: "member", about: "who is in the organization", subs: []command{{name: "ls", about: "list the members"}, {name: "role", args: "<email|user-id> member|admin|owner", about: "change what one may do"}, {name: "rm", args: "<email|user-id>", about: "remove one"},
+				{name: "access", args: "[none|read|write]", about: "show or set what members may do with databases they have no access of their own to"}}},
 			{name: "invite", about: "invite people", subs: []command{
 				{name: "create", args: "<email>", about: "send an invitation", more: "  -role role  member (default), admin or owner"}, {name: "ls", about: "list the open ones"},
 				{name: "rm", args: "<id>", about: "withdraw one"}, {name: "accept", args: "<token>", about: "join, with the token you were mailed"},

@@ -164,6 +164,7 @@ func (s *Server) ListDatabases(ctx context.Context, req gen.ListDatabasesRequest
 	for _, d := range items {
 		if p.mayUse(d.ID) {
 			g := toDatabase(d)
+			setAccess(&g, p)
 			if d.DeletedAt != nil {
 				g.State, g.DeleteTime, g.PurgeTime = gen.DatabaseStateDeleted, d.DeletedAt, d.PurgeAt
 			}
@@ -194,6 +195,8 @@ func (s *Server) GetDatabase(ctx context.Context, req gen.GetDatabaseRequestObje
 	}
 	tag := etag(d.Version)
 	out := toDatabase(d)
+	setAccess(&out, p)
+
 	if in, err := s.cfg.Store.GetInstance(ctx, d.ID); err == nil && d.State == store.DatabaseActive {
 		setServing(&out, in)
 	}
@@ -215,6 +218,11 @@ func (s *Server) CreateDatabase(ctx context.Context, req gen.CreateDatabaseReque
 		return nil, err
 	}
 	b := req.Body
+
+	// Where members are not to change every database, handing them out is the administrators'.
+	if !p.manages() && p.memberAccess != store.AccessWrite {
+		return nil, errForbidden("in this organization only an owner or admin creates databases")
+	}
 
 	op, err := s.idempotent(ctx, p.OrgID, req.Params.IdempotencyKey, "createDatabase", b, func(tx store.Store) (operationResult, error) {
 		if err := s.canReplicate(b.Config); err != nil {
