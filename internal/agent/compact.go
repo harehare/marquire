@@ -30,6 +30,10 @@ import (
 // the control plane asks for next. A finished vacuum leaves a marker named after the op, so a
 // retry does not vacuum again.
 func (a *Agent) compact(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
+	c, ok := e.(compactor)
+	if !ok {
+		return rejected("%s stores cannot be compacted", e.name())
+	}
 	id := op.DatabaseID
 	storePath := a.storePath(e, id)
 	marker := filepath.Join(a.instDir(id), "compacted-"+op.BackupID)
@@ -55,7 +59,7 @@ func (a *Agent) compact(ctx context.Context, e engine, op agentapi.Op) agentapi.
 			return failed("%v", err)
 		}
 
-		before, err := a.vacuum(ctx, e, id, storePath)
+		before, err := a.vacuum(ctx, e, c, id, storePath)
 		if err != nil {
 			return failed("%v", err)
 		}
@@ -79,10 +83,12 @@ func (a *Agent) compact(ctx context.Context, e engine, op agentapi.Op) agentapi.
 
 // catchUp copies what has been written so far into every backup and the replica.
 func (a *Agent) catchUp(ctx context.Context, e engine, id, version, storePath string, replicated bool) error {
-	dones, _ := filepath.Glob(filepath.Join(a.Dir, "backups", id, "*.done"))
-	for _, done := range dones {
-		if d := strings.TrimSuffix(done, ".done"); !isReplica(filepath.Base(d)) {
-			a.archive(ctx, e, storePath, d)
+	if p, ok := e.(pointInTime); ok {
+		dones, _ := filepath.Glob(filepath.Join(a.Dir, "backups", id, "*.done"))
+		for _, done := range dones {
+			if d := strings.TrimSuffix(done, ".done"); !isReplica(filepath.Base(d)) {
+				a.archive(ctx, p, storePath, d)
+			}
 		}
 	}
 
@@ -96,7 +102,7 @@ func (a *Agent) catchUp(ctx context.Context, e engine, id, version, storePath st
 }
 
 // vacuum compacts the store with archiving paused and returns its size before.
-func (a *Agent) vacuum(ctx context.Context, e engine, id, storePath string) (before int64, err error) {
+func (a *Agent) vacuum(ctx context.Context, e engine, c compactor, id, storePath string) (before int64, err error) {
 	a.dbs.setCompacting(id, true)
 	defer a.dbs.setCompacting(id, false)
 
@@ -106,7 +112,7 @@ func (a *Agent) vacuum(ctx context.Context, e engine, id, storePath string) (bef
 	before = fileSize(storePath)
 
 	// A branch still reads its pages from its base: that is what compacting copies into the branch.
-	return before, e.compact(ctx, storePath, a.basePath(e, id))
+	return before, c.compact(ctx, storePath, a.basePath(e, id))
 }
 
 // holdsProcess says whether a server this agent started for the database may still be running.
@@ -132,6 +138,10 @@ func (a *Agent) holdsProcess(id string) bool {
 // not touched. A database that is running is refused (a copy of a file being written may not
 // open), as is one without room for the copy, so a measurement never fills the disk.
 func (a *Agent) measure(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
+	c, ok := e.(compactor)
+	if !ok {
+		return rejected("%s stores cannot be compacted", e.name())
+	}
 	id := op.DatabaseID
 	storePath := a.storePath(e, id)
 
@@ -156,7 +166,7 @@ func (a *Agent) measure(ctx context.Context, e engine, op agentapi.Op) agentapi.
 		return failed("copy: %v", err)
 	}
 
-	if err := e.compact(ctx, tmp, ""); err != nil {
+	if err := c.compact(ctx, tmp, ""); err != nil {
 		return failed("measuring a copy: %v", err)
 	}
 
@@ -190,6 +200,10 @@ func copyFile(from, to string) error {
 // takes the base backup next. The base is only read, and may be running. The steps leave marks so
 // a retry does not repeat them: the vacuum's marker first, then the log, then the branch mark goes.
 func (a *Agent) detach(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
+	c, ok := e.(compactor)
+	if !ok {
+		return rejected("%s has no branches", e.name())
+	}
 	id := op.DatabaseID
 	dir := a.instDir(id)
 	storePath := a.storePath(e, id)
@@ -209,7 +223,7 @@ func (a *Agent) detach(ctx context.Context, e engine, op agentapi.Op) agentapi.O
 	note, err := os.ReadFile(marker)
 
 	if err != nil {
-		before, err := a.vacuum(ctx, e, id, storePath)
+		before, err := a.vacuum(ctx, e, c, id, storePath)
 		if err != nil {
 			return failed("%v", err)
 		}
@@ -220,8 +234,8 @@ func (a *Agent) detach(ctx context.Context, e engine, op agentapi.Op) agentapi.O
 		}
 	}
 	// Standalone now. A log is what point-in-time restore and backups need.
-	if !e.hasLog(storePath) {
-		if err := e.startLog(ctx, storePath); err != nil {
+	if p, ok := e.(pointInTime); ok && !p.hasLog(storePath) {
+		if err := p.startLog(ctx, storePath); err != nil {
 			return failed("cannot start a log for the standalone store: %v", err)
 		}
 	}

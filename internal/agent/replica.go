@@ -211,6 +211,12 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 		}
 	}
 
+	// Without a log to add to a copy, each one is a new base.
+	p, ok := e.(pointInTime)
+	if !ok {
+		current = ""
+	}
+
 	if current == "" {
 		dir := a.backupDir(databaseID, replicaID(epoch, next))
 		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
@@ -228,7 +234,7 @@ func (a *Agent) replicate(ctx context.Context, databaseID, version string, fresh
 		current = dir
 	} else {
 		a.archiveMu.Lock()
-		err := e.archive(ctx, storePath, current)
+		err := p.archive(ctx, storePath, current)
 		a.archiveMu.Unlock()
 
 		if err != nil {

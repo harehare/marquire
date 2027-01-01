@@ -183,6 +183,10 @@ func (a *Agent) backup(ctx context.Context, e engine, op agentapi.Op) agentapi.O
 // restore builds the new database's store from a backup held on this host. The instance does not
 // exist yet; once the store is there, starting the instance just opens it.
 func (a *Agent) restore(ctx context.Context, e engine, op agentapi.Op) agentapi.OpReport {
+	p, hasPointInTime := e.(pointInTime)
+	if op.ToTime != "" && !hasPointInTime {
+		return rejected("%s cannot restore to a point in time", e.name())
+	}
 	src := a.backupDir(op.SourceDatabaseID, op.BackupID)
 	if ok, err := a.ensureLocal(ctx, op.SourceDatabaseID, op.BackupID); err != nil {
 		return agentapi.OpReport{State: store.InstanceOpFailed, Message: "fetch the backup: " + err.Error()}
@@ -218,8 +222,10 @@ func (a *Agent) restore(ctx context.Context, e engine, op agentapi.Op) agentapi.
 		return failure(err)
 	}
 
-	if err := e.startLog(ctx, storePath); err != nil {
-		a.Log.Warn("restored store has no write-ahead log", "database", op.DatabaseID, "error", err)
+	if hasPointInTime {
+		if err := p.startLog(ctx, storePath); err != nil {
+			a.Log.Warn("restored store has no write-ahead log", "database", op.DatabaseID, "error", err)
+		}
 	}
 
 	return agentapi.OpReport{State: store.InstanceOpSucceeded, Bytes: fileSize(storePath)}
@@ -287,6 +293,11 @@ func (a *Agent) archiveAll(ctx context.Context) {
 			continue
 		}
 
+		p, ok := e.(pointInTime)
+		if !ok {
+			continue
+		}
+
 		storePath := a.storePath(e, id)
 		if !exists(storePath) {
 			continue
@@ -301,12 +312,12 @@ func (a *Agent) archiveAll(ctx context.Context) {
 			if isReplica(filepath.Base(strings.TrimSuffix(done, ".done"))) {
 				continue // replicate keeps these
 			}
-			a.archive(ctx, e, storePath, strings.TrimSuffix(done, ".done"))
+			a.archive(ctx, p, storePath, strings.TrimSuffix(done, ".done"))
 		}
 	}
 }
 
-func (a *Agent) archive(ctx context.Context, e engine, storePath, dir string) {
+func (a *Agent) archive(ctx context.Context, p pointInTime, storePath, dir string) {
 	a.archiveMu.Lock()
 	defer a.archiveMu.Unlock()
 
@@ -317,7 +328,7 @@ func (a *Agent) archive(ctx context.Context, e engine, storePath, dir string) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	err := e.archive(ctx, storePath, dir)
+	err := p.archive(ctx, storePath, dir)
 	switch {
 	case err == nil:
 		a.archiveFailures.clear(dir)

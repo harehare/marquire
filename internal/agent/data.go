@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"time"
 )
 
 // DataPath is where the control plane's gateway reaches this agent's databases. The zero value
@@ -75,14 +74,10 @@ func (d DataPath) check() error {
 	return nil
 }
 
-// dataClient calls this agent's own servers.
-func (a *Agent) dataClient(timeout time.Duration) *http.Client {
-	return &http.Client{Transport: a.dataTransport, Timeout: timeout}
-}
-
-func newDataTransport(d DataPath) http.RoundTripper {
+// clientTLS is how the agent dials its own servers; nil for plain text.
+func (d DataPath) clientTLS() *tls.Config {
 	if !d.secure() {
-		return http.DefaultTransport
+		return nil
 	}
 
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
@@ -91,6 +86,16 @@ func newDataTransport(d DataPath) http.RoundTripper {
 	}
 	// The certificate names the address the gateway uses, not the one dialled here.
 	cfg.ServerName = d.advertise()
+
+	return cfg
+}
+
+func newDataTransport(d DataPath) http.RoundTripper {
+	cfg := d.clientTLS()
+	if cfg == nil {
+		return http.DefaultTransport
+	}
+
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig, t.Proxy = cfg, nil
 
@@ -110,10 +115,10 @@ func (d DataPath) endpoints(listening string) (local, reported string, err error
 	}
 
 	if !d.secure() {
-		return "http://" + net.JoinHostPort(host, port), net.JoinHostPort(host, port), nil
+		return net.JoinHostPort(host, port), net.JoinHostPort(host, port), nil
 	}
 
-	return "https://" + net.JoinHostPort(host, port), "https://" + net.JoinHostPort(d.advertise(), port), nil
+	return net.JoinHostPort(host, port), "https://" + net.JoinHostPort(d.advertise(), port), nil
 }
 
 // absData resolves the certificate paths: servers run in other directories.

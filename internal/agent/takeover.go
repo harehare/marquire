@@ -129,8 +129,10 @@ func (a *Agent) rebuild(ctx context.Context, e engine, in agentapi.Instance) err
 		return err
 	}
 
-	if err := e.startLog(ctx, storePath); err != nil {
-		return fmt.Errorf("cannot start a log for the rebuilt store: %w", err)
+	if p, ok := e.(pointInTime); ok {
+		if err := p.startLog(ctx, storePath); err != nil {
+			return fmt.Errorf("cannot start a log for the rebuilt store: %w", err)
+		}
 	}
 	// The rebuilt store has its own log, which cannot continue the fetched copy's: a new base is
 	// needed, and this one goes once that is off the host.

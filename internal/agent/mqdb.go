@@ -25,8 +25,10 @@ import (
 type mqdb struct{ runner }
 
 var (
-	_ engine   = mqdb{}
-	_ brancher = mqdb{}
+	_ engine      = mqdb{}
+	_ pointInTime = mqdb{}
+	_ compactor   = mqdb{}
+	_ brancher    = mqdb{}
 )
 
 func (mqdb) name() string      { return "mq-db" }
@@ -197,7 +199,7 @@ func (mqdb) listening(line string) (string, bool) {
 
 // ready asks mq-db's readiness probe, which needs no key and turns 503 once it is shutting down.
 func (mqdb) ready(ctx context.Context, at endpoint) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, at.url+"/health/ready", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, at.url()+"/health/ready", nil)
 	if err != nil {
 		return err
 	}
@@ -252,7 +254,7 @@ func (mqdb) replaceKeys(store string, in agentapi.Instance, server *os.Process) 
 
 // version asks /version, which the monitor key may read and which holds no data.
 func (mqdb) version(at endpoint, key string, timeout time.Duration) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, at.url+"/version", nil)
+	req, err := http.NewRequest(http.MethodGet, at.url()+"/version", nil)
 	if err != nil {
 		return nil, err
 	}

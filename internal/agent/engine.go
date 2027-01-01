@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net/http"
 	"os"
@@ -19,7 +20,8 @@ import (
 
 // engine is the database program behind an instance, at one installed version. It knows the
 // program's arguments, output and files. When to run what, locks, markers, copies and confinement
-// are the agent's. A store is named by its path, in a directory that is the instance's own.
+// are the agent's. A store is named by its path, in a directory that is the instance's own. What
+// only some programs can do is in pointInTime, compactor and brancher.
 type engine interface {
 	// name is what people are told failed or exited.
 	name() string
@@ -31,24 +33,17 @@ type engine interface {
 
 	// create makes an empty store, with its log on if it can be.
 	create(ctx context.Context, store string) error
-	// hasLog and startLog are about the log that point-in-time restore needs. Nobody may have the
-	// store open.
-	hasLog(store string) bool
-	startLog(ctx context.Context, store string) error
-	// backup writes a new base backup to the directory to; archive adds the log since to it.
+	// backup writes a new base backup to the directory to.
 	backup(ctx context.Context, store, to string) error
-	archive(ctx context.Context, store, to string) error
-	// restore makes the store from a backup, as of toTime (RFC 3339) or the latest if empty.
+	// restore makes the store from a backup, as of toTime (RFC 3339) or the latest if empty. Only a
+	// pointInTime engine is given a toTime.
 	restore(ctx context.Context, from, store, toTime string) error
-	// compact rewrites a stopped store without its dead space; one that fails leaves it as it was.
-	// base is the store it shares pages with, or "": the result has every page of its own.
-	compact(ctx context.Context, store, base string) error
 
 	// processConfig is what of c the server is started with: a change of it means a restart.
 	processConfig(c store.DatabaseConfig) store.DatabaseConfig
 	// serve writes what the server needs beside the store and returns its arguments.
 	serve(store string, in agentapi.Instance, o serveOptions) ([]string, error)
-	// listening reads the address the server is bound to from its first line of output.
+	// listening reads the address the server is bound to from a line of its stdout or stderr.
 	listening(line string) (addr string, ok bool)
 	ready(ctx context.Context, at endpoint) error
 	// replaceKeys makes a running server take up the keys of in, some time soon.
@@ -56,6 +51,22 @@ type engine interface {
 	// accepts says whether the server takes a full key, using only its monitor key.
 	accepts(at endpoint, key string) (bool, error)
 	measure(at endpoint, key string) (bytes, docs int64, err error)
+}
+
+// pointInTime is an engine with a log beside the store, so a backup can be brought forward.
+type pointInTime interface {
+	// hasLog and startLog are about that log. Nobody may have the store open.
+	hasLog(store string) bool
+	startLog(ctx context.Context, store string) error
+	// archive adds the log since a base backup to it.
+	archive(ctx context.Context, store, to string) error
+}
+
+// compactor is an engine whose stopped stores can be rewritten without their dead space.
+type compactor interface {
+	// compact leaves a store it fails on as it was. base is the store it shares pages with, or "":
+	// the result has every page of its own.
+	compact(ctx context.Context, store, base string) error
 }
 
 // brancher is an engine with copy-on-write branches. Except for branch and reset, which may read a
@@ -79,8 +90,21 @@ type serveOptions struct {
 
 // endpoint is a running server as the agent reaches it.
 type endpoint struct {
-	url    string
-	client func(time.Duration) *http.Client
+	addr      string      // host:port
+	tls       *tls.Config // nil for plain text
+	transport http.RoundTripper
+}
+
+func (e endpoint) url() string {
+	if e.tls != nil {
+		return "https://" + e.addr
+	}
+
+	return "http://" + e.addr
+}
+
+func (e endpoint) client(timeout time.Duration) *http.Client {
+	return &http.Client{Transport: e.transport, Timeout: timeout}
 }
 
 // rejection is a failure that trying again cannot mend.

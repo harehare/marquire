@@ -3,7 +3,6 @@
 package agent
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -152,12 +151,11 @@ func start(ctx context.Context, a *Agent, e engine, in agentapi.Instance) (*proc
 	if err := os.MkdirAll(files, 0o700); err != nil {
 		return nil, err
 	}
-	cmd.Dir, cmd.Env, cmd.Stderr = files, minimalEnv(dir), out
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
+	cmd.Dir, cmd.Env = files, minimalEnv(dir)
+	// A watcher for each stream, so that a line of one is not cut by what the other writes.
+	addrs := make(chan string, 1)
+	cmd.Stdout = &announcement{match: e.listening, found: addrs, rest: out}
+	cmd.Stderr = &announcement{match: e.listening, found: addrs, rest: out}
 	// Own process group: a Ctrl-C aimed at the agent must not kill children before the agent has
 	// stopped them in order.
 	cmd.SysProcAttr.Setpgid = true
@@ -165,21 +163,7 @@ func start(ctx context.Context, a *Agent, e engine, in agentapi.Instance) (*proc
 		return nil, err
 	}
 	started = true
-	p := &proc{engine: e, group: group, cmd: cmd, at: endpoint{client: a.dataClient}, spec: specKey(e, in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
-	addrs := make(chan string, 1)
-
-	go func() {
-		// The first line says where it listens; whatever follows is kept for error messages.
-		r := bufio.NewReader(stdout)
-		line, _ := r.ReadString('\n')
-
-		if addr, ok := e.listening(line); ok {
-			addrs <- addr
-		} else {
-			_, _ = out.Write([]byte(line))
-		}
-		_, _ = io.Copy(out, r)
-	}()
+	p := &proc{engine: e, group: group, cmd: cmd, at: endpoint{tls: a.Data.clientTLS(), transport: a.dataTransport}, spec: specKey(e, in), keys: keyList(in), fp: keysFingerprint(in), started: time.Now(), done: make(chan struct{}), tail: out}
 	go func() { p.err = cmd.Wait(); group.Release(); close(p.done) }()
 	_ = os.WriteFile(filepath.Join(dir, "pid"), []byte(fmt.Sprintf("%d %s\n", cmd.Process.Pid, e.program())), 0o600)
 
@@ -194,14 +178,14 @@ func start(ctx context.Context, a *Agent, e engine, in agentapi.Instance) (*proc
 			p.terminate(a.StopTimeout)
 			return nil, ctx.Err()
 		case listening := <-addrs:
-			if p.at.url, p.addr, err = a.Data.endpoints(listening); err != nil {
+			if p.at.addr, p.addr, err = a.Data.endpoints(listening); err != nil {
 				p.terminate(a.StopTimeout)
 				return nil, err
 			}
 		case <-time.After(100 * time.Millisecond):
 		}
 
-		if p.at.url != "" {
+		if p.at.addr != "" {
 			if notReady = e.ready(ctx, p.at); notReady == nil {
 				return p, nil
 			}
@@ -213,6 +197,44 @@ func start(ctx context.Context, a *Agent, e engine, in agentapi.Instance) (*proc
 			return nil, fmt.Errorf("not ready within %s: %v: %s", a.StartTimeout, notReady, out.String())
 		}
 	}
+}
+
+// announcement passes a server's output on and looks in it for the line saying where it listens.
+type announcement struct {
+	match func(line string) (addr string, ok bool)
+	found chan<- string // buffered: the first address is the one taken
+	rest  io.Writer
+	line  []byte
+	done  bool
+}
+
+// maxLine is the most of one line that is looked at.
+const maxLine = 4096
+
+func (w *announcement) Write(b []byte) (int, error) {
+	_, _ = w.rest.Write(b)
+
+	for rest := b; !w.done && len(rest) > 0; {
+		part, after, whole := bytes.Cut(rest, []byte{'\n'})
+		w.line = append(w.line, part[:min(len(part), maxLine-len(w.line))]...)
+		rest = after
+
+		if !whole {
+			break
+		}
+
+		if addr, ok := w.match(string(w.line)); ok {
+			w.done = true
+
+			select {
+			case w.found <- addr:
+			default:
+			}
+		}
+		w.line = w.line[:0]
+	}
+
+	return len(b), nil
 }
 
 // adopt stops database servers a previous agent left behind (it crashed or was killed), so a
