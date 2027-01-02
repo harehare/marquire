@@ -8,7 +8,7 @@ require (
 	github.com/containerd/cgroups/v3 v3.1.3
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/google/uuid v1.6.0
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/oapi-codegen/runtime v1.10.0
